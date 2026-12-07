@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   apiGet,
-  apiSend,
+  apiSend, intentAt,
   displayDateTime,
   ApiRequestError,
   idleState,
@@ -262,7 +262,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     };
     setBusy(true);
     try {
-      await apiSend(scope === "own" ? "/api/v1/me/unscheduled-work" : endpoints.unscheduled, "POST", body, idempotencyKey(`${scope}-unscheduled`));
+      await apiSend(scope === "own" ? "/api/v1/me/unscheduled-work" : endpoints.unscheduled, "POST", body, idempotencyKey(`${scope}-unscheduled`), undefined, undefined, intentAt('hours.unscheduled', locationId));
       formElement.reset();
       await load();
       setStatus({ tone: "success", message: scope === "own" ? "Unscheduled-work request submitted for review." : "Manager unscheduled work submitted." });
@@ -315,7 +315,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
 
   async function decideSelected(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (selected?.kind !== "review-exception") return; const form = new FormData(event.currentTarget); setBusy(true);
-    try { await apiSend(`/api/v1/unscheduled-work/${String(selected.record.id)}/decision`, "POST", { expected_version: Number(selected.record.version), decision: String(form.get("decision")), notes: String(form.get("notes") ?? "") }, idempotencyKey("unscheduled-decision")); await load(); setStatus({ tone: "success", message: "Review decision saved. Approval creates a time record but does not prove attendance." }); } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Review decision was not saved." }); } finally { setBusy(false); }
+    try { await apiSend(`/api/v1/unscheduled-work/${String(selected.record.id)}/decision`, "POST", { expected_version: Number(selected.record.version), decision: String(form.get("decision")), notes: String(form.get("notes") ?? "") }, idempotencyKey("unscheduled-decision"), undefined, undefined, intentAt('hours.unscheduled', locationId)); await load(); setStatus({ tone: "success", message: "Review decision saved. Approval creates a time record but does not prove attendance." }); } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Review decision was not saved." }); } finally { setBusy(false); }
   }
 
   async function cancelSelected(event: FormEvent<HTMLFormElement>) {
@@ -323,7 +323,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     const notes = String(new FormData(event.currentTarget).get("notes") ?? "");
     if (!(await confirm({ title: "Cancel this unscheduled-work request?", message: "It stays in your history as cancelled.", confirmLabel: "Cancel request", cancelLabel: "Keep it", tone: "danger" })).confirmed) return;
     setBusy(true);
-    try { await apiSend(`/api/v1/me/unscheduled-work/${String(selected.record.id)}/cancellation`, "POST", { expected_version: Number(selected.record.version), notes }, idempotencyKey("unscheduled-cancel")); await load(); setStatus({ tone: "success", message: "Unscheduled-work request cancelled." }); } catch (error) { submitRefused(error, true); setStatus({ tone: "error", message: refusedText(error, "Request was not cancelled.") }); } finally { setBusy(false); }
+    try { await apiSend(`/api/v1/me/unscheduled-work/${String(selected.record.id)}/cancellation`, "POST", { expected_version: Number(selected.record.version), notes }, idempotencyKey("unscheduled-cancel"), undefined, undefined, intentAt('hours.unscheduled', locationId)); await load(); setStatus({ tone: "success", message: "Unscheduled-work request cancelled." }); } catch (error) { submitRefused(error, true); setStatus({ tone: "error", message: refusedText(error, "Request was not cancelled.") }); } finally { setBusy(false); }
   }
 
   const employeeOptions = employeeLocations.length > 0 ? employeeLocations : ownLocations;

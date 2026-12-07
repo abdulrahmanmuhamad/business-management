@@ -5,7 +5,7 @@ import { Field, focusFirstInvalid } from "../form-field";
 import { AwaitingOwnerApproval } from '../owner-confirmation-queue';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ShellRole } from "../../lib/ui-shell";
-import { apiGet, apiSend, displayDateTime, displayMoney, idleState, idempotencyKey, moneyMinorUnits, today, toInstant, valueOf, type ApiRecord, type ApiState, type PageResult } from "../module-client-utils";
+import { apiGet, apiSend, intentAt, displayDateTime, displayMoney, idleState, idempotencyKey, moneyMinorUnits, today, toInstant, valueOf, type ApiRecord, type ApiState, type PageResult } from "../module-client-utils";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
 import { TeamPaySummary } from "./team-pay-summary";
 
@@ -145,7 +145,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
         requested_amount: { currency: "USD", minor_units: amount },
         requested_date: String(form.get("requested_date") ?? today(timezone)),
         ...(role === 'manager' ? {} : { notes: String(form.get("notes") ?? "") })
-      }, idempotencyKey("own-advance"));
+      }, idempotencyKey("own-advance"), undefined, undefined, intentAt('pay.advance', locationId));
       setStatus({ tone: "success", message: "Advance request submitted. Approval is not a paid status." });
       formElement.reset();
       await load();
@@ -169,7 +169,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
         employee_location_id: String(form.get("employee_location_id") ?? ""),
         amount: { currency: "USD", minor_units: amount },
         ...(managerMode ? {} : { notes: String(form.get("notes") ?? "") })
-      }, idempotencyKey("manager-advance"));
+      }, idempotencyKey("manager-advance"), undefined, undefined, intentAt('pay.advance', locationId));
       setStatus({ tone: "success", message: "Manager-recorded advance saved as approved but unpaid unless payment is separately allocated." });
       formElement.reset();
       await load();
@@ -192,7 +192,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
         expected_version: Number(advance.version),
         decision: String(form.get("decision") ?? "approve"),
         notes: String(form.get("notes") ?? "")
-      }, idempotencyKey("advance-decision"));
+      }, idempotencyKey("advance-decision"), undefined, undefined, intentAt('pay.advance-decision', locationId));
       setStatus({ tone: "success", message: "Advance decision saved. Payment status remains separate." });
       formElement.reset();
       await load();
@@ -215,7 +215,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
       await apiSend(`/api/v1/advances/${String(form.get("advance_id") ?? "")}/repayments`, "POST", {
         amount: { currency: "USD", minor_units: amount },
         actual_repayment_at: actual
-      }, idempotencyKey("advance-repayment"));
+      }, idempotencyKey("advance-repayment"), undefined, undefined, intentAt('pay.advance', locationId));
       setStatus({ tone: "success", message: "Manual repayment recorded. This does not initiate any external payment." });
       formElement.reset();
       await load();
@@ -245,7 +245,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
     if (!(await confirm({ title: "Cancel this advance request?", message: "The request stays in your history as cancelled.", confirmLabel: "Cancel request", cancelLabel: "Keep it", tone: "danger" })).confirmed) return;
     setBusy(true);
     try {
-      await apiSend(`/api/v1/me/advances/${String(selected.id)}/cancellation`, "POST", { expected_version: Number(selected.version), notes }, idempotencyKey("advance-cancellation"));
+      await apiSend(`/api/v1/me/advances/${String(selected.id)}/cancellation`, "POST", { expected_version: Number(selected.version), notes }, idempotencyKey("advance-cancellation"), undefined, undefined, intentAt('pay.advance', locationId));
       await load(); setStatus({ tone: "success", message: "Advance request cancelled." });
     } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Advance request was not cancelled." }); }
     finally { setBusy(false); }
@@ -257,7 +257,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
     const reason = answer.reason;
     setBusy(true);
     try {
-      await apiSend(`/api/v1/repayments/${String(repayment.id)}/reversal`, "POST", { reason }, idempotencyKey("repayment-reversal"));
+      await apiSend(`/api/v1/repayments/${String(repayment.id)}/reversal`, "POST", { reason }, idempotencyKey("repayment-reversal"), undefined, undefined, intentAt('pay.advance', locationId));
       setStatus({ tone: "success", message: "Repayment reversed once. The original record remains in history." });
       if (selected) await openAdvance(selected, selectedIsOwn);
     } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Repayment was not reversed." }); }
@@ -273,7 +273,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
     if (payout === undefined || amount === null || (payPeriod === undefined) === (advance === undefined)) return setStatus({ tone: "error", message: "Choose a payroll payout, one allocation target, and a valid amount." });
     setBusy(true);
     try {
-      await apiSend(`${endpoint}/pay-allocations`, "POST", { payment_event_id: payout.payment_event_id, expected_payment_version: Number(payout.version), employee_location_id: String(payout.employee_location_id), amount: { currency: "USD", minor_units: amount }, pay_period_id: payPeriod?.id ?? null, advance_id: advance?.id ?? null }, idempotencyKey("pay-allocation"));
+      await apiSend(`${endpoint}/pay-allocations`, "POST", { payment_event_id: payout.payment_event_id, expected_payment_version: Number(payout.version), employee_location_id: String(payout.employee_location_id), amount: { currency: "USD", minor_units: amount }, pay_period_id: payPeriod?.id ?? null, advance_id: advance?.id ?? null }, idempotencyKey("pay-allocation"), undefined, undefined, intentAt('pay.record', locationId));
       if (managerMode) { setAllocationPayment(''); formElement.reset(); payoutDiscovery.refresh(); periodDiscovery.refresh(); }
       await load(); setStatus({ tone: "success", message: "Recorded payroll payment allocated. This records a payment event; it does not send money." });
     } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Payment allocation was not saved." }); }

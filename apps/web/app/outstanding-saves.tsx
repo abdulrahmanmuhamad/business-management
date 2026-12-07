@@ -14,7 +14,13 @@ interface OpenIntent {
   readonly id: string; readonly location_name: string; readonly form_kind: string; readonly method: string; readonly path: string;
   readonly body: unknown; readonly idempotency_key: string; readonly confirm_large: boolean; readonly created_at: string;
 }
-const kindLabel: Record<string, string> = { "operations.safe-drop": "Safe Drop", "operations.payout": "Payout" };
+const kindLabel: Record<string, string> = {
+  "operations.safe-drop": "Safe Drop", "operations.payout": "Payout", "operations.correction": "correction", "operations.cancellation": "cancellation",
+  "cash.pickup": "cash pickup", "cash.conversion": "conversion to PNC", "cash.start": "starting cash balance", "cash.undo": "cash cancellation",
+  "cash.transfer": "transfer", "lottery.day": "lottery entry", "fuel.ledger": "fuel entry", "ebt.entry": "EBT entry", "pnc.receipt": "PNC receipt",
+  "pos.report": "POS report", "pay.record": "pay record", "pay.advance": "advance", "pay.advance-decision": "advance decision", "hours.unscheduled": "hours entry"
+};
+const headline = (label: string | undefined) => label === undefined ? undefined : `${label.charAt(0).toUpperCase()}${label.slice(1)}`;
 type Outcome = { readonly tone: "ok" | "wait" | "bad"; readonly text: string };
 
 export function OutstandingSaves() {
@@ -70,7 +76,7 @@ export function OutstandingSaves() {
   if (items.length === 0 && shown.length === 0) return null;
   return <section className="outstanding-saves" aria-label="Saves to check">
     {items.map(item => <div key={item.id} className="outstanding-saves__item" role="alert">
-      <p><strong>{kindLabel[item.form_kind] ?? "A save"} at {item.location_name}</strong> from {new Date(item.created_at).toLocaleString()} may not have finished. Check it before entering it again.</p>
+      <p><strong>{headline(kindLabel[item.form_kind]) ?? "A save"} at {item.location_name}</strong> from {new Date(item.created_at).toLocaleString()} may not have finished. Check it before entering it again.</p>
       {outcomes[item.id] ? <p className={`outstanding-saves__note outstanding-saves__note--${outcomes[item.id]?.tone ?? "wait"}`}>{outcomes[item.id]?.text}</p> : null}
       <button type="button" className="module-button" disabled={busy !== null} onClick={() => { void check(item); }}>{busy === item.id ? "Checking…" : "Check and finish"}</button>
     </div>)}

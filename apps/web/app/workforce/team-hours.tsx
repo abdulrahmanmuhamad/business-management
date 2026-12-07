@@ -3,7 +3,7 @@
 import type { HoursDay, HoursLocation, HoursPerson, HoursRecordRef, HoursRequest, HoursWeek } from "@bm/database";
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { ModalDialog } from "../modal-dialog";
-import { apiGet, apiSend, idempotencyKey } from "../module-client-utils";
+import { apiGet, apiSend, idempotencyKey, intentAt } from "../module-client-utils";
 import { useToast } from "../toast";
 import { clockTime, duration } from "./clock-panel";
 import { DayList, dayLabel } from "./hours-days";
@@ -51,7 +51,7 @@ function RequestRow({ ask, person, onDecided }: { readonly ask: HoursRequest; re
   const decide = async (decision: "approve" | "reject") => {
     setBusy(true); setProblem(null);
     try {
-      await apiSend(`/api/v1/unscheduled-work/${ask.id}/decision`, "POST", { expected_version: ask.version, decision, notes: "" }, idempotencyKey("hours-decision"));
+      await apiSend(`/api/v1/unscheduled-work/${ask.id}/decision`, "POST", { expected_version: ask.version, decision, notes: "" }, idempotencyKey("hours-decision"), undefined, undefined, intentAt('hours.unscheduled', person.location_id));
       toast.success(decision === "approve" ? `Approved ${duration(ask.seconds)} for ${person.name}.` : "Declined.");
       onDecided();
     } catch (error) { setProblem(error instanceof Error ? error.message : "That did not work."); }

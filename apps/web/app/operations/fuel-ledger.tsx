@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ApiRequestError, apiGet, apiSend, idempotencyKey } from "../module-client-utils";
+import { ApiRequestError, apiGet, apiSend, intentFor, idempotencyKey } from "../module-client-utils";
 import { useToast } from "../toast";
 import { useConfirm } from "../confirm-dialog";
 import { EntryPhotoGallery } from "./entry-photo-field";
@@ -187,7 +187,7 @@ function StartingInventory({ root, products, canManage, today, onSaved }: {
       setMessage("Enter the start date and the gallons in every tank."); return;
     }
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/start`, "POST", { starts }, idempotencyKey("fuel-start")); await onSaved(); }
+    try { await apiSend(`${root}/start`, "POST", { starts }, idempotencyKey("fuel-start"), undefined, undefined, intentFor("fuel.ledger", root)); await onSaved(); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
@@ -217,7 +217,7 @@ function ChangeStart({ root, data, onSaved }: { readonly root: string; readonly 
       setMessage({ ok: false, text: "Enter the new start date and the gallons in every tank on that day." }); return;
     }
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/start`, "PUT", { starts }, idempotencyKey("fuel-start-change")); setOpen(false); setMessage({ ok: true, text: "Start date changed." }); await onSaved(); }
+    try { await apiSend(`${root}/start`, "PUT", { starts }, idempotencyKey("fuel-start-change"), undefined, undefined, intentFor("fuel.ledger", root)); setOpen(false); setMessage({ ok: true, text: "Start date changed." }); await onSaved(); }
     catch (error) { setMessage({ ok: false, text: errorText(error) }); }
     finally { setBusy(false); }
   }
@@ -310,7 +310,7 @@ function DayEntry({ root, locationId, data, date, onSaved }: { readonly root: st
     if (entries.some((entry) => entry.value === undefined)) { setMessage("Use whole gallons, for example 2,650."); return; }
     if (entries.length === 0) { setMessage("Nothing changed."); return; }
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/day`, "POST", { business_date: date, entries }, idempotencyKey("fuel-day")); await onSaved(); toast.success("Saved. The table is updated."); }
+    try { await apiSend(`${root}/day`, "POST", { business_date: date, entries }, idempotencyKey("fuel-day"), undefined, undefined, intentFor("fuel.ledger", root)); await onSaved(); toast.success("Saved. The table is updated."); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
@@ -394,13 +394,13 @@ function DeliveryDialog({ root, locationId, data, date, onClose, onSaved }: {
     if (invoice.busy) { setMessage("Wait until the photos finish uploading."); return; }
     if (invoice.evidenceIds.length === 0) { setMessage("Attach a photo of the delivery invoice."); return; }
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/deliveries`, "POST", { business_date: day, items, photos: invoice.evidenceIds }, idempotencyKey("fuel-delivery")); invoice.clear(); await onSaved(); onClose(); }
+    try { await apiSend(`${root}/deliveries`, "POST", { business_date: day, items, photos: invoice.evidenceIds }, idempotencyKey("fuel-delivery"), undefined, undefined, intentFor("fuel.ledger", root)); invoice.clear(); await onSaved(); onClose(); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
   async function remove(id: string, version: number) {
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/deliveries/${id}`, "PATCH", { expected_version: version, cancel: true }, idempotencyKey("fuel-delivery-remove")); await onSaved(); }
+    try { await apiSend(`${root}/deliveries/${id}`, "PATCH", { expected_version: version, cancel: true }, idempotencyKey("fuel-delivery-remove"), undefined, undefined, intentFor("fuel.ledger", root)); await onSaved(); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
@@ -555,7 +555,7 @@ function Reconciliation({ root, data, month, tab, tabs, onMonth, onTab, onSaved,
     if (changes.some((change) => change.value === -1)) { setMessage("Use whole gallons, for example 6,502."); return; }
     if (changes.length === 0) { setEditing(false); setEdits({}); return; }
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/table`, "POST", { product: tab, changes }, idempotencyKey("fuel-table")); await onSaved(); setEditing(false); setEdits({}); toast.success("Table saved. Later days were recalculated."); }
+    try { await apiSend(`${root}/table`, "POST", { product: tab, changes }, idempotencyKey("fuel-table"), undefined, undefined, intentFor("fuel.ledger", root)); await onSaved(); setEditing(false); setEdits({}); toast.success("Table saved. Later days were recalculated."); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
@@ -641,7 +641,7 @@ function Explanation({ root, month, product, saved, canManage, onSaved }: {
   const [text, setText] = useState(saved), [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
   async function save() {
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/explanation`, "POST", { month, product, explanation: text }, idempotencyKey("fuel-explanation")); await onSaved(); toast.success("Explanation saved."); }
+    try { await apiSend(`${root}/explanation`, "POST", { month, product, explanation: text }, idempotencyKey("fuel-explanation"), undefined, undefined, intentFor("fuel.ledger", root)); await onSaved(); toast.success("Explanation saved."); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }

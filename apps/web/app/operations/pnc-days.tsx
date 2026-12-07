@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { preparePhotoForUpload } from "../photo-upload";
 import { SmallPhoto } from "../small-photo";
-import { apiGet, apiSend, ApiRequestError, idempotencyKey, sha256Hex, type ApiRecord } from "../module-client-utils";
+import { apiGet, apiSend, intentFor, ApiRequestError, idempotencyKey, sha256Hex, type ApiRecord } from "../module-client-utils";
 import { csvPlain, csvText } from "../../lib/csv-text";
 
 /**
@@ -260,7 +260,7 @@ function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved }: {
     event.preventDefault();
     if (detail === null) return;
     setBusy(true); setMessage(null);
-    try { await apiSend(`${base}/pnc-days/${date}/reason`, "PUT", { reason: reason.trim(), expected_version: detail.reason?.version ?? 0, expected_difference_cents: detail.difference_cents, expected_comparison: detail.comparison }, idempotencyKey("pnc-reason")); await onSaved(reason.trim() ? "Reason saved." : "Reason removed."); onClose(); }
+    try { await apiSend(`${base}/pnc-days/${date}/reason`, "PUT", { reason: reason.trim(), expected_version: detail.reason?.version ?? 0, expected_difference_cents: detail.difference_cents, expected_comparison: detail.comparison }, idempotencyKey("pnc-reason"), undefined, undefined, intentFor("pnc.receipt", base)); await onSaved(reason.trim() ? "Reason saved." : "Reason removed."); onClose(); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
@@ -330,7 +330,7 @@ function PncTypeDialog({ base, receipt, today, timezone, onClose, onSaved }: {
     setBusy(true); setMessage(null);
     try {
       const current = await apiGet<Receipt>(`${base}/pnc-receipts/${receipt.id}`);
-      await apiSend(`${base}/pnc-receipts/${receipt.id}/total`, "POST", { expected_version: current.version, receipt_date: date, total_cents: cents }, idempotencyKey("pnc-type"));
+      await apiSend(`${base}/pnc-receipts/${receipt.id}/total`, "POST", { expected_version: current.version, receipt_date: date, total_cents: cents }, idempotencyKey("pnc-type"), undefined, undefined, intentFor("pnc.receipt", base));
       await onSaved(`Receipt saved for ${dayName(date)}.`);
     } catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
@@ -399,7 +399,7 @@ function PncUpload({ base, manage, today, cutoff, timezone, onClose, onDone, onT
       }
       if (state !== "clean") throw new Error("The photo check is taking longer than expected. Try again in a moment.");
       setStep("Reading the receipt…");
-      let receipt = await apiSend<Receipt>(`${base}/pnc-receipts`, "POST", { evidence_id: id, evidence_version: 1, receipt_date: day }, idempotencyKey("pnc-receipt"));
+      let receipt = await apiSend<Receipt>(`${base}/pnc-receipts`, "POST", { evidence_id: id, evidence_version: 1, receipt_date: day }, idempotencyKey("pnc-receipt"), undefined, undefined, intentFor("pnc.receipt", base));
       for (let tries = 0; tries < 45 && receipt.state === "reading" && live.current; tries++) {
         await new Promise((resolve) => window.setTimeout(resolve, 2000));
         receipt = await apiGet<Receipt>(`${base}/pnc-receipts/${receipt.id}`);
@@ -413,7 +413,7 @@ function PncUpload({ base, manage, today, cutoff, timezone, onClose, onDone, onT
   async function send() {
     if (result === null) return;
     setStep("Sending…");
-    try { const sent = await apiSend<Receipt>(`${base}/pnc-receipts/${result.id}/send`, "POST", {}, idempotencyKey("pnc-send")); setResult({ ...result, ...sent, can_send: false }); onDone(); }
+    try { const sent = await apiSend<Receipt>(`${base}/pnc-receipts/${result.id}/send`, "POST", {}, idempotencyKey("pnc-send"), undefined, undefined, intentFor("pnc.receipt", base)); setResult({ ...result, ...sent, can_send: false }); onDone(); }
     catch (error) { setFailure(errorText(error)); }
     finally { setStep(null); }
   }

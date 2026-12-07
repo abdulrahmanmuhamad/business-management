@@ -3,7 +3,7 @@
 import type { PayAdvance, PayAdvances, PayFrequency, PayLocation, PayPerson, PayRow, PaySettings, PayTeam } from "@bm/database";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ModalDialog } from "../modal-dialog";
-import { apiGet, apiSend, idempotencyKey } from "../module-client-utils";
+import { apiGet, apiSend, intentAt, idempotencyKey } from "../module-client-utils";
 import { EntryPhotoField, EntryPhotoGallery, useEntryPhoto } from "../operations/entry-photo-field";
 import { useToast } from "../toast";
 import { addDays, dollars, hoursText, localToday, mondayOfDate, periodText, plainAmount, rateText, scheduleText, shortDate, statusText, statusTone, toMinor, weekdays } from "./pay-format";
@@ -60,7 +60,7 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
       await apiSend("/api/v1/pay/record", "POST", { employee_location_id: row.employee_location_id, from: row.period_start, through: row.period_end,
         amount_minor: cash, method: cash === "0" ? null : method, check_number: method === "Check" && cash !== "0" ? check.trim() : null,
         evidence_ids: cash !== "0" && photo.photo.evidenceId ? [photo.photo.evidenceId] : [], advance_id: takeBack && back !== "0" ? takeBack.id : null,
-        advance_minor: takeBack && back !== "0" ? back : null }, idempotencyKey("pay-record"));
+        advance_minor: takeBack && back !== "0" ? back : null }, idempotencyKey("pay-record"), undefined, undefined, intentAt('pay.record', row.location_id));
       toast.success(`Paid ${dollars(cash)} to ${row.name}.`);
       onDone();
     } catch (error) { setProblem(problemText(error, "The payment was not saved.")); }
@@ -263,7 +263,7 @@ function AdvancesPanel({ onChanged }: { readonly onChanged: () => void }) {
   }, [reload]);
   const decide = async (advance: PayAdvance, approve: boolean) => {
     setBusy(true);
-    try { await apiSend("/api/v1/pay/advances/decide", "POST", { advance_id: advance.id, approve, expected_version: advance.version }, idempotencyKey("advance-decide")); toast.success(approve ? "Advance approved." : "Advance declined."); setReload((value) => value + 1); onChanged(); }
+    try { await apiSend("/api/v1/pay/advances/decide", "POST", { advance_id: advance.id, approve, expected_version: advance.version }, idempotencyKey("advance-decide"), undefined, undefined, intentAt('pay.advance-decision', advance.location_id)); toast.success(approve ? "Advance approved." : "Advance declined."); setReload((value) => value + 1); onChanged(); }
     catch (problem) { setError(problemText(problem, "That did not work.")); }
     finally { setBusy(false); }
   };
@@ -275,7 +275,7 @@ function AdvancesPanel({ onChanged }: { readonly onChanged: () => void }) {
     setBusy(true); setProblem(null);
     try {
       await apiSend("/api/v1/pay/advances/paid-back", "POST", { advance_id: back.id, amount_minor: amount, paid_on: String(form.get("paid_on")),
-        how: String(form.get("how")) === "pay" ? "pay" : "cash", note: String(form.get("note") ?? "").trim() || null }, idempotencyKey("advance-back"));
+        how: String(form.get("how")) === "pay" ? "pay" : "cash", note: String(form.get("note") ?? "").trim() || null }, idempotencyKey("advance-back"), undefined, undefined, intentAt('pay.advance', back.location_id));
       toast.success(`Saved ${dollars(amount)} paid back.`); setBack(null); setReload((value) => value + 1); onChanged();
     } catch (problem) { setProblem(problemText(problem, "Not saved.")); }
     finally { setBusy(false); }

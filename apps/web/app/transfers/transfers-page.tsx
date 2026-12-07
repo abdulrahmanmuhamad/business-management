@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { ApiRequestError, apiGet, apiSend, idempotencyKey } from '../module-client-utils';
+import { ApiRequestError, apiGet, apiSend, intentAt, idempotencyKey } from '../module-client-utils';
+import { KeptNotice, forgetKept, useFormSession } from '../form-session';
 import { EntryPhotoField, useEntryPhoto } from '../operations/entry-photo-field';
 import { MovementSheet, Sheet } from '../cash/cash-page';
 import { KIND_NAME, addDays, dayName, dollars, isWeekend, pncDay, requestIdFor, toCents, when, type CashMovement, type TransferFrom, type TransferTo } from '../cash/cash-format';
@@ -56,9 +57,10 @@ export function TransfersPage() {
   }, []);
   useEffect(() => { if (tab !== 'owed' || !data?.owner) return; const timer = setTimeout(() => void loadOwed(), 0); return () => clearTimeout(timer); }, [tab, data?.owner, loadOwed]);
 
-  const act = async (work: () => Promise<unknown>, done: string) => {
+  const act = async (work: () => Promise<unknown>, done: string, onConfirmed?: () => void) => {
     setBusy(true); setProblem(null); setNotice(null);
-    try { await work(); setCreating(false); setOpen(null); setNotice(done); await load(); if (tab === 'owed') await loadOwed(); }
+    // FX-06: a confirmed save forgets what was kept for its form (the sheet closes instead of resetting).
+    try { await work(); onConfirmed?.(); setCreating(false); setOpen(null); setNotice(done); await load(); if (tab === 'owed') await loadOwed(); }
     catch (error) { setProblem(message(error)); }
     finally { setBusy(false); }
   };
@@ -107,9 +109,9 @@ export function TransfersPage() {
       </>}
     </>}
     {creating && data !== null && <NewTransfer places={data.places} banks={data.banks} owner={data.owner} busy={busy} onClose={() => setCreating(false)}
-      onSave={(body) => act(() => apiSend('/api/v1/cash/transfers', 'POST', body, idempotencyKey('cash-transfer')), 'Transfer saved.')} />}
+      onSave={(body, scope) => act(() => apiSend('/api/v1/cash/transfers', 'POST', body, idempotencyKey('cash-transfer'), undefined, undefined, intentAt('cash.transfer', scope)), 'Transfer saved.', () => forgetKept('cash.transfer', { locationId: data.places.find((item) => item.setup)?.id ?? '' }))} />}
     {open && <MovementSheet movement={open} tz={tz(open.from.location_id ?? open.to?.location_id ?? null)} owner={data?.owner ?? false} busy={busy} onClose={() => setOpen(null)}
-      onUndo={(reason) => act(() => apiSend(`/api/v1/cash/movements/${open.id}/undo`, 'POST', { reason }, idempotencyKey('cash-undo')), 'Transfer cancelled.')} />}
+      onUndo={(reason) => act(() => apiSend(`/api/v1/cash/movements/${open.id}/undo`, 'POST', { reason }, idempotencyKey('cash-undo'), undefined, undefined, intentAt('cash.undo', open.from.location_id ?? open.to?.location_id)), 'Transfer cancelled.')} />}
   </div>;
 }
 
@@ -144,7 +146,7 @@ function OwedMatrix({ data, onOpen }: { readonly data: OwedData | null; readonly
 
 function NewTransfer({ places, banks, owner, busy, onClose, onSave }: {
   readonly places: readonly Place[]; readonly banks: readonly Bank[]; readonly owner: boolean; readonly busy: boolean; readonly onClose: () => void;
-  readonly onSave: (body: Record<string, unknown>) => void;
+  readonly onSave: (body: Record<string, unknown>, scope: string | null) => void;
 }) {
   const fromKinds = FROM_KINDS.filter((value) => owner || (value !== 'owner' && value !== 'bank'));
   const toKinds = TO_KINDS.filter((value) => owner || (value !== 'owner' && value !== 'bank'));
@@ -159,6 +161,9 @@ function NewTransfer({ places, banks, owner, busy, onClose, onSave }: {
   const source = places.find((item) => item.id === fromPlaceId), target = places.find((item) => item.id === toPlaceId);
   const refPlace = source ?? target ?? places[0];
   const [amount, setAmount] = useState(''), [date, setDate] = useState(refPlace?.today ?? ''), [note, setNote] = useState(''), [error, setError] = useState<string | null>(null);
+  // FX-06/FX-07: the amount, date and note survive leaving and reload (online draft at the first source location).
+  const formRef = useRef<HTMLFormElement>(null);
+  const session = useFormSession(formRef, { kind: 'cash.transfer', scope: { locationId: sources[0]?.id ?? '' }, label: 'New transfer', fields: ['amount', 'date', 'note'], persist: true });
   const fromName = useId(), toName = useId();
   const photo = useEntryPhoto(refPlace?.id ?? '');
   const requestId = useRef<{ key: string; id: string } | null>(null);
@@ -188,14 +193,16 @@ function NewTransfer({ places, banks, owner, busy, onClose, onSave }: {
     const details = { from_location_id: fromKind === 'owner' || fromKind === 'bank' ? null : from, from_kind: fromKind, from_account_id: fromKind === 'bank' ? fromBank : null,
       to_location_id: toKind === 'owner' || toKind === 'bank' ? null : to, to_kind: toKind, to_account_id: toKind === 'bank' ? toBank : null,
       cents, date, note: note.trim() || null, photo: photo.ready ? photo.photo.evidenceId : null };
-    onSave({ request_id: requestIdFor(requestId, details), ...details });
+    // FX-07: the intent belongs to the place the money leaves (or, from the owner, the place it reaches).
+    onSave({ request_id: requestIdFor(requestId, details), ...details }, fromPlaceId ?? toPlaceId);
   };
   const bankPicker = (value: string, change: (id: string) => void, label: string) => activeBanks.length === 0
     ? <p className="dc-sub">No bank accounts yet. The owner adds them in Settings, under the location.</p>
     : <label className="cr-field">{label}<select className="dc-input" value={value} onChange={(event) => change(event.target.value)}>
       {activeBanks.map((item) => <option key={item.id} value={item.id}>{bankName(item)} · {item.location}</option>)}</select></label>;
   return <Sheet label="New transfer" onClose={onClose}>
-    <form className="cr-form" onSubmit={submit}>
+    <form ref={formRef} className="cr-form" onSubmit={submit}>
+      <KeptNotice session={session} />
       <div className="cr-box">
         <p className="cr-cap">FROM</p>
         {(fromKind === 'ones' || fromKind === 'weekend') && <label className="cr-field">Location<select className="dc-input" value={from} onChange={(event) => { setFrom(event.target.value); photo.clear(); }}>
@@ -217,8 +224,8 @@ function NewTransfer({ places, banks, owner, busy, onClose, onSave }: {
         {toKind === 'bank' && bankPicker(toBank, setToBank, 'Bank account')}
       </div>
       <div className="dc-row2">
-        <label className="cr-field">Amount<input className="dc-input" inputMode="decimal" placeholder="$0.00" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
-        <label className="cr-field">Date<input className="dc-input" type="date" value={date} min={minDate} max={refPlace?.today} required onChange={(event) => setDate(event.target.value)} /></label>
+        <label className="cr-field">Amount<input name="amount" className="dc-input" inputMode="decimal" placeholder="$0.00" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+        <label className="cr-field">Date<input name="date" className="dc-input" type="date" value={date} min={minDate} max={refPlace?.today} required onChange={(event) => setDate(event.target.value)} /></label>
       </div>
       {toKind === 'pnc' && date && <p className="cr-info">{isWeekend(date)
         ? <>{dayName(date)} is a {new Date(`${date}T12:00:00Z`).getUTCDay() === 6 ? 'Saturday' : 'Sunday'}, so this {cents ? <strong>{dollars(cents)}</strong> : 'money'} joins {target?.name ?? ''}&apos;s PNC total on <strong>Monday {dayName(pncDay(date), false)}</strong>.</>
@@ -226,7 +233,7 @@ function NewTransfer({ places, banks, owner, busy, onClose, onSave }: {
       {debt && !same && <p className="cr-info cr-info--owed"><strong>This will be tracked as owed.</strong> {toParty} will owe {fromParty} {cents ? <strong>{dollars(cents)}</strong> : 'this money'}. Pay it back later with a transfer the other way.</p>}
       {same && <p className="dc-sub">Pick a different place or kind of money to move it to.</p>}
       {targetNeedsSetup && <p className="dc-sub">{target?.name} has no starting balance yet, so only PNC, the Owner or a bank can be picked there.</p>}
-      <label className="cr-field">Note (optional)<input className="dc-input" value={note} maxLength={500} placeholder="Why the money moved" onChange={(event) => setNote(event.target.value)} /></label>
+      <label className="cr-field">Note (optional)<input name="note" className="dc-input" value={note} maxLength={500} placeholder="Why the money moved" onChange={(event) => setNote(event.target.value)} /></label>
       <EntryPhotoField label="Photo" required={false} photo={photo.photo} onChoose={(file) => void photo.choose(file)} onClear={photo.clear} />
       <p className="dc-sub">Please take a photo for documentation.</p>
       {error && <p className="dc-error" role="alert">{error}</p>}

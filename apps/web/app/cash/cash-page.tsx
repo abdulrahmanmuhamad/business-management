@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useConfirm } from '../confirm-dialog';
-import { ApiRequestError, apiGet, apiSend, idempotencyKey } from '../module-client-utils';
+import { ApiRequestError, apiGet, apiSend, intentAt, idempotencyKey } from '../module-client-utils';
+import { KeptNotice, forgetKept, useFormSession } from '../form-session';
 import { EntryPhotoField, EntryPhotoGallery, useEntryPhoto } from '../operations/entry-photo-field';
 import {
   centsText, dayName, deadlineText, dollars, requestIdFor, sideName, toCents, when, zonedInstant, zonedNow, type CashKind, type CashMovement
@@ -69,11 +70,13 @@ export function CashPage({ locations, initialLocation }: { readonly locations: r
   }, [location]);
   useEffect(() => { const timer = setTimeout(() => void load(), 0); return () => clearTimeout(timer); }, [load]);
 
-  const act = async (work: () => Promise<unknown>, done: string) => {
+  const act = async (work: () => Promise<unknown>, done: string, onConfirmed?: () => void): Promise<void> => {
     const target = location;
     setBusy(true); setProblem(null); setNotice(null);
     try {
       const result = await work();
+      // FX-06: a confirmed save forgets what was kept for its form (the sheet closes instead of resetting).
+      onConfirmed?.();
       if (shownLocation.current !== target) return;
       if (result && typeof result === 'object' && 'location_id' in result && (result as { location_id?: unknown }).location_id === target) setData(result as Data); else await load();
       setSheet(null); setNotice(done);
@@ -91,7 +94,7 @@ export function CashPage({ locations, initialLocation }: { readonly locations: r
     const answer = await confirm({ title: 'Convert to PNC', message: `Add ${dollars(balance)} of weekend money to the PNC total now? The weekend balance goes to $0.00.`,
       confirmLabel: 'Convert to PNC' });
     if (!answer.confirmed) return;
-    await act(() => apiSend<Data>('/api/v1/cash/conversions', 'POST', { request_id: requestIdFor(convertId, { location, balance }), location_id: location, note: null }, idempotencyKey('cash-convert')),
+    await act(() => apiSend<Data>('/api/v1/cash/conversions', 'POST', { request_id: requestIdFor(convertId, { location, balance }), location_id: location, note: null }, idempotencyKey('cash-convert'), undefined, undefined, intentAt('cash.conversion', location)),
       'Weekend money added to PNC.');
   };
 
@@ -107,7 +110,7 @@ export function CashPage({ locations, initialLocation }: { readonly locations: r
     {notice && <p className="dc-ok" role="status">{notice}</p>}
     {denied && <section className="dc-card"><p>You don&apos;t have access to cash reconciliation at this location. Ask the owner to turn it on for you.</p></section>}
     {location !== '' && data === null && !denied && !problem && <p className="dc-sub" role="status">Loading…</p>}
-    {data !== null && data.setup === null && <StartCard data={data} busy={busy} onSave={(body) => act(() => apiSend<Data>('/api/v1/cash/start', 'POST', body, idempotencyKey('cash-start')), 'Tracking started.')} />}
+    {data !== null && data.setup === null && <StartCard data={data} busy={busy} onSave={(body) => act(() => apiSend<Data>('/api/v1/cash/start', 'POST', body, idempotencyKey('cash-start'), undefined, undefined, intentAt('cash.start', location)), 'Tracking started.', () => forgetKept('cash.start', { locationId: location }))} />}
     {data !== null && data.setup !== null && book !== null && <>
       <div className="dc-seg" role="group" aria-label="Kind of cash">
         <button type="button" aria-pressed={tab === 'ones'} onClick={() => pickTab('ones')}>1&apos;s and 5&apos;s</button>
@@ -156,12 +159,12 @@ export function CashPage({ locations, initialLocation }: { readonly locations: r
           idempotencyKey('cash-manager')), allowed ? 'Access turned on.' : 'Access turned off.')} />}
     </>}
     {sheet?.kind === 'pickup' && data !== null && book !== null && <PickupSheet data={data} kind={tab} balance={book.balance} busy={busy} onClose={() => setSheet(null)}
-      onSave={(body) => act(() => apiSend<Data>('/api/v1/cash/pickups', 'POST', body, idempotencyKey('cash-pickup')), 'Pickup saved.')} />}
+      onSave={(body) => act(() => apiSend<Data>('/api/v1/cash/pickups', 'POST', body, idempotencyKey('cash-pickup'), undefined, undefined, intentAt('cash.pickup', location)), 'Pickup saved.', () => forgetKept('cash.pickup', { locationId: location }))} />}
     {sheet?.kind === 'start' && data?.setup && <Sheet label="Change starting balance" onClose={() => setSheet(null)}>
-      <StartForm data={data} busy={busy} change onSave={(body) => act(() => apiSend<Data>('/api/v1/cash/start', 'POST', body, idempotencyKey('cash-start')), 'Starting balance changed.')} />
+      <StartForm data={data} busy={busy} change onSave={(body) => act(() => apiSend<Data>('/api/v1/cash/start', 'POST', body, idempotencyKey('cash-start'), undefined, undefined, intentAt('cash.start', location)), 'Starting balance changed.', () => forgetKept('cash.start', { locationId: location }))} />
     </Sheet>}
     {sheet?.kind === 'detail' && <MovementSheet movement={sheet.movement} tz={tz} owner={data?.manage ?? false} busy={busy} onClose={() => setSheet(null)}
-      onUndo={(reason) => act(() => apiSend(`/api/v1/cash/movements/${sheet.movement.id}/undo`, 'POST', { reason }, idempotencyKey('cash-undo')),
+      onUndo={(reason) => act(() => apiSend(`/api/v1/cash/movements/${sheet.movement.id}/undo`, 'POST', { reason }, idempotencyKey('cash-undo'), undefined, undefined, intentAt('cash.undo', location)),
         sheet.movement.kind === 'transfer' ? 'Transfer cancelled.' : 'Undone.')} />}
   </div>;
 }
@@ -230,6 +233,9 @@ function StartForm({ data, busy, change, onSave }: { readonly data: Data; readon
   const [start, setStart] = useState(data.setup?.start_date ?? data.today);
   const [ones, setOnes] = useState(data.setup ? centsText(data.setup.ones_opening) : ''), [weekend, setWeekend] = useState(data.setup ? centsText(data.setup.weekend_opening) : '');
   const [reason, setReason] = useState(''), [error, setError] = useState<string | null>(null);
+  // FX-06: typed balances survive leaving the page inside the app (kept in this app session; balances are not drafted online).
+  const formRef = useRef<HTMLFormElement>(null);
+  const session = useFormSession(formRef, { kind: 'cash.start', scope: { locationId: data.location_id }, label: change ? 'Starting balance change' : 'Starting balance', fields: ['start_date', 'ones', 'weekend', 'reason'] });
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const a = toCents(ones || '0', true), b = toCents(weekend || '0', true);
@@ -238,11 +244,12 @@ function StartForm({ data, busy, change, onSave }: { readonly data: Data; readon
     setError(null);
     onSave({ location_id: data.location_id, start_date: start, ones: a, weekend: b, expected_version: data.setup?.version ?? 0, reason: change ? reason.trim() : null });
   };
-  return <form className="cr-form" onSubmit={submit}>
-    <label className="cr-field">Start date<input className="dc-input" type="date" value={start} max={data.today} required onChange={(event) => setStart(event.target.value)} /></label>
-    <label className="cr-field">1&apos;s and 5&apos;s on hand<input className="dc-input" inputMode="decimal" placeholder="$0.00" value={ones} onChange={(event) => setOnes(event.target.value)} /></label>
-    <label className="cr-field">Weekend Safe Drop on hand<input className="dc-input" inputMode="decimal" placeholder="$0.00" value={weekend} onChange={(event) => setWeekend(event.target.value)} /></label>
-    {change && <label className="cr-field">Reason (required)<input className="dc-input" value={reason} maxLength={500} placeholder="e.g. Recounted the drawer" onChange={(event) => setReason(event.target.value)} /></label>}
+  return <form ref={formRef} className="cr-form" onSubmit={submit}>
+    <KeptNotice session={session} />
+    <label className="cr-field">Start date<input name="start_date" className="dc-input" type="date" value={start} max={data.today} required onChange={(event) => setStart(event.target.value)} /></label>
+    <label className="cr-field">1&apos;s and 5&apos;s on hand<input name="ones" className="dc-input" inputMode="decimal" placeholder="$0.00" value={ones} onChange={(event) => setOnes(event.target.value)} /></label>
+    <label className="cr-field">Weekend Safe Drop on hand<input name="weekend" className="dc-input" inputMode="decimal" placeholder="$0.00" value={weekend} onChange={(event) => setWeekend(event.target.value)} /></label>
+    {change && <label className="cr-field">Reason (required)<input name="reason" className="dc-input" value={reason} maxLength={500} placeholder="e.g. Recounted the drawer" onChange={(event) => setReason(event.target.value)} /></label>}
     {error && <p className="dc-error" role="alert">{error}</p>}
     <button type="submit" className="dc-btn" disabled={busy}>{change ? 'Save starting balance' : 'Start tracking'}</button>
     <p className="dc-sub">Owners and managers. It shows in the history as &quot;Starting balance&quot;.{change ? ' Changing it moves both balances by the difference.' : ' It can be changed later with a reason.'}</p>
@@ -283,9 +290,12 @@ function PickupSheet({ data, kind, balance, busy, onClose, onSave }: {
   readonly data: Data; readonly kind: CashKind; readonly balance: number; readonly busy: boolean; readonly onClose: () => void; readonly onSave: (body: Record<string, unknown>) => void;
 }) {
   const [full, setFull] = useState(true), [amount, setAmount] = useState(centsText(balance)), [at, setAt] = useState(() => zonedNow(data.timezone));
-  const [note, setNote] = useState(''), [error, setError] = useState<string | null>(null), name = useId();
+  const [note, setNote] = useState(''), [error, setError] = useState<string | null>(null);
   const photo = useEntryPhoto(data.location_id), requestId = useRef<{ key: string; id: string } | null>(null);
   const cents = full ? balance : toCents(amount);
+  // FX-06/FX-07: typing survives leaving and reload (online draft, author-only, 24 h); the photo is chosen again.
+  const formRef = useRef<HTMLFormElement>(null);
+  const session = useFormSession(formRef, { kind: 'cash.pickup', scope: { locationId: data.location_id }, label: 'Cash pickup', fields: ['full', 'amount', 'at', 'note'], persist: true });
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (cents === null || cents <= 0) { setError('Enter the amount picked up.'); return; }
@@ -299,18 +309,19 @@ function PickupSheet({ data, kind, balance, busy, onClose, onSave }: {
     onSave({ request_id: requestIdFor(requestId, details), ...details });
   };
   return <Sheet label={`Record pickup · ${kind === 'ones' ? "1's and 5's" : 'Weekend'}`} onClose={onClose}>
-    <form className="cr-form" onSubmit={submit}>
+    <form ref={formRef} className="cr-form" onSubmit={submit}>
+      <KeptNotice session={session} />
       <p className="cr-lead">{data.location} · on hand <strong>{dollars(balance)}</strong></p>
       <div role="radiogroup" aria-label="How much" className="cr-stack">
-        <label className="dc-rad"><input type="radio" name={name} checked={full} onChange={() => { setFull(true); setAmount(centsText(balance)); }} /><span className="dc-rad__o" aria-hidden="true" />
+        <label className="dc-rad"><input type="radio" name="full" value="yes" checked={full} onChange={() => { setFull(true); setAmount(centsText(balance)); }} /><span className="dc-rad__o" aria-hidden="true" />
           <span><strong>Full amount</strong><br /><span className="dc-sub">{dollars(balance)} · balance goes to $0.00</span></span></label>
-        <label className="dc-rad"><input type="radio" name={name} checked={!full} onChange={() => { setFull(false); setAmount(''); }} /><span className="dc-rad__o" aria-hidden="true" />
+        <label className="dc-rad"><input type="radio" name="full" value="no" checked={!full} onChange={() => { setFull(false); setAmount(''); }} /><span className="dc-rad__o" aria-hidden="true" />
           <span><strong>Part of it</strong><br /><span className="dc-sub">Type the amount; the rest stays on hand</span></span></label>
       </div>
-      <label className="cr-field">Amount<input className="dc-input" inputMode="decimal" value={full ? dollars(balance) : amount} readOnly={full} placeholder="$0.00"
+      <label className="cr-field">Amount<input name="amount" className="dc-input" inputMode="decimal" value={full ? dollars(balance) : amount} readOnly={full} placeholder="$0.00"
         onChange={(event) => setAmount(event.target.value)} /></label>
-      <label className="cr-field">Picked up at<input className="dc-input" type="datetime-local" value={at} max={zonedNow(data.timezone)} required onChange={(event) => setAt(event.target.value)} /></label>
-      <label className="cr-field">Note (optional)<input className="dc-input" value={note} maxLength={500} placeholder="e.g. Bank deposit" onChange={(event) => setNote(event.target.value)} /></label>
+      <label className="cr-field">Picked up at<input name="at" className="dc-input" type="datetime-local" value={at} max={zonedNow(data.timezone)} required onChange={(event) => setAt(event.target.value)} /></label>
+      <label className="cr-field">Note (optional)<input name="note" className="dc-input" value={note} maxLength={500} placeholder="e.g. Bank deposit" onChange={(event) => setNote(event.target.value)} /></label>
       <EntryPhotoField label="Photo" required={false} photo={photo.photo} onChoose={(file) => void photo.choose(file)} onClear={photo.clear} />
       <p className="dc-sub">Please take a photo of the cash or deposit slip for documentation.</p>
       {error && <p className="dc-error" role="alert">{error}</p>}

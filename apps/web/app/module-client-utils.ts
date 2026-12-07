@@ -260,8 +260,31 @@ export async function loadLargeLimit(locationId: string): Promise<bigint> {
  * open, and the recovery panel re-sends the SAME command with the SAME key.
  */
 export interface SendOptions { readonly intent?: { readonly kind: string; readonly locationId: string } }
+/**
+ * FX-07: send options that record the original command for a location-scoped write, taking the location from the
+ * write's own path (`/api/v1/locations/<id>/...`). A path without one gets no intent (the write is sent as before).
+ */
+/** FX-07: send options for a write whose location is known from its record. No valid id: no intent (sent as before). */
+export function intentAt(kind: string, locationId: unknown): SendOptions | undefined {
+  return typeof locationId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(locationId) ? { intent: { kind, locationId } } : undefined;
+}
+export function intentFor(kind: string, path: string): SendOptions | undefined {
+  const match = /\/api\/v1\/locations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/|$)/iu.exec(path);
+  return match?.[1] === undefined ? undefined : { intent: { kind, locationId: match[1] } };
+}
 
-async function prepareIntent(intent: NonNullable<SendOptions["intent"]>, method: string, path: string, body: unknown, key: string, confirmLarge: boolean): Promise<string> {
+/**
+ * The outcome of a finished save is recorded in the background. A next save in the SAME scope (author + location +
+ * form) waits for that record first, so the database's one-unresolved-save rule (migration 240) never mistakes a save
+ * that has already been confirmed or refused for one still in doubt. Bounded: after 5 s the next preparation goes ahead
+ * and the server answers for itself.
+ */
+const resolving = new Map<string, Promise<void>>();
+const scopeOf = (intent: NonNullable<SendOptions["intent"]>) => `${intent.locationId}\0${intent.kind}`;
+
+async function prepareIntent(intent: NonNullable<SendOptions["intent"]>, method: string, path: string, body: unknown, key: string, confirmLarge: boolean): Promise<string | null> {
+  const earlier = resolving.get(scopeOf(intent));
+  if (earlier !== undefined) await Promise.race([earlier, new Promise((resolve) => setTimeout(resolve, 5000))]);
   const requestId = attemptId();
   let response: Response;
   try {
@@ -271,14 +294,26 @@ async function prepareIntent(intent: NonNullable<SendOptions["intent"]>, method:
     throw new ApiRequestError("Not sent: the app could not reach the server, so nothing was saved. Check your connection and try again.", 0, { requestId, method: "GET", serverMessage: "Not sent." });
   }
   const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+  // No recovery record can be kept for this write here (the author's draft/intent scope is narrower than the write's own
+  // rule: an own-entry correction after leaving a location, a form kind an older server does not list yet). The write
+  // is sent exactly as before and its own route decides; only the after-the-fact recovery list does not show it.
+  // Every other refusal (signed out, an earlier save still unresolved, a changed command under the same key) stops it.
+  if (response.ok && payload.recorded === false) return null;
+  if (response.status === 404 || response.status === 422 || (response.status === 400 && payload.code === "INVALID_REQUEST")) return null;
   if (!response.ok) throw replyError(response, { ...payload, message: `Not sent: ${typeof payload.message === "string" ? payload.message : "the save could not be prepared."}` }, "GET", requestId);
   return String(payload.id);
 }
 
 /** Record the original command's answer on its intent. Best effort: an intent left open is checked again from the recovery panel. */
-export function resolveIntent(id: string, outcome: "confirmed" | "refused" | "dismissed", status: number | null): Promise<void> {
-  return fetch(`/api/v1/me/submission-intents/${id}`, { method: "PATCH", headers: { "content-type": "application/json; charset=utf-8", "x-bm-request-id": attemptId() },
+export function resolveIntent(id: string, outcome: "confirmed" | "refused" | "dismissed", status: number | null, intent?: NonNullable<SendOptions["intent"]>): Promise<void> {
+  const done = fetch(`/api/v1/me/submission-intents/${id}`, { method: "PATCH", headers: { "content-type": "application/json; charset=utf-8", "x-bm-request-id": attemptId() },
     body: JSON.stringify({ outcome, status }) }).then(() => undefined, () => undefined);
+  if (intent !== undefined) {
+    const scope = scopeOf(intent);
+    resolving.set(scope, done);
+    void done.then(() => { if (resolving.get(scope) === done) resolving.delete(scope); });
+  }
+  return done;
 }
 export const intentOpenedEvent = "bm:intent-open";
 
@@ -317,7 +352,7 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
     if (response.status < 500) commands.delete(command);
     if (intentId !== null) {
       // Recorded in the background: the form's own error handling must not wait for it.
-      if (response.status < 500) void resolveIntent(intentId, "refused", response.status);
+      if (response.status < 500) void resolveIntent(intentId, "refused", response.status, options?.intent);
       else if (typeof window !== "undefined") window.dispatchEvent(new Event(intentOpenedEvent));
     }
     throw replyError(response, payload as Record<string, unknown>, method, requestId, retryKey);
@@ -325,7 +360,7 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
   commands.delete(command);
   // Recorded in the background: the form resets for the next entry at once (hosted run 47501263719 showed a late reset
   // wiping the next entry's choice while this waited).
-  if (intentId !== null) void resolveIntent(intentId, "confirmed", response.status);
+  if (intentId !== null) void resolveIntent(intentId, "confirmed", response.status, options?.intent);
   // Setup boxes show who changed them last (owner, 18 Nov 2026); they reload after any saved change.
   if (typeof window !== "undefined") window.dispatchEvent(new Event(savedChangeEvent));
   // Audit UXN-03: every live view on this page and in other tabs checks again after a committed save.

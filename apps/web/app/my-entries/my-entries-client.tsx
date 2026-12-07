@@ -5,7 +5,7 @@ import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit"
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  apiGet, apiSend, displayDateTime, groupThousands, idempotencyKey, moneyMinorUnits, sha256Hex,
+  apiGet, apiSend, intentAt, displayDateTime, groupThousands, idempotencyKey, moneyMinorUnits, sha256Hex,
   uploadEvidenceContent, type ApiRecord, type ApiState
 } from "../module-client-utils";
 
@@ -151,7 +151,7 @@ export function MyEntriesClient() {
     const g = detailEpoch.current;
     setBusy(true);
     try {
-      const result = await apiSend<{ entry: ApiRecord }>(`/api/v1/me/entries/${text(selected.id)}/corrections`, "POST", body, idempotencyKey("own-entry-correct"));
+      const result = await apiSend<{ entry: ApiRecord }>(`/api/v1/me/entries/${text(selected.id)}/corrections`, "POST", body, idempotencyKey("own-entry-correct"), undefined, undefined, intentAt('operations.correction', (selected.location as ApiRecord | undefined)?.id));
       if (g !== detailEpoch.current) return;
       setSelected(result.entry); setPendingEvidence(null); setReadyEvidenceIds([]);
       setItems(previous => previous.map(item => item.id === result.entry.id ? result.entry : item));
@@ -222,7 +222,7 @@ export function MyEntriesClient() {
     setBusy(true);
     try {
       const result = await apiSend<{ entry: ApiRecord }>(`/api/v1/me/entries/${text(selected.id)}/cancellation`, "POST",
-        { expected_version: Number(record(selected).version), cancellation_reason: reason }, idempotencyKey("own-entry-cancel"));
+        { expected_version: Number(record(selected).version), cancellation_reason: reason }, idempotencyKey("own-entry-cancel"), undefined, undefined, intentAt('operations.cancellation', (selected.location as ApiRecord | undefined)?.id));
       if (g !== detailEpoch.current) return;
       setSelected(result.entry); setItems(previous => previous.map(item => item.id === result.entry.id ? result.entry : item));
       const history = await apiGet<RevisionPage>(`/api/v1/me/entries/${text(selected.id)}/revisions?limit=25`);

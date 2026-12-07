@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { apiGet, apiSend, idempotencyKey } from "../module-client-utils";
+import { apiGet, apiSend, intentFor, idempotencyKey } from "../module-client-utils";
 import { useInvoicePhotos, type InvoicePhoto } from "../operations/fuel-invoice-photos";
 import { SmallPhoto } from "../small-photo";
 import { clockLabel, dayCheck, posDateLabel, shortOverLabel, tillCheck, typedCents, type PosDayNumbers, type PosTillNumbers } from "../../lib/pos-checks";
@@ -300,7 +300,7 @@ function SendForm({ base, locationId, label, command, optional = false, onSent, 
   async function send(notUsed: boolean) {
     setBusy(true); setMessage(null);
     try {
-      await apiSend(`${base}/docs`, "POST", { ...command, photos: notUsed ? [] : photos.evidenceIds, not_used: notUsed }, key.current);
+      await apiSend(`${base}/docs`, "POST", { ...command, photos: notUsed ? [] : photos.evidenceIds, not_used: notUsed }, key.current, undefined, undefined, intentFor("pos.report", base));
       key.current = idempotencyKey("pos-doc"); photos.clear(); await onSent();
     } catch (error) { setMessage(errorText(error)); key.current = idempotencyKey("pos-doc"); }
     finally { setBusy(false); }
@@ -381,7 +381,7 @@ function DocCard({ doc, title, name, meta, base, manage, opsPaymentOut, reload }
   async function review(action: "save" | "flag") {
     setBusy(true); setMessage(null);
     try {
-      await apiSend(`${base}/docs/${doc.id}/review`, "POST", { action, note: action === "flag" && note.trim() ? note.trim() : null, expected_version: doc.version }, idempotencyKey("pos-review"));
+      await apiSend(`${base}/docs/${doc.id}/review`, "POST", { action, note: action === "flag" && note.trim() ? note.trim() : null, expected_version: doc.version }, idempotencyKey("pos-review"), undefined, undefined, intentFor("pos.report", base));
       setFlagging(false); await reload();
     } catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
@@ -478,7 +478,7 @@ function PendingCard({ pending, inUse, title, base, manage, opsPaymentOut, reloa
   async function decide(action: "use" | "keep") {
     setBusy(true); setMessage(null);
     try {
-      await apiSend(`${base}/docs/${pending.id}/review`, "POST", { action, note: note.trim() ? note.trim() : null, expected_version: pending.version }, idempotencyKey("pos-decide"));
+      await apiSend(`${base}/docs/${pending.id}/review`, "POST", { action, note: note.trim() ? note.trim() : null, expected_version: pending.version }, idempotencyKey("pos-decide"), undefined, undefined, intentFor("pos.report", base));
       await reload();
     } catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
@@ -602,7 +602,7 @@ function FixForm({ doc, base, opsPaymentOut, onDone }: { readonly doc: Doc; read
     if (typeof values === "string") { setMessage(values); return; }
     setBusy(true); setMessage(null);
     try {
-      await apiSend(`${base}/docs/${doc.id}/fix`, "PUT", { kind: doc.kind, values, expected_version: doc.version, note: fixNote.trim() || null }, idempotencyKey("pos-fix"));
+      await apiSend(`${base}/docs/${doc.id}/fix`, "PUT", { kind: doc.kind, values, expected_version: doc.version, note: fixNote.trim() || null }, idempotencyKey("pos-fix"), undefined, undefined, intentFor("pos.report", base));
       // A fuel name linked to the wrong grade is remembered for this store (used for every report read after this).
       const regraded = grades.filter((line, index) => readGrades[index] !== undefined && readGrades[index]?.grade !== line.grade);
       if (regraded.length > 0) await apiSend(`${base}/setup/fuel-names`, "PUT", { names: regraded.map((line) => ({ printed: line.name, grade: line.grade })) }, idempotencyKey("pos-names"));

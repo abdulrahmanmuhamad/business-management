@@ -5,7 +5,7 @@ import { EntryPhotoGallery } from "./entry-photo-field";
 import { InvoicePhotoPicker, useInvoicePhotos } from "./fuel-invoice-photos";
 import { LotteryScratch } from "./lottery-scratch";
 import { LotteryMonth } from "./lottery-month";
-import { apiGet, apiSend, idempotencyKey } from "../module-client-utils";
+import { apiGet, apiSend, intentFor, idempotencyKey } from "../module-client-utils";
 
 /**
  * Lottery (owner, 15 Nov 2026). Day totals: Register (punched on the selling register) and Actual (the lottery machine
@@ -126,7 +126,7 @@ function DayTotals({ root, locationId, data, timezone, onSaved, onPhotos, onTabl
       await apiSend(root, "PUT", { business_date: data.business_date, expected_version: data.day?.version ?? 0,
         lotto_register: values.lottoRegister, lotto_actual: values.lottoActual, scratch_register: values.scratchRegister,
         payout_register: values.payoutRegister, payout_actual: values.payoutActual,
-        machine_photos: machinePhotos.evidenceIds, register_photos: registerPhotos.evidenceIds }, idempotencyKey("lottery-day"));
+        machine_photos: machinePhotos.evidenceIds, register_photos: registerPhotos.evidenceIds }, idempotencyKey("lottery-day"), undefined, undefined, intentFor("lottery.day", root));
       machinePhotos.clear(); registerPhotos.clear();
       await onSaved();
     } catch (error) { setMessage({ ok: false, text: errorText(error) }); }

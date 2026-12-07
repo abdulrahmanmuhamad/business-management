@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { EntryPhotoGallery } from "./entry-photo-field";
 import { InvoicePhotoPicker, useInvoicePhotos } from "./fuel-invoice-photos";
 import { EbtHistoryPanel } from "./ebt-history-panel";
-import { apiGet, apiSend, idempotencyKey } from "../module-client-utils";
+import { apiGet, apiSend, intentFor, idempotencyKey } from "../module-client-utils";
 
 /**
  * EBT (owner, 14 Nov 2026): one box per shift of the station's shift pattern for the day. The people working a shift
@@ -127,10 +127,10 @@ function EbtDialog({ root, locationId, day, shift, entry, onClose, onSaved }: {
     setBusy(true); setMessage(null);
     try {
       if (entry === null) {
-        await apiSend(root, "POST", { business_date: day.business_date, position: shift.position, amount_cents: cents, note: note.trim(), photos: photos.evidenceIds }, idempotencyKey("ebt-entry"));
+        await apiSend(root, "POST", { business_date: day.business_date, position: shift.position, amount_cents: cents, note: note.trim(), photos: photos.evidenceIds }, idempotencyKey("ebt-entry"), undefined, undefined, intentFor("ebt.entry", root));
       } else {
         await apiSend(`${root}/${entry.id}`, "PATCH", { expected_version: entry.version, amount_cents: cents, note: note.trim(),
-          photos: photos.evidenceIds.length > 0 ? photos.evidenceIds : null }, idempotencyKey("ebt-entry-change"));
+          photos: photos.evidenceIds.length > 0 ? photos.evidenceIds : null }, idempotencyKey("ebt-entry-change"), undefined, undefined, intentFor("ebt.entry", root));
       }
       photos.clear(); await onSaved(entry === null ? "EBT saved. It is added to this day's payouts." : "EBT changed.");
     } catch (error) { setMessage(errorText(error)); }
@@ -139,7 +139,7 @@ function EbtDialog({ root, locationId, day, shift, entry, onClose, onSaved }: {
   async function remove() {
     if (entry === null) return;
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/${entry.id}`, "DELETE", { expected_version: entry.version }, idempotencyKey("ebt-entry-delete")); await onSaved("EBT entry deleted. It no longer counts in payouts."); }
+    try { await apiSend(`${root}/${entry.id}`, "DELETE", { expected_version: entry.version }, idempotencyKey("ebt-entry-delete"), undefined, undefined, intentFor("ebt.entry", root)); await onSaved("EBT entry deleted. It no longer counts in payouts."); }
     catch (error) { setMessage(errorText(error)); setConfirming(false); }
     finally { setBusy(false); }
   }

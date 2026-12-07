@@ -84,6 +84,16 @@ export function writeFields(form: HTMLFormElement, values: FieldValues): void {
 }
 
 /**
+ * A form in a sheet closes on a confirmed save instead of resetting. Call this after the save is CONFIRMED to forget
+ * what was kept for it, here and online, so the next sheet opens empty. Never call it before or on failure.
+ */
+export function forgetKept(kind: string, scope: { readonly locationId: string; readonly date?: string | undefined }): void {
+  kept.delete(formScopeKey(kind, scope));
+  if (scope.locationId !== "") void fetch(draftUrl(kind, scope), { method: "DELETE", cache: "no-store", headers: { "x-bm-request-id": globalThis.crypto.randomUUID() } }).catch(() => undefined);
+  notify();
+}
+
+/**
  * FX-07: with `persist`, typing is also saved as an online draft (owner-only, 24 h) once the person pauses. "Draft saved"
  * appears only after the server acknowledged it; a draft changed in another tab or device is never overwritten.
  */

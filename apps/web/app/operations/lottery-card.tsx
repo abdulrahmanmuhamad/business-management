@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useConfirmLarge } from "../use-confirm-large";
-import { apiGet, apiSend, groupThousands, idempotencyKey, ApiRequestError, loadLargeLimit, type ApiRecord } from "../module-client-utils";
+import { apiGet, apiSend, intentFor, groupThousands, idempotencyKey, ApiRequestError, loadLargeLimit, type ApiRecord } from "../module-client-utils";
 import { lotteryMinorUnits } from "../../lib/lottery-api";
 
 const components = [["lottery_sales","Lottery Sales"],["lottery_payouts","Lottery Payouts"],["scratch_off_sales","Scratch-Off Sales"]] as const;
@@ -77,7 +77,7 @@ export function LotteryCard({locationId,businessDate,enabled,settingsVersion,can
     const body=action==="create"?{business_date:businessDate,component,field,amount:{currency:day.currency,minor_units:units}}:
       {expected_version:selected?.version,reason,...(action==="correct"?{amount:{currency:day.currency,minor_units:units}}:{})};
     const g=++generation.current;setBusy(true);setViewing(false);
-    try {await apiSend(action==="create"?`${root}/contributions`:`${root}/contributions/${String(selected?.id)}/${action==="correct"?"corrections":"cancellation"}`,"POST",body,idempotencyKey("lottery"));
+    try {await apiSend(action==="create"?`${root}/contributions`:`${root}/contributions/${String(selected?.id)}/${action==="correct"?"corrections":"cancellation"}`,"POST",body,idempotencyKey("lottery"),undefined,undefined,intentFor("lottery.day",root));
       if(!current(g))return;setDrafts(prior=>({...prior,[cellKey]:""}));setSelected(null);setHistory([]);setAmount("");setReason("");await refresh(g);if(current(g))setMessage(action==="cancel"?"Lottery cell cancelled; its row is incomplete.":"Lottery cell saved.");}
     catch(error){if(!current(g))return;
       await recover(action==="create"?null:String(selected?.id),error instanceof ApiRequestError&&error.status===409,g);}

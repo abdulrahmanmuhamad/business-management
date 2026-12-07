@@ -10,7 +10,10 @@ import { objectBody, requireSameOrigin, requireSameOriginRead, uuidString } from
 const headers = { "cache-control": "no-store, private" };
 const reply = (value: unknown, status = 200) => Response.json(value, { status, headers });
 const refuse = (code: string, status: number, message: string) => reply({ code, message }, status);
-const kinds = new Set(["operations.safe-drop", "operations.payout"]);
+// Kept in step with bm.form_draft_fields (migrations 237, 241); the database is the authority, this refuses early.
+const kinds = new Set(["operations.safe-drop", "operations.payout", "operations.correction", "operations.cancellation", "cash.pickup", "cash.conversion",
+  "cash.start", "cash.undo", "cash.transfer", "lottery.day", "fuel.ledger", "ebt.entry", "pnc.receipt", "pos.report", "pay.record", "pay.advance",
+  "pay.advance-decision", "hours.unscheduled"]);
 const scopeText = (value: unknown) => typeof value === "string" && /^[0-9A-Za-z:_-]{0,40}$/u.test(value) ? value : null;
 
 function failure(error: unknown) {

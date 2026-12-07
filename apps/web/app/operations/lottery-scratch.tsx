@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { apiSend, idempotencyKey } from "../module-client-utils";
+import { apiSend, intentFor, idempotencyKey } from "../module-client-utils";
 import { errorText, longDate, lotMoney, parseMoney, type LotteryData, type LotteryRow } from "./lottery-days";
 
 /**
@@ -37,7 +37,7 @@ export function LotteryScratch({ root, data, onSaved }: { readonly root: string;
     if (wrong) { const row = rows.find((x) => x.pack_id === wrong.pack_id) as LotteryRow;
       setMessage({ ok: false, text: `Cell ${row.cell_number}: ${wrong.closing} does not fit. This pack counts ${row.direction}${row.direction === "down" ? " (the closing can't be higher than the opening)" : " (the closing can't be lower than the opening)"}.` }); return; }
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/closings`, "POST", { business_date: data.business_date, items }, idempotencyKey("lottery-closings"));
+    try { await apiSend(`${root}/closings`, "POST", { business_date: data.business_date, items }, idempotencyKey("lottery-closings"), undefined, undefined, intentFor("lottery.day", root));
       setDrafts({}); setMessage({ ok: true, text: "Closings saved." }); await onSaved(); }
     catch (error) { setMessage({ ok: false, text: errorText(error) }); } finally { setBusy(false); }
   }
@@ -133,17 +133,17 @@ function PackDialog({ root, data, start, onClose, onSaved }: {
     setBusy(true);
     try {
       if (mode === "sold_out" || mode === "replaced") {
-        await apiSend(`${root}/packs`, "POST", { business_date: data.business_date, cell_id: row?.cell_id, expected_pack_id: row?.pack_id, last_number: last, reason: mode, ...pack }, idempotencyKey("lottery-pack"));
+        await apiSend(`${root}/packs`, "POST", { business_date: data.business_date, cell_id: row?.cell_id, expected_pack_id: row?.pack_id, last_number: last, reason: mode, ...pack }, idempotencyKey("lottery-pack"), undefined, undefined, intentFor("lottery.day", root));
         await onSaved(mode === "sold_out" ? `New pack in cell ${row?.cell_number}. Both packs count toward today.` : `Pack replaced in cell ${row?.cell_number}.`);
       } else if (mode === "add") {
-        await apiSend(`${root}/cells`, "POST", { business_date: data.business_date, cell_number: wholeNumber(form.cell), ...pack }, idempotencyKey("lottery-cell"));
+        await apiSend(`${root}/cells`, "POST", { business_date: data.business_date, cell_number: wholeNumber(form.cell), ...pack }, idempotencyKey("lottery-cell"), undefined, undefined, intentFor("lottery.day", root));
         await onSaved(`Cell ${wholeNumber(form.cell)} added.`);
       } else if (mode === "remove") {
-        await apiSend(`${root}/cells/${row?.cell_id}`, "DELETE", { business_date: data.business_date, expected_pack_id: row?.pack_id, last_number: last }, idempotencyKey("lottery-cell-remove"));
+        await apiSend(`${root}/cells/${row?.cell_id}`, "DELETE", { business_date: data.business_date, expected_pack_id: row?.pack_id, last_number: last }, idempotencyKey("lottery-cell-remove"), undefined, undefined, intentFor("lottery.day", root));
         await onSaved(`Cell ${row?.cell_number} removed from ${longDate(data.business_date)} on.`);
       } else {
         await apiSend(`${root}/packs/${row?.pack_id}`, "PATCH", { expected_version: row?.pack_version, game_name: pack.game_name, book_number: pack.book_number,
-          ticket_cents: pack.ticket_cents, opening: pack.opening, direction: pack.direction, reason: form.reason.trim() }, idempotencyKey("lottery-pack-fix"));
+          ticket_cents: pack.ticket_cents, opening: pack.opening, direction: pack.direction, reason: form.reason.trim() }, idempotencyKey("lottery-pack-fix"), undefined, undefined, intentFor("lottery.day", root));
         await onSaved(`Cell ${row?.cell_number} pack fixed.`);
       }
     } catch (error) { setMessage(errorText(error)); } finally { setBusy(false); }

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import type { FuelInvoiceLine, FuelInvoicePage } from '@bm/database';
-import { apiGet, apiSend, idempotencyKey, type ApiRecord } from '../../module-client-utils';
+import { apiGet, apiSend, intentFor, idempotencyKey, type ApiRecord } from '../../module-client-utils';
 import { useToast } from '../../toast';
 import { useConfirm } from '../../confirm-dialog';
 import { PhotoViewer, type ViewerItem } from '../../photo-viewer';
@@ -184,7 +184,7 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
     setBusy(true); setMessage(null);
     try {
       const saved = await apiSend<FuelInvoicePage>(url, 'PUT', { expected_version: invoice?.version ?? 0, supplier: supplier.trim(), invoice_number: number.trim(),
-        due_date: due === '' ? null : due, lines: kept, total_cents: sum, note }, idempotencyKey('fuel-invoice-save'));
+        due_date: due === '' ? null : due, lines: kept, total_cents: sum, note }, idempotencyKey('fuel-invoice-save'), undefined, undefined, intentFor('fuel.ledger', url));
       onSaved(saved); toast.success('Invoice cost saved.');
     } catch (error) { setMessage(error instanceof Error ? error.message : 'The invoice cost could not be saved.'); }
     finally { setBusy(false); }

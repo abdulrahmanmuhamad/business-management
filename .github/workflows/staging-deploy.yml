@@ -18,7 +18,7 @@ on:
         description: Runbook step to run
         required: true
         type: choice
-        options: [probe, stage-helper, receive, status, backup, verify-backup, prune, build, preflight, deploy, health]
+        options: [probe, stage-helper, receive, status, recovery-status, backup, verify-backup, prune, build, preflight, deploy, health]
       sha:
         description: Approved commit (full 40-character SHA; required for every step except probe and stage-helper)
         required: false

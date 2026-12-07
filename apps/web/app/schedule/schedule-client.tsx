@@ -1,4 +1,5 @@
 "use client";
+import { KeptForm } from "../form-session";
 import { OutlineIcon } from '@bm/ui';
 import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit";
 
@@ -814,7 +815,7 @@ export function ScheduleClient({
       {detailUnavailable && <p className="module-message" role="status">Published assignments remain readable. Builder details are unavailable for this older publication, so replacement and shift editing are disabled. Separately authorized temporary coverage remains available.</p>}
       {canBuildSchedule && !showLegacyBuilder && managerPresentation ? <p className="field-note">Shifts are planned on the calendar above.</p> : null}
       {canBuildSchedule && showLegacyBuilder ? <div className="module-grid module-grid--two">
-        <form className="module-card module-form" onSubmit={(event) => void createTemplate(event)}>
+        <KeptForm kind="schedule.template" locationId={locationId} label="Shift template" className="module-card module-form" onSubmit={(event) => void createTemplate(event)}>
           <h2>Shift Template</h2>
           <Field label="Name"><input name="name" placeholder="Opening" required /></Field>
           <Field label="Local start"><input name="local_start" type="time" defaultValue="08:00" required /></Field>
@@ -824,7 +825,7 @@ export function ScheduleClient({
           <Field label="Grace after minutes"><input name="grace_after_minutes" inputMode="numeric" defaultValue="60" required /></Field>
           <button className="module-button" disabled={busy} type="submit">Save Template</button>
           <p className="field-note">Templates are immutable in the current scheduling backend. Rename, archive, and delete are not available.</p>
-        </form>
+        </KeptForm>
 
         {!detailUnavailable && <form className="module-card module-form" onSubmit={reviewReplacement}>
           <h2>Schedule Draft</h2>

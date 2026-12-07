@@ -71,3 +71,29 @@ test('unsent entries are kept across module, day, location and Back, and leaving
     await context.close();
   } finally { await pool.end(); }
 });
+
+test('setup forms ask before unsent typing is lost and forget it once it is saved', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Kept setup');
+  const [a = ''] = target.locations;
+  try {
+    const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
+    await page.goto(`/administration?location=${a}&view=modules`);
+    const label = page.getByLabel('New category label');
+    await label.fill('Hot food');
+    const schedule = page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Schedule' });
+    await schedule.click();
+    const dialog = page.getByRole('dialog', { name: 'You have an unsent entry' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('New sales category');
+    await dialog.getByRole('button', { name: 'Stay' }).click();
+    await expect(page).toHaveURL(/\/administration/u);
+    await expect(label).toHaveValue('Hot food');
+    // Saved: nothing is left to protect, so leaving does not ask.
+    await page.getByRole('button', { name: 'Create Category' }).click();
+    await expect(page.getByText('Hot food').last()).toBeVisible();
+    await schedule.click();
+    await expect(page).toHaveURL(/\/schedule/u);
+    await context.close();
+  } finally { await pool.end(); }
+});

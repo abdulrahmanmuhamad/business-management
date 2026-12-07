@@ -1,4 +1,5 @@
 'use client';
+import { KeptForm } from "../form-session";
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LastChanged } from './last-changed';
 import { apiGet, apiSend, idempotencyKey, moneyMinorUnits } from '../module-client-utils';
@@ -44,7 +45,7 @@ export function CashSettingsCard({ locationId, locationName }: { readonly locati
   }
   if (settings === null || !settings.can_edit) return null;
   const named = (stored: string, fallback: string) => stored === fallback ? '' : stored;
-  return <form className="module-card module-form" onSubmit={event => void save(event)} key={settings.version} aria-labelledby={`cash-settings-${locationId}`}>
+  return <KeptForm kind="setup.cash-settings" locationId={locationId} label="Cash settings" className="module-card module-form" onSubmit={event => void save(event)} key={settings.version} aria-labelledby={`cash-settings-${locationId}`}>
     <h2 id={`cash-settings-${locationId}`}>Cash alerts and names · {locationName}</h2>
     <p className="field-note">Owners and managers are told when someone else records a Safe Drop or Payout above this amount. The notice never shows the amount.</p>
     <label className="toggle-field"><input type="checkbox" name="alert_enabled" defaultChecked={settings.alert_enabled === true} /> Tell me about large Safe Drops and Payouts</label>
@@ -56,5 +57,5 @@ export function CashSettingsCard({ locationId, locationName }: { readonly locati
     <button className="module-button" disabled={busy}>Save</button>
     {message !== '' && <p role="status">{message}</p>}
     <LastChanged locationId={locationId} box="cash_settings" />
-  </form>;
+  </KeptForm>;
 }

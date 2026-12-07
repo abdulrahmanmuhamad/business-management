@@ -245,7 +245,7 @@ function StartForm({ data, busy, change, onSave }: { readonly data: Data; readon
     onSave({ location_id: data.location_id, start_date: start, ones: a, weekend: b, expected_version: data.setup?.version ?? 0, reason: change ? reason.trim() : null });
   };
   return <form ref={formRef} className="cr-form" onSubmit={submit}>
-    <KeptNotice session={session} />
+    <KeptNotice session={session} onDiscard={() => { setStart(data.setup?.start_date ?? data.today); setOnes(data.setup ? centsText(data.setup.ones_opening) : ''); setWeekend(data.setup ? centsText(data.setup.weekend_opening) : ''); setReason(''); }} />
     <label className="cr-field">Start date<input name="start_date" className="dc-input" type="date" value={start} max={data.today} required onChange={(event) => setStart(event.target.value)} /></label>
     <label className="cr-field">1&apos;s and 5&apos;s on hand<input name="ones" className="dc-input" inputMode="decimal" placeholder="$0.00" value={ones} onChange={(event) => setOnes(event.target.value)} /></label>
     <label className="cr-field">Weekend Safe Drop on hand<input name="weekend" className="dc-input" inputMode="decimal" placeholder="$0.00" value={weekend} onChange={(event) => setWeekend(event.target.value)} /></label>
@@ -310,7 +310,7 @@ function PickupSheet({ data, kind, balance, busy, onClose, onSave }: {
   };
   return <Sheet label={`Record pickup · ${kind === 'ones' ? "1's and 5's" : 'Weekend'}`} onClose={onClose}>
     <form ref={formRef} className="cr-form" onSubmit={submit}>
-      <KeptNotice session={session} />
+      <KeptNotice session={session} onDiscard={() => { setFull(true); setAmount(centsText(balance)); setAt(zonedNow(data.timezone)); setNote(''); }} />
       <p className="cr-lead">{data.location} · on hand <strong>{dollars(balance)}</strong></p>
       <div role="radiogroup" aria-label="How much" className="cr-stack">
         <label className="dc-rad"><input type="radio" name="full" value="yes" checked={full} onChange={() => { setFull(true); setAmount(centsText(balance)); }} /><span className="dc-rad__o" aria-hidden="true" />

@@ -202,7 +202,7 @@ function NewTransfer({ places, banks, owner, busy, onClose, onSave }: {
       {activeBanks.map((item) => <option key={item.id} value={item.id}>{bankName(item)} · {item.location}</option>)}</select></label>;
   return <Sheet label="New transfer" onClose={onClose}>
     <form ref={formRef} className="cr-form" onSubmit={submit}>
-      <KeptNotice session={session} />
+      <KeptNotice session={session} onDiscard={() => { setAmount(''); setDate(refPlace?.today ?? ''); setNote(''); }} />
       <div className="cr-box">
         <p className="cr-cap">FROM</p>
         {(fromKind === 'ones' || fromKind === 'weekend') && <label className="cr-field">Location<select className="dc-input" value={from} onChange={(event) => { setFrom(event.target.value); photo.clear(); }}>

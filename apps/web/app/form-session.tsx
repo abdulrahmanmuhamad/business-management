@@ -48,11 +48,11 @@ export function keptValues(key: string): FieldValues | undefined { return kept.g
 const fieldTypesNeverKept = new Set(["file", "password", "hidden", "submit", "button", "reset", "image"]);
 
 /** Read the allowlisted named fields of a form (no files, passwords or hidden values). */
-export function readFields(form: HTMLFormElement, allow: readonly string[]): FieldValues {
+export function readFields(form: HTMLFormElement, allow: readonly string[] | "named"): FieldValues {
   const values: Record<string, string | boolean> = {};
   for (const element of Array.from(form.elements)) {
     if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement)) continue;
-    if (element.name === "" || !allow.includes(element.name)) continue;
+    if (element.name === "" || (allow !== "named" && !allow.includes(element.name))) continue;
     if (element instanceof HTMLInputElement) {
       if (fieldTypesNeverKept.has(element.type)) continue;
       if (element.type === "checkbox") { values[element.name] = element.checked; continue; }
@@ -87,9 +87,9 @@ export function writeFields(form: HTMLFormElement, values: FieldValues): void {
  * A form in a sheet closes on a confirmed save instead of resetting. Call this after the save is CONFIRMED to forget
  * what was kept for it, here and online, so the next sheet opens empty. Never call it before or on failure.
  */
-export function forgetKept(kind: string, scope: { readonly locationId: string; readonly date?: string | undefined }): void {
+export function forgetKept(kind: string, scope: { readonly locationId: string; readonly date?: string | undefined }, online = true): void {
   kept.delete(formScopeKey(kind, scope));
-  if (scope.locationId !== "") void fetch(draftUrl(kind, scope), { method: "DELETE", cache: "no-store", headers: { "x-bm-request-id": globalThis.crypto.randomUUID() } }).catch(() => undefined);
+  if (online && scope.locationId !== "") void fetch(draftUrl(kind, scope), { method: "DELETE", cache: "no-store", headers: { "x-bm-request-id": globalThis.crypto.randomUUID() } }).catch(() => undefined);
   notify();
 }
 
@@ -109,16 +109,18 @@ async function draftRequest(method: "GET" | "PUT" | "DELETE", url: string, body?
 
 /**
  * Register a form. `kind` names the form ("operations.safe-drop"); `scope` is the exact location (and day) it belongs
- * to, so two locations never share kept values; `fields` is the allowlist; `label` is how the leave dialog names it.
+ * to, so two locations never share kept values; `fields` is the allowlist, or "named" for every named field of a form
+ * whose typing is only kept in this app session (never drafted online); `label` is how the leave dialog names it.
  */
 export function useFormSession(form: RefObject<HTMLFormElement | null>, options: {
-  readonly kind: string; readonly scope: { readonly locationId: string; readonly date?: string | undefined }; readonly fields: readonly string[]; readonly label: string;
+  readonly kind: string; readonly scope: { readonly locationId: string; readonly date?: string | undefined }; readonly fields: readonly string[] | "named"; readonly label: string;
   readonly persist?: boolean;
 }): FormSessionState & { readonly discard: () => void } {
   const key = formScopeKey(options.kind, options.scope);
   const [state, setState] = useState<FormSessionState>({ restored: false, dirty: false });
   const fields = useRef(options.fields), label = useRef(options.label);
-  const persist = options.persist === true && options.scope.locationId !== "";
+  // "named" (every named field) is for keeping typing in this tab only; an online draft always needs an explicit allowlist.
+  const persist = options.persist === true && options.fields !== "named" && options.scope.locationId !== "";
   const url = draftUrl(options.kind, options.scope);
   const revision = useRef(0), timer = useRef<number | undefined>(undefined), restoring = useRef(false), stopped = useRef(false);
   useEffect(() => { fields.current = options.fields; label.current = options.label; });
@@ -205,9 +207,13 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
 }
 
 /** "Your unsent entry is back" note for a restored form, with Discard. */
-export function KeptNotice({ session }: { readonly session: FormSessionState & { readonly discard: () => void } }) {
+/**
+ * `onDiscard`: a controlled form (values in React state) clears its own state too, since resetting the form element does
+ * not change React state. `discardable={false}`: no button (a dialog whose Cancel already discards).
+ */
+export function KeptNotice({ session, onDiscard, discardable = true }: { readonly session: FormSessionState & { readonly discard: () => void }; readonly onDiscard?: () => void; readonly discardable?: boolean }) {
   const time = session.savedAt === undefined ? "" : new Date(session.savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const discard = <button type="button" className="text-link" onClick={session.discard}>Discard it</button>;
+  const discard = discardable ? <button type="button" className="text-link" onClick={() => { session.discard(); onDiscard?.(); }}>Discard it</button> : null;
   if (session.draft === "conflict") return <p className="kept-notice" role="alert">This draft was changed in another tab or on another device, so it is no longer saved from here. Reload to see the latest draft.</p>;
   if (session.restoredFrom === "server") return <p className="kept-notice" role="status">Your draft from {time} is back. It is not posted until you save it. {discard}</p>;
   if (session.draft === "saved" && session.dirty) return <p className="kept-notice kept-notice--quiet" role="status">Draft saved {time} (not posted). {discard}</p>;
@@ -301,4 +307,41 @@ export function LeaveGuardProvider({ children }: { readonly children: ReactNode 
       </div> : null}
     </dialog>
   </LeaveContext.Provider>;
+}
+
+/**
+ * FX-06: keep a form's unsent typing in this app session (every named field), for a form whose location is in its
+ * module's API path (`/api/v1/locations/<id>/...`). `record` separates one record's form from another's. Returns the
+ * session plus `cancel` (the person discards on purpose) and `saved` (forget after a CONFIRMED save).
+ */
+export function useKeptForm(form: RefObject<HTMLFormElement | null>, options: { readonly kind: string; readonly path: string; readonly date?: string | undefined; readonly record?: string | undefined; readonly label: string }) {
+  const locationId = /\/api\/v1\/locations\/([0-9a-f-]{36})(?:\/|$)/iu.exec(options.path)?.[1] ?? "";
+  const kind = `${options.kind}:${options.record ?? "new"}`, scope = { locationId, date: options.date };
+  const session = useFormSession(form, { kind, scope, fields: "named", label: options.label });
+  return { session, cancel: () => forgetKept(kind, scope, false), saved: () => forgetKept(kind, scope, false) };
+}
+
+/**
+ * FX-06: a drop-in `<form>` for setup and other uncontrolled forms (named fields, values read with FormData). Unsent typing
+ * is kept in this app session and the leave guard asks before it is lost. When a save completes after this form's own
+ * submit (the shared send path announces every confirmed save), what was kept is forgotten, so a form that re-mounts
+ * with fresh server values never gets old typing back. A failed save keeps it. Never drafted online.
+ */
+export function KeptForm({ kind, locationId, record, label, children, ...form }: Omit<React.ComponentProps<"form">, "ref"> & {
+  readonly kind: string; readonly locationId: string; readonly record?: string | undefined; readonly label: string;
+}) {
+  const ref = useRef<HTMLFormElement>(null);
+  const kept = useKeptForm(ref, { kind, path: `/api/v1/locations/${locationId}`, record, label });
+  const submitted = useRef(false);
+  const { saved } = kept;
+  useEffect(() => {
+    const confirmed = () => { if (submitted.current) { submitted.current = false; saved(); } };
+    window.addEventListener("bm:saved-change", confirmed);
+    return () => window.removeEventListener("bm:saved-change", confirmed);
+  }, [saved]);
+  const onSubmit = form.onSubmit;
+  return <form {...form} ref={ref} onSubmit={(event) => { submitted.current = true; onSubmit?.(event); }}>
+    <KeptNotice session={kept.session} />
+    {children}
+  </form>;
 }

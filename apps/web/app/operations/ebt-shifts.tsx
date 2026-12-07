@@ -1,5 +1,6 @@
 "use client";
 
+import { KeptNotice, useKeptForm } from "../form-session";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { EntryPhotoGallery } from "./entry-photo-field";
 import { InvoicePhotoPicker, useInvoicePhotos } from "./fuel-invoice-photos";
@@ -117,6 +118,9 @@ function EbtDialog({ root, locationId, day, shift, entry, onClose, onSaved }: {
   useEffect(() => { ref.current?.showModal(); }, []);
   const needPhotos = entry === null;
 
+  // FX-06: unsent typing is kept when leaving with the dialog open; Cancel discards it; a confirmed save forgets it.
+  const formRef = useRef<HTMLFormElement>(null);
+  const kept = useKeptForm(formRef, { kind: "ebt.entry", path: root, date: day.business_date, record: `${String(shift.position)}:${entry?.id ?? "new"}`, label: "EBT amount" });
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const cents = parseCents(amount);
@@ -132,7 +136,7 @@ function EbtDialog({ root, locationId, day, shift, entry, onClose, onSaved }: {
         await apiSend(`${root}/${entry.id}`, "PATCH", { expected_version: entry.version, amount_cents: cents, note: note.trim(),
           photos: photos.evidenceIds.length > 0 ? photos.evidenceIds : null }, idempotencyKey("ebt-entry-change"), undefined, undefined, intentFor("ebt.entry", root));
       }
-      photos.clear(); await onSaved(entry === null ? "EBT saved. It is added to this day's payouts." : "EBT changed.");
+      kept.saved(); photos.clear(); await onSaved(entry === null ? "EBT saved. It is added to this day's payouts." : "EBT changed.");
     } catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
@@ -143,14 +147,15 @@ function EbtDialog({ root, locationId, day, shift, entry, onClose, onSaved }: {
     catch (error) { setMessage(errorText(error)); setConfirming(false); }
     finally { setBusy(false); }
   }
-  return <dialog ref={ref} className="fuel-ledger__dialog ebt-dialog" aria-labelledby="ebt-dialog-h" onCancel={(event) => { event.preventDefault(); onClose(); }}>
+  return <dialog ref={ref} className="fuel-ledger__dialog ebt-dialog" aria-labelledby="ebt-dialog-h" onCancel={(event) => { event.preventDefault(); kept.cancel(); onClose(); }}>
     <div className="fuel-ledger__dialog-head">
       <div><h2 id="ebt-dialog-h">{entry === null ? "Add EBT" : "Change EBT"}</h2><p className="field-note">{shiftTitle(shift)} · {longDate(day.business_date)}</p></div>
-      <button type="button" className="module-button module-button--secondary fuel-ledger__close" aria-label="Close" onClick={onClose}>
+      <button type="button" className="module-button module-button--secondary fuel-ledger__close" aria-label="Close" onClick={() => { kept.cancel(); onClose(); }}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg>
       </button>
     </div>
-    <form onSubmit={(event) => void submit(event)} className="module-stack">
+    <form ref={formRef} onSubmit={(event) => void submit(event)} className="module-stack">
+      <KeptNotice session={kept.session} discardable={false} />
       <label className="form-field ebt-dialog__amount"><span>EBT amount</span>
         <input name="amount" data-request-field="amount_cents" inputMode="decimal" autoComplete="off" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" required /></label>
       {entry !== null && <div className="form-field"><span className="entry-photo__label">Photo on file</span><EntryPhotoGallery canView evidenceIds={entry.photos} /></div>}
@@ -159,7 +164,7 @@ function EbtDialog({ root, locationId, day, shift, entry, onClose, onSaved }: {
       <label className="form-field"><span>Note (optional)</span><input name="note" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} /></label>
       <div className="fuel-ledger__actions ebt-dialog__actions">
         {entry !== null && !confirming && <button type="button" className="module-button module-button--danger" disabled={busy} onClick={() => setConfirming(true)}>Delete</button>}
-        <button type="button" className="module-button module-button--secondary" onClick={onClose}>Cancel</button>
+        <button type="button" className="module-button module-button--secondary" onClick={() => { kept.cancel(); onClose(); }}>Cancel</button>
         <button type="submit" className="module-button" disabled={busy || photos.busy || (needPhotos && photos.evidenceIds.length === 0)}>Save EBT</button>
       </div>
       {confirming && <div className="ebt-dialog__confirm" role="group" aria-label="Delete this EBT entry">

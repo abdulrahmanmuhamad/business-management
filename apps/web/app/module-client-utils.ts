@@ -298,6 +298,7 @@ async function prepareIntent(intent: NonNullable<SendOptions["intent"]>, method:
   // rule: an own-entry correction after leaving a location, a form kind an older server does not list yet). The write
   // is sent exactly as before and its own route decides; only the after-the-fact recovery list does not show it.
   // Every other refusal (signed out, an earlier save still unresolved, a changed command under the same key) stops it.
+  if (response.ok && payload.recorded === false) return null;
   if (response.status === 404 || response.status === 422 || (response.status === 400 && payload.code === "INVALID_REQUEST")) return null;
   if (!response.ok) throw replyError(response, { ...payload, message: `Not sent: ${typeof payload.message === "string" ? payload.message : "the save could not be prepared."}` }, "GET", requestId);
   return String(payload.id);

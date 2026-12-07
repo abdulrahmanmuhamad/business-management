@@ -392,7 +392,18 @@ export async function expectErrorEnvelope(
 ): Promise<Record<string, unknown>> {
   expect(response.status()).toBe(status);
   const body = await response.json() as Record<string, unknown>;
-  expect(body).toEqual({ code, request_id: expect.any(String), message: expect.any(String) });
+  // FX-02: the error object may also name the sender's own fields (contract `Error.fields`). Nothing else is allowed.
+  const { fields, ...envelope } = body;
+  expect(envelope).toEqual({ code, request_id: expect.any(String), message: expect.any(String) });
+  if (fields !== undefined) {
+    expect(fields !== null && typeof fields === "object" && !Array.isArray(fields)).toBe(true);
+    const entries = Object.entries(fields as Record<string, unknown>);
+    expect(entries.length).toBeGreaterThan(0);
+    for (const [name, message] of entries) {
+      expect(name).toMatch(/^[A-Za-z0-9_.]{1,64}$/u);
+      expect(typeof message === "string" && message.length > 0 && message.length <= 200).toBe(true);
+    }
+  }
   expect(response.headers()["cache-control"]).toContain("no-store");
   return body;
 }

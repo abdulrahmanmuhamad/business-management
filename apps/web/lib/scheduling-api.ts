@@ -249,9 +249,13 @@ export function scheduleError(
     "IDEMPOTENCY_CONFLICT" | "STATE_CONFLICT" | "INVALID_FIELDS" | "RATE_LIMITED" | "UNAVAILABLE",
   status: 400 | 401 | 403 | 404 | 409 | 422 | 429 | 503,
   message: string,
-  headers: Readonly<Record<string, string>> = {}
+  headers: Readonly<Record<string, string>> = {},
+  fields?: Readonly<Record<string, string>>
 ): Response {
-  return Response.json({ code, request_id: randomUUID(), message }, {
+  // FX-02: `fields` names the person's own request fields that need attention (never permissions or other people).
+  const body: { code: typeof code; request_id: string; message: string; fields?: Readonly<Record<string, string>> } = { code, request_id: randomUUID(), message };
+  if (fields !== undefined && Object.keys(fields).length > 0) body.fields = fields;
+  return Response.json(body, {
     status,
     headers: { "cache-control": "no-store, private", pragma: "no-cache", ...headers }
   });

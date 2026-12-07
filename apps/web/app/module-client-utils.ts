@@ -1,4 +1,5 @@
 "use client";
+import { markFieldErrors, submittingForm } from "./field-errors-client";
 import { useEffect, useState } from "react";
 import type { SupportAuthority } from './support-authority';
 import { announceChange } from './refresh-signal';
@@ -84,8 +85,11 @@ function replyError(response: Response, payload: Record<string, unknown>, method
   const facts = { status: response.status, code, retryAfterSeconds: retryAfter, method };
   if (response.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event("bm:signed-out"));
   if (response.status >= 409 || response.status === 0) rememberProblem(reference, response.status, idempotencyKey);
+  const fieldErrors = fieldErrorsOf(payload);
+  // FX-02: a refused write marks the named fields on the form that was submitted and focuses the first one.
+  if (method !== "GET" && fieldErrors !== undefined) markFieldErrors(submittingForm(), fieldErrors);
   return new ApiRequestError(composeMessage(serverMessage, facts, reference), response.status,
-    { code, requestId: reference, retryAfterSeconds: retryAfter, fieldErrors: fieldErrorsOf(payload), method, serverMessage, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) });
+    { code, requestId: reference, retryAfterSeconds: retryAfter, fieldErrors, method, serverMessage, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) });
 }
 
 function transportError(error: unknown, method: string, requestId: string, idempotencyKey?: string): unknown {
@@ -98,6 +102,11 @@ function transportError(error: unknown, method: string, requestId: string, idemp
   const original = error.message.trim();
   const serverMessage = original === "" ? (saveOutcome(facts) === "unknown" ? "No answer from the server." : "Could not reach the server.") : /[.!?]$/u.test(original) ? original : `${original}.`;
   return new ApiTransportError(composeMessage(serverMessage, facts, requestId), { requestId, method, serverMessage, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) });
+}
+
+/** FX-02: the field problems a refused write named, by request field name ({} when there are none). */
+export function serverFieldErrors(error: unknown): Readonly<Record<string, string>> {
+  return error instanceof ApiRequestError ? error.details.fieldErrors ?? {} : {};
 }
 
 export function idempotencyKey(prefix: string): string {

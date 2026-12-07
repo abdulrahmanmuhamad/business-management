@@ -9,7 +9,11 @@ import { authenticatedContext, policyPool } from "./server-context";
 type Params = { params: Promise<{ locationId: string; entryId?: string }> };
 const headers = { "cache-control": "no-store, private", pragma: "no-cache" };
 const success = (value: unknown, status = 200) => Response.json(value, { status, headers });
-const error = (code: string, status: number, message = "EBT is unavailable right now.") => success({ code, request_id: randomUUID(), message }, status);
+const error = (code: string, status: number, message = "EBT is unavailable right now.", fields?: Readonly<Record<string, string>>) => {
+  const reply: { code: string; request_id: string; message: string; fields?: Readonly<Record<string, string>> } = { code, request_id: randomUUID(), message };
+  if (fields !== undefined && Object.keys(fields).length > 0) reply.fields = fields;
+  return success(reply, status);
+};
 const DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const isDate = (value: unknown): value is string => typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
 const isCents = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 10_000_000;
@@ -21,7 +25,8 @@ const keys = (value: object, expected: string) => Object.keys(value).sort().join
 const invalid = () => error("INVALID_REQUEST", 400, "Check the amount and photos and try again.");
 
 function refused(value: unknown): Response {
-  const plain: Record<string, [number, string]> = {
+  // [status, message, the request field it is about (FX-02), when it is about one field]
+  const plain: Record<string, [number, string, string?]> = {
     ebt_entry_photo_required: [422, "Attach a photo of the EBT slip."],
     ebt_entry_photo: [422, "A photo is not ready yet. Wait until it finishes uploading, or take it again."],
     ebt_entry_photo_used: [409, "That photo is already attached to an EBT entry."],
@@ -31,10 +36,10 @@ function refused(value: unknown): Response {
     ebt_entry_not_yours: [422, "Only the person who entered it (within 36 hours) or a manager can change this EBT."],
     ebt_entry_version: [409, "Someone changed this EBT entry. Reload and try again."],
     ebt_entry_shift: [422, "That shift is not on this day."],
-    ebt_entry_amount: [422, "Enter an amount from 0.00 to 100,000.00."]
+    ebt_entry_amount: [422, "Enter an amount from 0.00 to 100,000.00.", "amount_cents"]
   };
   const constraint = databaseErrorConstraint(value), hit = constraint === undefined ? undefined : plain[constraint];
-  if (hit) return error(hit[0] === 409 ? "STATE_CONFLICT" : "INVALID_FIELDS", hit[0], hit[1]);
+  if (hit) return error(hit[0] === 409 ? "STATE_CONFLICT" : "INVALID_FIELDS", hit[0], hit[1], hit[0] === 422 && hit[2] !== undefined ? { [hit[2]]: hit[1] } : undefined);
   const code = databaseErrorCode(value);
   if (["BM404", "42501", "23503"].includes(code)) return error("NOT_FOUND", 404);
   if (["BM409", "40001", "23505"].includes(code)) return error("STATE_CONFLICT", 409, "Someone changed this EBT. Reload and try again.");

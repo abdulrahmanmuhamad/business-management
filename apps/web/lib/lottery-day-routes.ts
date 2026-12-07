@@ -12,7 +12,11 @@ import { authenticatedContext, policyPool } from "./server-context";
 type Params = { params: Promise<{ locationId: string; packId?: string; cellId?: string; evidenceId?: string }> };
 const headers = { "cache-control": "no-store, private", pragma: "no-cache" };
 const success = (value: unknown, status = 200) => Response.json(value, { status, headers });
-const error = (code: string, status: number, message = "Lottery is unavailable right now.") => success({ code, request_id: randomUUID(), message }, status);
+const error = (code: string, status: number, message = "Lottery is unavailable right now.", fields?: Readonly<Record<string, string>>) => {
+  const reply: { code: string; request_id: string; message: string; fields?: Readonly<Record<string, string>> } = { code, request_id: randomUUID(), message };
+  if (fields !== undefined && Object.keys(fields).length > 0) reply.fields = fields;
+  return success(reply, status);
+};
 const DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const isDate = (value: unknown): value is string => typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
 const isCents = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 100_000_000;
@@ -29,7 +33,8 @@ const invalid = () => error("INVALID_REQUEST", 400, "Check the values and try ag
 const nullable = <T>(value: unknown, check: (item: unknown) => item is T): value is T | null => value === null || check(value);
 
 function refused(value: unknown): Response {
-  const plain: Record<string, [number, string]> = {
+  // [status, message, the request field it is about (FX-02), when it is about one field]
+  const plain: Record<string, [number, string, string?]> = {
     lottery_future: [422, "Lottery cannot be entered for a future day."],
     lottery_edit_window: [422, "Only the last 7 days can be entered. Ask a manager for older days."],
     lottery_not_yours: [422, "Only the person who saved it (within 36 hours), a manager (within 36 hours) or the owner can change it."],
@@ -46,15 +51,15 @@ function refused(value: unknown): Response {
     lottery_later_days: [422, "This pack already has closings after this day. Change the latest day instead."],
     lottery_missed_day: [422, "Enter the day before first (Carry over a missed day is off)."],
     lottery_pack_details: [422, "Check the game name, ticket value and opening number."],
-    lottery_cell_number: [422, "Cell numbers go from 1 to 999."],
+    lottery_cell_number: [422, "Cell numbers go from 1 to 999.", "cell_number"],
     lottery_cell_taken: [409, "That cell number is already in the table."],
-    lottery_reason: [422, "Say why the pack is fixed."]
+    lottery_reason: [422, "Say why the pack is fixed.", "reason"]
   };
   const constraint = databaseErrorConstraint(value), hit = constraint === undefined ? undefined : plain[constraint];
   if (hit) {
     // The missed-day message names the day; keep the database's wording for it.
     const message = constraint === "lottery_missed_day" && value instanceof Error ? `${value.message} (Carry over a missed day is off).` : hit[1];
-    return error(hit[0] === 409 ? "STATE_CONFLICT" : "INVALID_FIELDS", hit[0], message);
+    return error(hit[0] === 409 ? "STATE_CONFLICT" : "INVALID_FIELDS", hit[0], message, hit[0] === 422 && hit[2] !== undefined ? { [hit[2]]: message } : undefined);
   }
   const code = databaseErrorCode(value);
   if (code === "42501") return error("SHIFT_REQUIRED", 403, "Lottery is entered during your shift.");

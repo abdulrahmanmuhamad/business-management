@@ -318,7 +318,7 @@ function PickupSheet({ data, kind, balance, busy, onClose, onSave }: {
         <label className="dc-rad"><input type="radio" name="full" value="no" checked={!full} onChange={() => { setFull(false); setAmount(''); }} /><span className="dc-rad__o" aria-hidden="true" />
           <span><strong>Part of it</strong><br /><span className="dc-sub">Type the amount; the rest stays on hand</span></span></label>
       </div>
-      <label className="cr-field">Amount<input name="amount" className="dc-input" inputMode="decimal" value={full ? dollars(balance) : amount} readOnly={full} placeholder="$0.00"
+      <label className="cr-field">Amount<input name="amount" data-request-field="cents" className="dc-input" inputMode="decimal" value={full ? dollars(balance) : amount} readOnly={full} placeholder="$0.00"
         onChange={(event) => setAmount(event.target.value)} /></label>
       <label className="cr-field">Picked up at<input name="at" className="dc-input" type="datetime-local" value={at} max={zonedNow(data.timezone)} required onChange={(event) => setAt(event.target.value)} /></label>
       <label className="cr-field">Note (optional)<input name="note" className="dc-input" value={note} maxLength={500} placeholder="e.g. Bank deposit" onChange={(event) => setNote(event.target.value)} /></label>

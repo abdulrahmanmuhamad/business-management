@@ -163,7 +163,7 @@ function PackDialog({ root, data, start, onClose, onSaved }: {
         <select value={cellId} onChange={(event) => setCellId(event.target.value)}>{active.map((item) =>
           <option key={item.cell_id} value={item.cell_id}>Cell {item.cell_number} · {item.game_name} · {lotMoney(item.ticket_cents)} · opened at {item.opening}</option>)}</select></label>}
       {mode !== "add" && start.row !== null && row && <p className="field-note">Cell {row.cell_number} · {row.game_name} · {lotMoney(row.ticket_cents)} · opened today at {row.opening}{row.direction === "up" ? " (counts up)" : ""}</p>}
-      {mode === "add" && <label className="form-field"><span>Cell number</span><input inputMode="numeric" value={form.cell} onChange={(event) => set("cell", event.target.value)} /></label>}
+      {mode === "add" && <label className="form-field"><span>Cell number</span><input name="cell_number" inputMode="numeric" value={form.cell} onChange={(event) => set("cell", event.target.value)} /></label>}
       {(mode === "sold_out" || mode === "replaced" || mode === "remove") && <>
         <label className="form-field"><span>{mode === "sold_out" ? "Last number (0 when the pack counted down to the end)" : "Number now in the pack"}</span>
           <input inputMode="numeric" value={form.last} onChange={(event) => set("last", event.target.value)} /></label>
@@ -184,7 +184,7 @@ function PackDialog({ root, data, start, onClose, onSaved }: {
         </fieldset>
         {mode !== "fix" && <label className="form-field"><span>Closing today (optional, if some already sold)</span><input inputMode="numeric" value={form.closing} onChange={(event) => set("closing", event.target.value)} /></label>}
       </>}
-      {mode === "fix" && <label className="form-field"><span>Why (kept in the history)</span><input value={form.reason} maxLength={500} onChange={(event) => set("reason", event.target.value)} /></label>}
+      {mode === "fix" && <label className="form-field"><span>Why (kept in the history)</span><input name="reason" value={form.reason} maxLength={500} onChange={(event) => set("reason", event.target.value)} /></label>}
       <div className="fuel-ledger__actions">
         <button type="button" className="module-button module-button--secondary" onClick={onClose}>Cancel</button>
         <button type="submit" className={`module-button${mode === "remove" ? " module-button--danger" : ""}`} disabled={busy}>

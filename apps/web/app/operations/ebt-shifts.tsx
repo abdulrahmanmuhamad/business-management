@@ -152,11 +152,11 @@ function EbtDialog({ root, locationId, day, shift, entry, onClose, onSaved }: {
     </div>
     <form onSubmit={(event) => void submit(event)} className="module-stack">
       <label className="form-field ebt-dialog__amount"><span>EBT amount</span>
-        <input inputMode="decimal" autoComplete="off" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" required /></label>
+        <input name="amount" data-request-field="amount_cents" inputMode="decimal" autoComplete="off" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" required /></label>
       {entry !== null && <div className="form-field"><span className="entry-photo__label">Photo on file</span><EntryPhotoGallery canView evidenceIds={entry.photos} /></div>}
       <InvoicePhotoPicker name="EBT slip" hint="Take a photo of the EBT slip (more than one if it is long)." label={entry === null ? "Photo of the EBT slip" : "New photo (replaces the one on file)"} required={entry === null}
         photos={photos.photos} onAdd={photos.add} onRemove={photos.remove} />
-      <label className="form-field"><span>Note (optional)</span><input value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} /></label>
+      <label className="form-field"><span>Note (optional)</span><input name="note" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} /></label>
       <div className="fuel-ledger__actions ebt-dialog__actions">
         {entry !== null && !confirming && <button type="button" className="module-button module-button--danger" disabled={busy} onClick={() => setConfirming(true)}>Delete</button>}
         <button type="button" className="module-button module-button--secondary" onClick={onClose}>Cancel</button>

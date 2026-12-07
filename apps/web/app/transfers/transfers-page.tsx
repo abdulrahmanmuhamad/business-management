@@ -224,7 +224,7 @@ function NewTransfer({ places, banks, owner, busy, onClose, onSave }: {
         {toKind === 'bank' && bankPicker(toBank, setToBank, 'Bank account')}
       </div>
       <div className="dc-row2">
-        <label className="cr-field">Amount<input name="amount" className="dc-input" inputMode="decimal" placeholder="$0.00" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+        <label className="cr-field">Amount<input name="amount" data-request-field="cents" className="dc-input" inputMode="decimal" placeholder="$0.00" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
         <label className="cr-field">Date<input name="date" className="dc-input" type="date" value={date} min={minDate} max={refPlace?.today} required onChange={(event) => setDate(event.target.value)} /></label>
       </div>
       {toKind === 'pnc' && date && <p className="cr-info">{isWeekend(date)

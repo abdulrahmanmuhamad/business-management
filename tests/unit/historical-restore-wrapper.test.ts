@@ -1,15 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { copySourceMigrationFixture } from "../support/source-migration-fixture";
 
 const root = process.cwd();
 const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/bin/bash";
 const posixPath = (path: string) => path.replace(/^([A-Za-z]):\\/u, (_match, drive: string) => `/${drive.toLowerCase()}/`).replaceAll("\\", "/");
 const candidateSha = "b".repeat(40);
 const historicalSha = "d037c71d97e959bf47c278d582495aaac2f94b06";
-const candidateHead = "245_intent_where_author_worked.sql";
+const candidateHead = readdirSync("packages/database/migrations").filter(name => /^\d{3}_[a-z0-9_]+\.sql$/u.test(name)).sort().at(-1) ?? "";
 const historicalHead = "055_v1_daily_operations_qa_remediation.sql";
 const backupSet = `20260930T172652Z-${historicalSha.slice(0, 12)}`;
 
@@ -51,6 +52,7 @@ function fixture() {
   const secrets = join(directory, "secrets.env"), deployment = join(directory, "deployment.env");
   const dockerLog = join(directory, "docker.log"), imageLog = join(directory, "image.log");
   for (const path of [bin, ops]) mkdirSync(path, { recursive: true });
+  copySourceMigrationFixture(root, directory);
   writeFileSync(join(directory, "package.json"), "{}\n");
   writeFileSync(join(staging, "compose.yaml"), "services: {}\n");
   for (const name of ["common.sh", "restore-verify.sh"]) copyFileSync(join(root, "infra/staging/bin", name), join(bin, name));

@@ -1,0 +1,14 @@
+[Unit]
+Description=Business Management snapshot-consistent encrypted online capture
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/laila26/source
+EnvironmentFile=/opt/laila26/config/online-backup.env
+ExecStart=/usr/bin/bash /opt/laila26/source/infra/staging/bin/online-backup.sh
+TimeoutStartSec=300
+UMask=0077
+NoNewPrivileges=true

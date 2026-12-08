@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { posix } from "node:path";
+import { sourceMigrationInventory, isProgramMigrationHead } from "./source-migration-head.mjs";
 
 const path = process.argv[2];
 if (!path) throw new Error("Release record path is required.");
@@ -22,7 +23,7 @@ const legacy052Recovery = options.has("--recovery") &&
 const required = legacy052Recovery ? legacy052Required : currentRequired;
 if (Object.keys(env).sort().join("\n") !== required.toSorted().join("\n")) throw new Error("Release record has missing or unexpected fields.");
 if (env.BM_RELEASE_FORMAT !== "laila26-staging-release-v2" || !/^[0-9a-f]{40}$/u.test(env.BM_RELEASE_SHA)) throw new Error("Release identity is invalid.");
-const candidateHead = "245_intent_where_author_worked.sql";
+const candidateHead = sourceMigrationInventory().head;
 const recoveryHeads = new Set([
   "052_v1_controlled_user_enrollment.sql",
   "053_v1_daily_operations_readiness.sql",
@@ -193,9 +194,10 @@ const recoveryHeads = new Set([
   "242_month_preclose_checklist.sql",
   "243_register_connections.sql",
   "244_hours_recoverable_forms.sql",
+  "245_intent_where_author_worked.sql",
   candidateHead
 ]);
-if (options.has("--recovery") ? !recoveryHeads.has(env.BM_MIGRATION_HEAD) : env.BM_MIGRATION_HEAD !== candidateHead) {
+if (options.has("--recovery") ? !recoveryHeads.has(env.BM_MIGRATION_HEAD) && !isProgramMigrationHead(env.BM_MIGRATION_HEAD) : env.BM_MIGRATION_HEAD !== candidateHead) {
   throw new Error("Release migration head is invalid.");
 }
 for (const prefix of ["WEB", "WORKER", "OPS", "CADDY"]) {

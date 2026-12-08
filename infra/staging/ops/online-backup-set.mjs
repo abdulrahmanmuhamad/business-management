@@ -1,6 +1,6 @@
 import { createHash, sign, verify, createPublicKey, createPrivateKey, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, readdir, lstat, open, readFile, writeFile, rename, copyFile } from "node:fs/promises";
+import { mkdir, readdir, lstat, open, readFile, writeFile, rename, copyFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
 
 export const encryptedArtifactNames = Object.freeze([
@@ -52,8 +52,14 @@ async function syncDirectory(path) {
  * configuration/role change exclusion and bounded producer supervision.
  * No partial deletion or overwrite is performed, including on failure.
  */
-export async function publishSealedSet({ sealedDirectory, finalRoot, metadata, signingKey }) {
+export async function publishSealedSet({ sealedDirectory, finalRoot, metadata, signingKey, readOnlyGroupId }) {
   await safeDirectory(sealedDirectory); await safeDirectory(finalRoot);
+  if (readOnlyGroupId !== undefined) {
+    const root = await lstat(finalRoot), sealed = await lstat(sealedDirectory);
+    if (!Number.isSafeInteger(readOnlyGroupId) || readOnlyGroupId < 1 || readOnlyGroupId === 10001 ||
+        root.gid !== readOnlyGroupId || sealed.gid !== readOnlyGroupId || (root.mode & 0o7777) !== 0o2750 ||
+        root.uid !== process.getuid() || sealed.uid !== process.getuid()) throw new Error("READ_ONLY_PUBLICATION_GROUP_INVALID");
+  }
   check(sameNames(await readdir(sealedDirectory), encryptedArtifactNames), "INCOMPLETE_SET");
   const artifacts = [];
   for (const name of encryptedArtifactNames) artifacts.push({ name, ...await digestRegularFile(join(sealedDirectory, name), maximumArtifactBytes) });
@@ -63,6 +69,14 @@ export async function publishSealedSet({ sealedDirectory, finalRoot, metadata, s
   const bytes = Buffer.from(canonical(envelope) + "\n");
   await writeFile(join(sealedDirectory, envelopeName), bytes, { flag: "wx", mode: 0o600 });
   await writeFile(join(sealedDirectory, signatureName), sign(null, bytes, key), { flag: "wx", mode: 0o600 });
+  if (readOnlyGroupId !== undefined) {
+    for (const name of [...encryptedArtifactNames, envelopeName, signatureName]) {
+      const file = join(sealedDirectory, name);
+      if ((await lstat(file)).gid !== readOnlyGroupId) throw new Error("PUBLICATION_GROUP_NOT_INHERITED");
+      await chmod(file, 0o640);
+    }
+    await chmod(sealedDirectory, 0o750);
+  }
   for (const name of [...encryptedArtifactNames, envelopeName, signatureName]) {
     const h = await open(join(sealedDirectory, name), "r+"); try { await h.sync(); } finally { await h.close(); }
   }
@@ -78,15 +92,21 @@ export async function publishSealedSet({ sealedDirectory, finalRoot, metadata, s
 /** Validate provenance/integrity with a separately pinned PUBLIC signing key.
  * This does not decrypt age ciphertext or certify producer semantics by itself.
  */
+export function verifyPublicationMetadata({ bytes, signature, id, source, publicKey }) {
+  check(Buffer.isBuffer(bytes) && bytes.length <= 65_536 && Buffer.isBuffer(signature) && signature.length === 64, "PUBLICATION_SIZE_INVALID");
+  const key = createPublicKey(publicKey); check(key.asymmetricKeyType === "ed25519" && verify(null, bytes, key, signature), "SIGNATURE_INVALID");
+  const envelope = JSON.parse(bytes.toString("utf8")); validateEnvelope(envelope, { id, source });
+  check(Buffer.from(canonical(envelope) + "\n").equals(bytes), "NONCANONICAL_ENVELOPE");
+  return envelope;
+}
+
 export async function verifyPublishedSet({ root, id, source, publicKey, nowMs = Date.now(), clockUncertaintyMs }) {
   check(idPattern.test(id), "INVALID_SET_ID"); await safeDirectory(root);
   const directory = join(root, id); await safeDirectory(directory);
   check(sameNames(await readdir(directory), [...encryptedArtifactNames, envelopeName, signatureName]), "INCOMPLETE_SET");
   await digestRegularFile(join(directory, envelopeName), 65_536); await digestRegularFile(join(directory, signatureName), 128);
   const bytes = await readFile(join(directory, envelopeName)), signature = await readFile(join(directory, signatureName));
-  const key = createPublicKey(publicKey); check(key.asymmetricKeyType === "ed25519" && signature.length === 64 && verify(null, bytes, key, signature), "SIGNATURE_INVALID");
-  const envelope = JSON.parse(bytes.toString("utf8")); validateEnvelope(envelope, { id, source });
-  check(Buffer.from(canonical(envelope) + "\n").equals(bytes), "NONCANONICAL_ENVELOPE");
+  const envelope = verifyPublicationMetadata({ bytes, signature, id, source, publicKey });
   for (const artifact of envelope.artifacts) {
     const observed = await digestRegularFile(join(directory, artifact.name), maximumArtifactBytes);
     check(observed.bytes === artifact.bytes && observed.sha256 === artifact.sha256, "ARTIFACT_INTEGRITY_FAILED");

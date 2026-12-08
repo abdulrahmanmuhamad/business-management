@@ -102,7 +102,7 @@ Scope is always the business (the kept map is cleared on a business switch) plus
 | Admin: category rename | location + category | new name; editor reopens | kept | Cancel | confirmed rename | — | `fx06-closure` H/I |
 | Admin: support invitation configuration | business + administrator | locations, mode, start/end, record types, actions, fields, note | kept for the same administrator | — | confirmed invitation | the private link | source review |
 | Admin: location assignment, presets | location (+ member) | role, status, dates, member choice; preset choices | kept | — | own confirmed save | — | source review |
-| People dialog (membership, assignment, preset, grant) | location + member | named fields incl. each action checkbox | Close/Escape keep | — | committed reviewed save of that form | — | source review |
+| People dialog (membership, assignment, preset, grant) | location + member | named fields incl. each action checkbox | Close/Escape keep | "Refresh current access" discards them (an explicit request for the authoritative state) | committed reviewed save of that form | — | `fe04-owner` (refresh shows server state) |
 | Settings: EBT / Lottery proposal | location + module | proposed on/off, version | kept; not saved by itself | Discard | confirmed save | — | `fx06-closure` H/I |
 | Vendors form | business + vendor (or new name) | name, chosen locations | Close/Escape keep | Discard | confirmed save | — | `fx06-closure` H/I |
 | Documents: new folder / rename / who can see | area (location or company) + folder/item | name, visibility | Escape / tap outside keep | Cancel discards | confirmed save | file contents, upload tokens (upload sheet excluded) | `fx06-closure` H/I |

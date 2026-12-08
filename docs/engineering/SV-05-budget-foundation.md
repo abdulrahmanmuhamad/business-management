@@ -51,12 +51,16 @@ expiry is rechecked after waiting for the quota/lease mutex. Usage summaries are
 owner/partner-only. Support access remains conditional on the canonical producer
 grant checks and its current exact scope.
 
-**Known integration limit:** accountant authority is a separate non-membership
-path whose canonical `accountant_session` can resolve a different customer than
-the session's selected membership. The first foundation does not accept that
-context. Do not convert accountant export callers until an explicit
-server-authorized accountant scope is implemented and tested. Never create a
-membership or charge a different selected business as a workaround.
+**Accountant integration:** migration 250 resolves the first foundation's missing
+accountant context. Accountant authority is a separate non-membership path whose
+canonical `accountant_session` can resolve a different customer than the
+session's selected membership. A server adapter that has passed the existing
+accountant guard supplies `scope: "accountant"` to budget/lease functions. The
+database resolves the actual accountant tenant and exact allowed location from
+that canonical function, then locks the current approved access. It accepts
+only export/API resources in that mode; it creates no membership, grants no
+business permission and never uses the shell's selected business to bill that
+accountant export. Old member/support RPC signatures remain compatible wrappers.
 
 Validation on Node 24.21.0 / pnpm 12.3.4 / real isolated PostgreSQL 18.6:
 
@@ -78,7 +82,19 @@ identity, stale-token release/renewal refusal and an uncommitted renewal spannin
 the old committed expiry while another acquisition waits on its mutex.
 
 This is foundation evidence, not completed SV-05 acceptance. Producer wiring,
-accountant context, actual 100-user workload/interference measurements, queue
+actual 100-user workload/interference measurements, queue
 fairness, storage reconciliation, full `pnpm check`, hosted CI, staging and
 operational acceptance remain separate gates. Migration rollback is forward-only;
 keep all usage/history/receipts and use a compatible app or a reviewed forward fix.
+
+Migration 250 was tested with the existing 11 quota/lease cases and four new
+accountant cases: **15 passed** on PostgreSQL 18.6. A verified person owns A while
+an unrelated owner invites the same person as B's accountant through the actual
+controlled invitation/redemption functions. Equal keys charge separate tenants,
+the session's selected A stays unchanged, no B membership exists, A/B leases can
+coexist for the same person, wrong scope/location and accountant storage/OCR
+requests refuse, no selected membership is needed for the accountant path, and
+removal denies the next budget/lease request while A's owner access stays valid.
+The internal context helper uses the existing accountant enrollment owner for
+its exact access-row lock; no RLS table policy is broadened. The worker receives
+no new capability. Consumer integration and hosted final checks remain required.

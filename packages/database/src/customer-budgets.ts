@@ -1,6 +1,7 @@
 import { withApplicationTransaction, type DatabasePool, type TenantClient } from "./pool.js";
 
 export type CustomerBudgetResource = "ocr" | "storage_bytes" | "exports" | "api_requests";
+export type CustomerResourceScope = "business" | "accountant";
 export type CustomerBudgetReservation = {
   readonly allowed: false; readonly resource: CustomerBudgetResource; readonly state: "refused";
   readonly reason: "quota" | "busy"; readonly retry_after_seconds: number | null; readonly warning: true;
@@ -11,6 +12,8 @@ export type CustomerBudgetReservation = {
 export interface CustomerBudgetRequest {
   readonly sessionId: string; readonly resource: CustomerBudgetResource; readonly units: string;
   readonly idempotencyKey: string; readonly locationId?: string; readonly leaseSeconds?: number;
+  /** Set only by an accountant route after its canonical accountant guard. */
+  readonly scope?: CustomerResourceScope;
 }
 
 async function result<T>(client: TenantClient, sql: string, args: readonly unknown[]): Promise<T> {
@@ -21,8 +24,8 @@ async function result<T>(client: TenantClient, sql: string, args: readonly unkno
 }
 function reserve(client: TenantClient, input: CustomerBudgetRequest): Promise<CustomerBudgetReservation> {
   if (!/^[1-9][0-9]{0,18}$/u.test(input.units) || BigInt(input.units)>9223372036854775807n) throw new TypeError("Budget units must be positive exact integer text.");
-  return result(client, "SELECT bm.customer_budget_reserve($1::uuid,$2::text,$3::numeric,$4::text,$5::uuid,$6::integer) AS result",
-    [input.sessionId,input.resource,input.units,input.idempotencyKey,input.locationId??null,input.leaseSeconds??120]);
+  return result(client, "SELECT bm.customer_budget_reserve($1::uuid,$2::text,$3::numeric,$4::text,$5::uuid,$6::integer,$7::boolean) AS result",
+    [input.sessionId,input.resource,input.units,input.idempotencyKey,input.locationId??null,input.leaseSeconds??120,input.scope==="accountant"]);
 }
 
 /** A budget decision is not an operation permission; call the canonical action guard first. */
@@ -31,9 +34,10 @@ export function reserveCustomerBudget(pool: DatabasePool, input: CustomerBudgetR
 }
 export function finishCustomerBudget(pool: DatabasePool, input: {
   readonly sessionId: string; readonly reservationId: string; readonly leaseToken: string; readonly outcome: "commit" | "release";
+  readonly scope?: CustomerResourceScope;
 }): Promise<{ readonly state: "committed" | "released"; readonly reservation_id: string }> {
   return withApplicationTransaction(pool, client => result(client,
-    "SELECT bm.customer_budget_finish($1::uuid,$2::uuid,$3::uuid,$4::text) AS result", [input.sessionId,input.reservationId,input.leaseToken,input.outcome]));
+    "SELECT bm.customer_budget_finish($1::uuid,$2::uuid,$3::uuid,$4::text,$5::boolean) AS result", [input.sessionId,input.reservationId,input.leaseToken,input.outcome,input.scope==="accountant"]));
 }
 
 /**
@@ -46,8 +50,8 @@ export function consumeCustomerBudget(pool: DatabasePool,input: CustomerBudgetRe
   return withApplicationTransaction(pool,async client => {
     const reservation=await reserve(client,input);
     if (!reservation.allowed || reservation.state==="committed") return reservation;
-    await result(client,"SELECT bm.customer_budget_finish($1::uuid,$2::uuid,$3::uuid,'commit') AS result",
-      [input.sessionId,reservation.reservation_id,reservation.lease_token]);
+    await result(client,"SELECT bm.customer_budget_finish($1::uuid,$2::uuid,$3::uuid,'commit',$4::boolean) AS result",
+      [input.sessionId,reservation.reservation_id,reservation.lease_token,input.scope==="accountant"]);
     return { ...reservation,state:"committed" };
   });
 }
@@ -55,8 +59,8 @@ export function consumeCustomerBudget(pool: DatabasePool,input: CustomerBudgetRe
 export type CustomerApiBudget = {readonly allowed:true;readonly resource:"api_requests";readonly warning:boolean}
   | {readonly allowed:false;readonly resource:"api_requests";readonly reason:"quota";readonly retry_after_seconds:number;readonly warning:true};
 /** Every call counts once; a caller-supplied key can never replay free API work. */
-export function consumeCustomerApiBudget(pool:DatabasePool,input:{readonly sessionId:string;readonly locationId?:string}):Promise<CustomerApiBudget>{
-  return withApplicationTransaction(pool,client=>result(client,"SELECT bm.customer_api_budget_consume($1::uuid,$2::uuid) AS result",[input.sessionId,input.locationId??null]));
+export function consumeCustomerApiBudget(pool:DatabasePool,input:{readonly sessionId:string;readonly locationId?:string;readonly scope?:CustomerResourceScope}):Promise<CustomerApiBudget>{
+  return withApplicationTransaction(pool,client=>result(client,"SELECT bm.customer_api_budget_consume($1::uuid,$2::uuid,$3::boolean) AS result",[input.sessionId,input.locationId??null,input.scope==="accountant"]));
 }
 
 export interface CustomerUsage {
@@ -79,15 +83,15 @@ export function configureCustomerBudget(pool: DatabasePool,input: {
 
 export type CustomerExportLease = {readonly allowed:false;readonly reason:"person_busy"|"tenant_busy"|"busy";readonly retry_after_seconds:number}
   | {readonly allowed:true;readonly lease_id:string;readonly lease_token:string;readonly expires_at:string};
-export function acquireCustomerExportLease(pool:DatabasePool,input:{readonly sessionId:string;readonly idempotencyKey:string;readonly leaseSeconds?:number}):Promise<CustomerExportLease>{
-  return withApplicationTransaction(pool,client=>result(client,"SELECT bm.customer_export_lease_acquire($1::uuid,$2::text,$3::integer) AS result",
-    [input.sessionId,input.idempotencyKey,input.leaseSeconds??120]));
+export function acquireCustomerExportLease(pool:DatabasePool,input:{readonly sessionId:string;readonly idempotencyKey:string;readonly leaseSeconds?:number;readonly scope?:CustomerResourceScope}):Promise<CustomerExportLease>{
+  return withApplicationTransaction(pool,client=>result(client,"SELECT bm.customer_export_lease_acquire($1::uuid,$2::text,$3::integer,$4::boolean) AS result",
+    [input.sessionId,input.idempotencyKey,input.leaseSeconds??120,input.scope==="accountant"]));
 }
-export function releaseCustomerExportLease(pool:DatabasePool,input:{readonly sessionId:string;readonly leaseId:string;readonly leaseToken:string}):Promise<boolean>{
-  return withApplicationTransaction(pool,client=>result(client,"SELECT bm.customer_export_lease_release($1::uuid,$2::uuid,$3::uuid) AS result",
-    [input.sessionId,input.leaseId,input.leaseToken]));
+export function releaseCustomerExportLease(pool:DatabasePool,input:{readonly sessionId:string;readonly leaseId:string;readonly leaseToken:string;readonly scope?:CustomerResourceScope}):Promise<boolean>{
+  return withApplicationTransaction(pool,client=>result(client,"SELECT bm.customer_export_lease_release($1::uuid,$2::uuid,$3::uuid,$4::boolean) AS result",
+    [input.sessionId,input.leaseId,input.leaseToken,input.scope==="accountant"]));
 }
-export function renewCustomerExportLease(pool:DatabasePool,input:{readonly sessionId:string;readonly leaseId:string;readonly leaseToken:string;readonly leaseSeconds?:number}):Promise<boolean>{
-  return withApplicationTransaction(pool,client=>result(client,"SELECT bm.customer_export_lease_renew($1::uuid,$2::uuid,$3::uuid,$4::integer) AS result",
-    [input.sessionId,input.leaseId,input.leaseToken,input.leaseSeconds??120]));
+export function renewCustomerExportLease(pool:DatabasePool,input:{readonly sessionId:string;readonly leaseId:string;readonly leaseToken:string;readonly leaseSeconds?:number;readonly scope?:CustomerResourceScope}):Promise<boolean>{
+  return withApplicationTransaction(pool,client=>result(client,"SELECT bm.customer_export_lease_renew($1::uuid,$2::uuid,$3::uuid,$4::integer,$5::boolean) AS result",
+    [input.sessionId,input.leaseId,input.leaseToken,input.leaseSeconds??120,input.scope==="accountant"]));
 }

@@ -35,5 +35,27 @@ Common baseline facts (apply to every row unless stated):
 | Business switch | shell account menu | Select value | `POST /api/v1/session/tenant` | — (session update) | Full-document reload | Active membership recheck | `fe01-shell.spec.ts`, `navigation.spec.ts` |
 | Location Apply (shell) | shell | Select value | URL `?location=` | — | Navigation | Server re-resolves selection per request | `navigation.spec.ts` |
 
+**Rows added 8 Dec 2026 (FX-06 closure; previously omitted editable subforms).** Protection for each is in `form-protection.md`
+("FX-06 closure, per subform").
+
+| Form / flow | Route (page) | State and leave paths | Canonical writer (HTTP) |
+|---|---|---|---|
+| Fuel table edits / month explanation (per product and month) | `/operations?module=fuel` | `ReconciliationScope` state, remounted per location + product + month | `…/fuel-ledger/table`, `/explanation` |
+| Lottery scratch closings grid; pack add/replace/remove/fix dialogs | `/operations?module=lottery` | `LotteryScratch` `drafts` (unnamed inputs outside a form, before); `PackDialog` state | `…/lottery/:root/closings`, pack routes |
+| Safe Drop / Payout cancellation reason; My entries cancellation reason | `/operations`, `/my-entries` | Dialog state | `…/cancellation` |
+| Fuel invoice cost (supplier, number, due date, lines, note) | `/operations/invoice` | `InvoiceForm` state, remounted when the photo read changes | `PUT …/fuel-invoices/:record` |
+| Clock: extra-time reason, change start, start earlier | `/workforce` (My hours), reminder | `ClockPanel` / `ExtraTimeAsk` state | `/api/v1/me/clock*`, `/me/unscheduled-work` |
+| Shift pattern screen (rows, one-day staffing) | `/administration?view=modules&screen=pattern` | `ShiftPatternScreen` state | `PUT …/calendar-pattern`, `…/calendar-day-needs` |
+| Guests: add, work days | `/guests` | `AddGuest`, `GuestDetail` state | `POST …/guests`, `PUT …/guests/:id/days` |
+| Category rename, support invitation configuration, location assignment, presets | `/administration` | Card state | sales-categories PATCH, support-invitations, location-assignments, operations-preset |
+| People dialog: membership, assignment, preset, grant | `/administration?view=people` | Dialog state | memberships, location-assignments, permission-grants, operations-preset |
+| EBT / Lottery module proposal (checkbox + Save) | `/settings` | `ModuleSetting` state | `PUT …/ebt|lottery/settings` |
+| Vendors form; documents folder name, rename, who can see | `/vendors`, `/documents` | Dialog/sheet state | `/api/v1/vendor-directory`, documents routes |
+| Accountants invite / access; QuickBooks matching | `/accountants`, `/accountant/quickbooks` | Client state | `/api/v1/accountants*`, `/accountant/quickbooks/settings` |
+| POS setup and fuel names; PNC safe setup | `/administration`, `/settings` | Card state | `PUT …/pos/setup*`, `PUT …/pnc-setup` |
+| Schedule calendar spot panel | `/schedule` | `ShiftCalendar` state | `…/calendar-drafts`, `…/calendar-day-needs` |
+| Month reopen dialog; owner reversal reason | `/reports`, landing | Dialog state | `/api/v1/months/reopen`, `/owner-confirmations/:id` |
+| Display name; Report a problem | `/account/security`, shell | Client state / dialog | auth `updateUser`, `/api/v1/me/problem-reports` |
+
 Navigation surfaces that can drop typed values: daily module/day tabs (`daily-workspace.tsx`), shell location Apply and business switch
 (`app-shell-interactions.tsx`), sidebar/menu links (`business-shell.tsx`), `PageReturn` (`page-return.tsx`), browser Back/forward, reload, tab close.

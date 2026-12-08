@@ -1,5 +1,6 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { KeptNotice, useKeptState } from '../form-session';
 import { LastChanged } from './last-changed';
 import { apiGet, apiSend, idempotencyKey, today } from '../module-client-utils';
 
@@ -69,9 +70,17 @@ export function ShiftPatternScreen({ locationId, timezone }: { readonly location
   const toggleDuty = (index: number, duty: Duty, on: boolean) => setRows(list => list.map((row, i) => i !== index ? row
     : { ...row, duties: on ? [...row.duties.filter(d => d !== duty), duty] : row.duties.filter(d => d !== duty) }));
   const dayNeedWanted = needCount.trim() !== '';
+  // FX-06: the pattern rows, effective date, chosen day pattern and one-day staffing are kept for this location in this app
+  // session until a confirmed save; a late reload never overwrites them (usePattern's touched rule), Cancel discards them.
+  const start = useMemo(() => view === null ? null : { startsOn: view.patterns.length === 0 ? view.today : addDays(view.today, 1), choice: 'current' as 'current' | 'gas', editing: false,
+    rows: (view.days[0]?.shifts ?? []).map(s => ({ label: s.label, start: s.start, end: s.end, staff_needed: s.staff_needed === 0 ? 1 : (s as PatternShift & { default_staff_needed?: number }).default_staff_needed ?? s.staff_needed, duties: [...s.duties] })),
+    needDate: '', needCount: '', needReason: '', needPosition: 1 }, [view]);
+  const keptPattern = useKeptState({ kind: 'shift.pattern', path: `/api/v1/locations/${locationId}`, label: 'Shift pattern', ready: start !== null && view?.can_edit === true,
+    value: { startsOn, choice, editing, rows, needDate, needCount, needReason, needPosition }, initial: start ?? { startsOn, choice, editing, rows, needDate, needCount, needReason, needPosition },
+    restore: (value) => { setStartsOn(value.startsOn); setChoice(value.choice); setEditing(value.editing); setRows(value.rows); setNeedDate(value.needDate); setNeedCount(value.needCount); setNeedReason(value.needReason); setNeedPosition(value.needPosition); } });
   async function save() {
     if (view === null) return;
-    setBusy(true); setMessage('');
+    setBusy(true); setMessage(''); keptPattern.markSubmitted();
     try {
       const result = await apiSend<{ cleared_day_needs: number }>(`/api/v1/locations/${locationId}/calendar-pattern`, 'PUT',
         { effective_from: startsOn, expected_version: view.version, shifts: rows }, idempotencyKey('calendar-pattern'));
@@ -86,16 +95,17 @@ export function ShiftPatternScreen({ locationId, timezone }: { readonly location
           text += ` ${needDate} now needs ${count} ${count === 1 ? 'person' : 'people'} for that shift.`; setNeedCount(''); setNeedReason(''); setNeedDate('');
         }
       }
-      setEditing(false); setChoice('current'); await reload(); setMessage(text);
+      keptPattern.confirmSaved(); setEditing(false); setChoice('current'); await reload(); setMessage(text);
     } catch (error) { setMessage(error instanceof Error ? error.message : 'The shift pattern was not saved. Reload and try again.'); }
     finally { setBusy(false); }
   }
-  async function cancel() { setEditing(false); setChoice('current'); setNeedCount(''); setNeedReason(''); setNeedDate(''); setMessage(''); await reload(); }
+  async function cancel() { keptPattern.cancel(); setEditing(false); setChoice('current'); setNeedCount(''); setNeedReason(''); setNeedDate(''); setMessage(''); await reload(); }
   if (view === null) return <p className="field-note">Loading the shift pattern…</p>;
   if (!view.can_edit) return <section className="module-card" aria-label="Shift pattern"><h2>Shift pattern</h2><p className="field-note">Only owners and the managers of this location can change the shift pattern.</p></section>;
   const upcoming = view.patterns.filter(p => p.effective_from > view.today);
   return <form className="module-card module-form pattern-screen" aria-label="Shift pattern" onSubmit={event => { event.preventDefault(); void save(); }}>
     <h2>A repeatable day, without repetitive work</h2>
+    <KeptNotice session={keptPattern} />
     <div className="pattern-screen__grid">
       <div className="form-field"><label htmlFor="pattern-effective">Pattern effective date</label><input id="pattern-effective" type="date" value={startsOn} min={view.today} onChange={e => setStartsOn(e.target.value)} /></div>
       <div className="form-field"><label htmlFor="pattern-choice">Day pattern</label>

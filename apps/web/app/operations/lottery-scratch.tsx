@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { KeptNotice, useKeptForm } from "../form-session";
 import { apiSend, intentFor, idempotencyKey } from "../module-client-utils";
 import { errorText, longDate, lotMoney, parseMoney, type LotteryData, type LotteryRow } from "./lottery-days";
 
@@ -17,6 +18,10 @@ export function LotteryScratch({ root, data, onSaved }: { readonly root: string;
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [dialog, setDialog] = useState<{ mode: Mode; row: LotteryRow | null } | null>(null);
+  // FX-06: typed closings are kept per location and day in this app session until Save confirms them (they are not saved
+  // as typed); the leave guard asks first.
+  const closingsForm = useRef<HTMLFormElement>(null);
+  const closingsKept = useKeptForm(closingsForm, { kind: "lottery.closings", path: root, date: data.business_date, label: "Scratch-off closings" });
   const rows = data.table;
   const active = rows.filter((row) => row.end_reason === null);
   const valueOf = (row: LotteryRow) => drafts[row.pack_id] ?? (row.closing === null ? "" : String(row.closing));
@@ -36,9 +41,9 @@ export function LotteryScratch({ root, data, onSaved }: { readonly root: string;
     const wrong = items.find((item) => { const row = rows.find((x) => x.pack_id === item.pack_id) as LotteryRow; const p = preview(row); return (p.sold ?? 0) < 0; });
     if (wrong) { const row = rows.find((x) => x.pack_id === wrong.pack_id) as LotteryRow;
       setMessage({ ok: false, text: `Cell ${row.cell_number}: ${wrong.closing} does not fit. This pack counts ${row.direction}${row.direction === "down" ? " (the closing can't be higher than the opening)" : " (the closing can't be lower than the opening)"}.` }); return; }
-    setBusy(true); setMessage(null);
+    setBusy(true); setMessage(null); closingsKept.session.markSubmitted();
     try { await apiSend(`${root}/closings`, "POST", { business_date: data.business_date, items }, idempotencyKey("lottery-closings"), undefined, undefined, intentFor("lottery.day", root));
-      setDrafts({}); setMessage({ ok: true, text: "Closings saved." }); await onSaved(); }
+      closingsKept.saved(); setDrafts({}); setMessage({ ok: true, text: "Closings saved." }); await onSaved(); }
     catch (error) { setMessage({ ok: false, text: errorText(error) }); } finally { setBusy(false); }
   }
 
@@ -56,7 +61,9 @@ export function LotteryScratch({ root, data, onSaved }: { readonly root: string;
           {active.length > 0 && <button type="button" className="module-button module-button--secondary" onClick={() => setDialog({ mode: "remove", row: null })}>Remove a cell</button>}
         </div>}</div>
       {rows.length === 0 ? <p className="field-note">No cells yet. {data.can_write ? "Press Add a cell for each slot in the ticket case: its ticket value and the number on the first ticket." : ""}</p>
-        : <div className="lottery-scratch__scroll"><table className="lottery-table">
+        : <form ref={closingsForm} aria-label="Closings" onSubmit={(event) => { event.preventDefault(); if (changed.length > 0) void save(); }}>
+          <KeptNotice session={closingsKept.session} onDiscard={() => { setDrafts({}); setMessage(null); }} />
+          <div className="lottery-scratch__scroll"><table className="lottery-table">
           <thead><tr><th scope="col">Cell</th><th scope="col">Game</th><th scope="col">Value</th><th scope="col">Open</th><th scope="col">Close</th><th scope="col">Sold</th><th scope="col">Total</th><th scope="col"><span className="visually-hidden">Actions</span></th></tr></thead>
           <tbody>{rows.map((row) => {
             const p = preview(row), editable = row.can_close && data.can_write, typed = valueOf(row);
@@ -69,7 +76,7 @@ export function LotteryScratch({ root, data, onSaved }: { readonly root: string;
               <td>{lotMoney(row.ticket_cents)}</td>
               <td>{row.opening}{row.direction === "up" && <span title="This pack counts up" aria-label="counts up"> ↑</span>}</td>
               <td>{editable && row.end_reason === null
-                ? <input className={`lottery-table__close${typed === "" ? " lottery-table__close--blank" : ""}`} aria-label={`Cell ${row.cell_number} closing`} inputMode="numeric"
+                ? <input className={`lottery-table__close${typed === "" ? " lottery-table__close--blank" : ""}`} aria-label={`Cell ${row.cell_number} closing`} name={`close_${row.pack_id}`} inputMode="numeric"
                     autoComplete="off" placeholder={String(row.opening)} value={typed} onChange={(event) => setDrafts((current) => ({ ...current, [row.pack_id]: event.target.value }))} />
                 : row.closing ?? <span className="lottery-os--short">Missing</span>}</td>
               <td className={p.sold !== null && p.sold < 0 ? "lottery-os--short" : undefined}>{p.sold ?? "—"}</td>
@@ -78,7 +85,7 @@ export function LotteryScratch({ root, data, onSaved }: { readonly root: string;
                 aria-label={`Cell ${row.cell_number} pack options`} onClick={() => setDialog({ mode: data.can_write ? "sold_out" : "fix", row })}>Pack…</button>}</td>
             </tr>;
           })}</tbody>
-        </table></div>}
+        </table></div></form>}
       <p className="field-note">Opening = the last closing, filled in for you. Type today&apos;s closing; sold and total work themselves out. Blank closings are marked. ↑ = the pack counts up.</p>
     </section>
     <div className="lottery-scratch__total" aria-live="polite">
@@ -89,7 +96,7 @@ export function LotteryScratch({ root, data, onSaved }: { readonly root: string;
     </div>
     {message && <p className={`module-message module-message--${message.ok ? "success" : "error"}`} role={message.ok ? "status" : "alert"}>{message.text}</p>}
     {dialog !== null && <PackDialog root={root} data={data} start={dialog} onClose={() => setDialog(null)}
-      onSaved={async (text) => { setDialog(null); setDrafts({}); setMessage({ ok: true, text }); await onSaved(); }} />}
+      onSaved={async (text) => { setDialog(null); setMessage({ ok: true, text }); await onSaved(); }} />}
   </div>;
 }
 
@@ -99,6 +106,9 @@ function PackDialog({ root, data, start, onClose, onSaved }: {
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
+  // FX-06: Close and Escape keep the typing (opening the same pack action again brings it back); Cancel discards it.
+  const formRef = useRef<HTMLFormElement>(null);
+  const kept = useKeptForm(formRef, { kind: "lottery.pack", path: root, date: data.business_date, record: `${start.mode}-${start.row?.pack_id ?? "new"}`, label: "Lottery pack change" });
   const active = data.table.filter((row) => row.end_reason === null);
   const [mode, setMode] = useState<Mode>(start.mode);
   const [cellId, setCellId] = useState(start.row?.cell_id ?? active[0]?.cell_id ?? "");
@@ -134,16 +144,20 @@ function PackDialog({ root, data, start, onClose, onSaved }: {
     try {
       if (mode === "sold_out" || mode === "replaced") {
         await apiSend(`${root}/packs`, "POST", { business_date: data.business_date, cell_id: row?.cell_id, expected_pack_id: row?.pack_id, last_number: last, reason: mode, ...pack }, idempotencyKey("lottery-pack"), undefined, undefined, intentFor("lottery.day", root));
+        kept.saved();
         await onSaved(mode === "sold_out" ? `New pack in cell ${row?.cell_number}. Both packs count toward today.` : `Pack replaced in cell ${row?.cell_number}.`);
       } else if (mode === "add") {
         await apiSend(`${root}/cells`, "POST", { business_date: data.business_date, cell_number: wholeNumber(form.cell), ...pack }, idempotencyKey("lottery-cell"), undefined, undefined, intentFor("lottery.day", root));
+        kept.saved();
         await onSaved(`Cell ${wholeNumber(form.cell)} added.`);
       } else if (mode === "remove") {
         await apiSend(`${root}/cells/${row?.cell_id}`, "DELETE", { business_date: data.business_date, expected_pack_id: row?.pack_id, last_number: last }, idempotencyKey("lottery-cell-remove"), undefined, undefined, intentFor("lottery.day", root));
+        kept.saved();
         await onSaved(`Cell ${row?.cell_number} removed from ${longDate(data.business_date)} on.`);
       } else {
         await apiSend(`${root}/packs/${row?.pack_id}`, "PATCH", { expected_version: row?.pack_version, game_name: pack.game_name, book_number: pack.book_number,
           ticket_cents: pack.ticket_cents, opening: pack.opening, direction: pack.direction, reason: form.reason.trim() }, idempotencyKey("lottery-pack-fix"), undefined, undefined, intentFor("lottery.day", root));
+        kept.saved();
         await onSaved(`Cell ${row?.cell_number} pack fixed.`);
       }
     } catch (error) { setMessage(errorText(error)); } finally { setBusy(false); }
@@ -156,37 +170,39 @@ function PackDialog({ root, data, start, onClose, onSaved }: {
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg>
       </button>
     </div>
-    <form className="module-stack" onSubmit={(event) => void submit(event)}>
+    <form ref={formRef} className="module-stack" onSubmit={(event) => void submit(event)}>
+      <KeptNotice session={kept.session} />
+      <input type="text" name="mode" hidden value={mode} onChange={(event) => pick(event.target.value as Mode)} />
       {modes.length > 1 && <div className="lottery__tabs lottery-dialog__modes" role="group" aria-label="What happened">{modes.map((item) =>
         <button key={item} type="button" className="lottery__tab" aria-pressed={mode === item} onClick={() => pick(item)}>{{ sold_out: "Sold out", replaced: "Replace", remove: "Remove cell", add: "Add", fix: "Fix details" }[item]}</button>)}</div>}
       {mode !== "add" && start.row === null && <label className="form-field"><span>Cell</span>
-        <select value={cellId} onChange={(event) => setCellId(event.target.value)}>{active.map((item) =>
+        <select name="cell" value={cellId} onChange={(event) => setCellId(event.target.value)}>{active.map((item) =>
           <option key={item.cell_id} value={item.cell_id}>Cell {item.cell_number} · {item.game_name} · {lotMoney(item.ticket_cents)} · opened at {item.opening}</option>)}</select></label>}
       {mode !== "add" && start.row !== null && row && <p className="field-note">Cell {row.cell_number} · {row.game_name} · {lotMoney(row.ticket_cents)} · opened today at {row.opening}{row.direction === "up" ? " (counts up)" : ""}</p>}
       {mode === "add" && <label className="form-field"><span>Cell number</span><input name="cell_number" inputMode="numeric" value={form.cell} onChange={(event) => set("cell", event.target.value)} /></label>}
       {(mode === "sold_out" || mode === "replaced" || mode === "remove") && <>
         <label className="form-field"><span>{mode === "sold_out" ? "Last number (0 when the pack counted down to the end)" : "Number now in the pack"}</span>
-          <input inputMode="numeric" value={form.last} onChange={(event) => set("last", event.target.value)} /></label>
+          <input name="last" inputMode="numeric" value={form.last} onChange={(event) => set("last", event.target.value)} /></label>
         {row && soldBefore !== null && soldBefore >= 0 && <p className="field-note">Sold today from this pack: {soldBefore} ticket{soldBefore === 1 ? "" : "s"} · {lotMoney(soldBefore * row.ticket_cents)}.
           {mode !== "sold_out" ? " The tickets left come out and are not counted as sold." : ""}</p>}
       </>}
       {(needsNewPack || mode === "fix") && <>
         {mode !== "fix" && <h3 className="lottery-dialog__sub">{mode === "add" ? "The pack in it" : "The new pack"}</h3>}
-        <label className="form-field"><span>Game name</span><input value={form.game} maxLength={80} onChange={(event) => set("game", event.target.value)} /></label>
-        <label className="form-field"><span>Book number (optional)</span><input value={form.book} maxLength={40} onChange={(event) => set("book", event.target.value)} /></label>
+        <label className="form-field"><span>Game name</span><input name="game" value={form.game} maxLength={80} onChange={(event) => set("game", event.target.value)} /></label>
+        <label className="form-field"><span>Book number (optional)</span><input name="book" value={form.book} maxLength={40} onChange={(event) => set("book", event.target.value)} /></label>
         <div className="lottery-dialog__pair">
-          <label className="form-field"><span>Ticket value</span><input inputMode="decimal" placeholder="5.00" value={form.value} onChange={(event) => set("value", event.target.value)} /></label>
-          <label className="form-field"><span>Opening number</span><input inputMode="numeric" value={form.opening} onChange={(event) => set("opening", event.target.value)} /></label>
+          <label className="form-field"><span>Ticket value</span><input name="value" inputMode="decimal" placeholder="5.00" value={form.value} onChange={(event) => set("value", event.target.value)} /></label>
+          <label className="form-field"><span>Opening number</span><input name="opening" inputMode="numeric" value={form.opening} onChange={(event) => set("opening", event.target.value)} /></label>
         </div>
         <fieldset className="lottery-dialog__direction"><legend>The pack counts</legend>
-          <label><input type="radio" name="lottery-direction" checked={form.direction === "down"} onChange={() => set("direction", "down")} /> Down (to 0)</label>
-          <label><input type="radio" name="lottery-direction" checked={form.direction === "up"} onChange={() => set("direction", "up")} /> Up (the pack is flipped)</label>
+          <label><input type="radio" name="lottery-direction" value="down" checked={form.direction === "down"} onChange={() => set("direction", "down")} /> Down (to 0)</label>
+          <label><input type="radio" name="lottery-direction" value="up" checked={form.direction === "up"} onChange={() => set("direction", "up")} /> Up (the pack is flipped)</label>
         </fieldset>
-        {mode !== "fix" && <label className="form-field"><span>Closing today (optional, if some already sold)</span><input inputMode="numeric" value={form.closing} onChange={(event) => set("closing", event.target.value)} /></label>}
+        {mode !== "fix" && <label className="form-field"><span>Closing today (optional, if some already sold)</span><input name="closing" inputMode="numeric" value={form.closing} onChange={(event) => set("closing", event.target.value)} /></label>}
       </>}
       {mode === "fix" && <label className="form-field"><span>Why (kept in the history)</span><input name="reason" value={form.reason} maxLength={500} onChange={(event) => set("reason", event.target.value)} /></label>}
       <div className="fuel-ledger__actions">
-        <button type="button" className="module-button module-button--secondary" onClick={onClose}>Cancel</button>
+        <button type="button" className="module-button module-button--secondary" onClick={() => { kept.cancel(); onClose(); }}>Cancel</button>
         <button type="submit" className={`module-button${mode === "remove" ? " module-button--danger" : ""}`} disabled={busy}>
           {{ sold_out: "Confirm new pack", replaced: "Replace pack", remove: "Remove cell", add: "Add cell", fix: "Save fix" }[mode]}</button>
       </div>

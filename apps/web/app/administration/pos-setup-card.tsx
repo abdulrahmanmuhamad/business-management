@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LastChanged } from './last-changed';
 import { apiGet, apiSend, idempotencyKey } from '../module-client-utils';
+import { KeptNotice, useKeptState } from '../form-session';
 import { clockLabel, typedCents } from '../../lib/pos-checks';
 
 type Grade = 'regular' | 'mid' | 'premium' | 'diesel' | 'not_fuel';
@@ -32,6 +33,13 @@ export function PosSetupCard({ locationId, locationName }: { readonly locationId
     try { apply(await apiGet<Setup>(`/api/v1/locations/${locationId}/pos/setup`)); } catch { setSetup(null); }
   }, [locationId, apply]);
   useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
+  // FX-06: the day-report setup (till, alert, registers) and the fuel names are kept per location in this app session until a
+  // confirmed save; the saved setup loads first and the kept changes are put back over it.
+  const keptSetup = useKeptState({ kind: 'pos.setup', path: `/api/v1/locations/${locationId}`, label: `POS setup · ${locationName}`, ready: setup?.can_edit === true,
+    value: { tillOn, alert, registers }, initial: setup === null ? { tillOn, alert, registers } : { tillOn: setup.till_on, alert: setup.alert_minor_units === null ? '' : (setup.alert_minor_units / 100).toFixed(2), registers: [...setup.registers] },
+    restore: (value) => { setTillOn(value.tillOn); setAlert(value.alert); setRegisters(value.registers); } });
+  const keptNames = useKeptState({ kind: 'pos.fuel-names', path: `/api/v1/locations/${locationId}`, label: `POS fuel names · ${locationName}`, ready: setup?.can_edit === true,
+    value: names, initial: setup === null ? names : Object.fromEntries(setup.fuel_names.map((item) => [item.printed, item.grade])) as Record<string, Grade>, restore: setNames });
   if (setup === null || !setup.can_edit) return null;
   const ofShift = (position: number) => registers.filter((item) => item.shift_position === position);
   function change(position: number, register: number, patch: Partial<Register>) {
@@ -47,25 +55,27 @@ export function PosSetupCard({ locationId, locationName }: { readonly locationId
     if (setup === null) return;
     const cents = typedCents(alert);
     if (cents === undefined || cents !== null && cents < 1) { setMessage('Enter the alert amount in dollars, for example 20.00, or leave it empty for no alert.'); return; }
-    setBusy(true); setMessage('');
+    setBusy(true); setMessage(''); keptSetup.markSubmitted();
     try {
       apply(await apiSend<Setup>(`/api/v1/locations/${locationId}/pos/setup`, 'PUT', { expected_version: setup.version, till_on: tillOn, alert_minor_units: cents,
         registers: registers.map((item) => ({ ...item, pos_number: item.pos_number?.trim() ? item.pos_number.trim() : null })) }, idempotencyKey('pos-setup')));
-      setMessage('Saved.');
+      keptSetup.confirmSaved(); setMessage('Saved.');
     } catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
   async function saveNames() {
-    setBusy(true); setNamesMessage('');
+    setBusy(true); setNamesMessage(''); keptNames.markSubmitted();
     try {
       apply(await apiSend<Setup>(`/api/v1/locations/${locationId}/pos/setup/fuel-names`, 'PUT',
         { names: Object.entries(names).map(([printed, grade]) => ({ printed, grade })) }, idempotencyKey('pos-fuel-names')));
-      setNamesMessage('Saved. Reports read from now on use these fuels.');
+      keptNames.confirmSaved(); setNamesMessage('Saved. Reports read from now on use these fuels.');
     } catch (error) { setNamesMessage(errorText(error)); }
     finally { setBusy(false); }
   }
   return <section className="module-card module-form pos-setup" aria-labelledby={`pos-setup-${locationId}`}>
     <h2 id={`pos-setup-${locationId}`}>POS reports · {locationName}</h2>
+    <KeptNotice session={keptSetup} />
+    <KeptNotice session={keptNames} />
     <div className="pos-setup__part">
       <h3>Day report</h3>
       <p className="field-note">Always on. Sent by whoever has “Sends the POS report” ticked in the shift pattern (usually the last shift).</p>

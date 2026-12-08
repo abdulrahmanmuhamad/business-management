@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation';
 import type { FuelInvoiceLine, FuelInvoicePage } from '@bm/database';
 import { apiGet, apiSend, intentFor, idempotencyKey, type ApiRecord } from '../../module-client-utils';
+import { KeptNotice, useKeptState } from '../../form-session';
 import { useToast } from '../../toast';
 import { useConfirm } from '../../confirm-dialog';
 import { PhotoViewer, type ViewerItem } from '../../photo-viewer';
@@ -86,11 +87,18 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
 }) {
   const router = useRouter(), toast = useToast(), confirm = useConfirm();
   const invoice = page.invoice, read = invoice?.read ?? null;
-  const [supplier, setSupplier] = useState(invoice?.supplier ?? '');
-  const [number, setNumber] = useState(invoice?.invoice_number ?? '');
-  const [due, setDue] = useState(invoice?.due_date ?? '');
-  const [rows, setRows] = useState<Row[]>(() => startRows(page));
-  const [note, setNote] = useState(invoice?.note ?? '');
+  const [start] = useState(() => ({ supplier: invoice?.supplier ?? '', number: invoice?.invoice_number ?? '', due: invoice?.due_date ?? '',
+    rows: startRows(page), note: invoice?.note ?? '' }));
+  const [supplier, setSupplier] = useState(start.supplier);
+  const [number, setNumber] = useState(start.number);
+  const [due, setDue] = useState(start.due);
+  const [rows, setRows] = useState<Row[]>(start.rows);
+  const [note, setNote] = useState(start.note);
+  // FX-06: the supplier, number, due date, lines and note are kept for this delivery in this app session until a confirmed
+  // save; a server refresh (the photo is read) never overwrites them. Photos are uploads, never kept.
+  const keptInvoice = useKeptState({ kind: 'fuel.invoice', path: url, record: page.record_id, label: 'Fuel invoice cost',
+    value: { supplier, number, due, rows, note }, initial: start,
+    restore: (value) => { setSupplier(value.supplier); setNumber(value.number); setDue(value.due); setRows(value.rows); setNote(value.note); } });
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
   // A closed month is locked unless it is reopened and this person may fix it (post-#190 audit: invoice form during a reopen).
   const locked = page.closed && page.can_fix_closed !== true;
@@ -181,11 +189,11 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
     if (printed !== null && printed !== sum && !(await confirm({ title: 'The lines do not match the invoice total',
       message: `The lines add up to ${showMoney(sum)}, and the invoice total was read as ${showMoney(printed)}. Check the paper. Save ${showMoney(sum)} as the total?`,
       confirmLabel: `Save ${showMoney(sum)}`, cancelLabel: 'Check again' })).confirmed) return;
-    setBusy(true); setMessage(null);
+    setBusy(true); setMessage(null); keptInvoice.markSubmitted();
     try {
       const saved = await apiSend<FuelInvoicePage>(url, 'PUT', { expected_version: invoice?.version ?? 0, supplier: supplier.trim(), invoice_number: number.trim(),
         due_date: due === '' ? null : due, lines: kept, total_cents: sum, note }, idempotencyKey('fuel-invoice-save'), undefined, undefined, intentFor('fuel.ledger', url));
-      onSaved(saved); toast.success('Invoice cost saved.');
+      keptInvoice.confirmSaved(); onSaved(saved); toast.success('Invoice cost saved.');
     } catch (error) { setMessage(error instanceof Error ? error.message : 'The invoice cost could not be saved.'); }
     finally { setBusy(false); }
   }
@@ -206,6 +214,7 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
   </div>;
 
   return <form className="fuel-inv" onSubmit={(event) => void save(event)}>
+    <KeptNotice session={keptInvoice} />
     {missing && page.can_manage && <div role="status" className="fuel-inv__notice">
       <div><strong>Notice to managers and owner:</strong> A delivery was recorded at {page.location_name} on {dayMonth(page.business_date)} ({delivered}). Upload the invoice and add the cost.</div>
       <span>Until then it shows &quot;Cost missing&quot;</span>

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { apiGet, apiSend, idempotencyKey, today } from "../module-client-utils";
+import { KeptNotice, useKeptState } from "../form-session";
 import { csvPlain, csvText } from "../../lib/csv-text";
 
 /**
@@ -180,6 +181,11 @@ function VendorForm({ data, manageable, vendor, initialName, onClose, onDone }: 
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(vendor === null ? manageable.map((place) => place.id) : manageable.filter((place) => linked.has(place.id)).map((place) => place.id)));
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null), [taken, setTaken] = useState<Summary | null>(null);
   const [confirming, setConfirming] = useState<"archive" | "delete" | null>(null);
+  // FX-06: Close and Escape keep the name and the chosen locations for this vendor in this app session (opening it again brings
+  // them back; the leave guard asks); a confirmed save or Discard clears them.
+  const [start] = useState(() => ({ name: initialName, chosen: [...chosen].sort() }));
+  const kept = useKeptState({ kind: "vendors.form", path: "", record: vendor?.id ?? `new:${initialName}`, label: vendor === null ? "New vendor" : `Vendor ${vendor.name}`,
+    value: { name, chosen: [...chosen].sort() }, initial: start, restore: (value) => { setName(value.name); setChosen(new Set(value.chosen)); } });
   const renameLocked = vendor !== null && !vendor.can_change;
   const everyone = manageable.length > 0 && manageable.every((place) => chosen.has(place.id));
   const toggle = (id: string) => setChosen((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
@@ -188,11 +194,12 @@ function VendorForm({ data, manageable, vendor, initialName, onClose, onDone }: 
   async function send(join: boolean) {
     if (name.trim() === "") return setProblem("Enter the vendor name.");
     if (vendor === null && chosen.size === 0) return setProblem("Pick at least one location.");
-    setBusy(true); setProblem(null);
+    setBusy(true); setProblem(null); kept.markSubmitted();
     try {
       const result = await apiSend<SaveResult>("/api/v1/vendor-directory", "POST", { vendor_id: vendor?.id ?? null, name: name.trim(), location_ids: [...chosen], join_existing: join }, idempotencyKey("vendor-save"));
       if (result.status === "exists") { setTaken(result.vendor); return; }
       if (result.status === "archived") { setTaken(null); setProblem(`“${result.vendor.name}” is archived. Tick “Show archived” and restore it from there.`); return; }
+      kept.confirmSaved();
       await onDone(result.status === "created" ? `Vendor “${result.vendor.name}” added.` : result.status === "linked" ? `“${result.vendor.name}” added to the locations you picked.` : "Vendor saved.");
     } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }
   }
@@ -211,6 +218,7 @@ function VendorForm({ data, manageable, vendor, initialName, onClose, onDone }: 
 
   return <Dialog title={vendor === null ? "Add vendor" : `Edit ${vendor.name}`} onClose={onClose}>
     <form className="module-stack" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void send(false); }}>
+      <KeptNotice session={kept} />
       <label className="form-field"><span>Vendor name</span><input value={name} readOnly={renameLocked} maxLength={200} required onChange={(event) => { setName(event.target.value); setTaken(null); }} /></label>
       {vendor !== null && !renameLocked && <p className="field-note">Renaming also changes the name on old payouts.</p>}
       {renameLocked && <p className="field-note">Used at a location you don&apos;t manage, so only the owner can rename, archive or delete it. You can still choose where it is used at your locations.</p>}

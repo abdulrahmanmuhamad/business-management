@@ -543,7 +543,15 @@ function InvoiceViewer({ root, data, date, product, costs, locationId, onClose, 
 type EditField = "opening" | "delivered" | "sold" | "closing" | "water";
 const EDIT_COLUMNS: readonly (readonly [EditField, keyof LedgerMonth["rows"][number]])[] = [["opening", "a"], ["delivered", "b"], ["sold", "c"], ["closing", "e"], ["water", "h"]];
 
-function Reconciliation({ root, data, month, tab, tabs, onMonth, onTab, onSaved, onInvoice }: {
+/**
+ * FX-06: the table editor belongs to one location + fuel type + month. Each scope is its own component instance, so
+ * switching type or month never carries edits across, and coming back restores that scope's own unsent cells.
+ */
+function Reconciliation(props: Parameters<typeof ReconciliationScope>[0]) {
+  return <ReconciliationScope key={`${locationOf(props.root)}:${props.tab}:${props.month}`} {...props} />;
+}
+
+function ReconciliationScope({ root, data, month, tab, tabs, onMonth, onTab, onSaved, onInvoice }: {
   readonly root: string; readonly data: LedgerData; readonly month: string; readonly tab: FuelProduct; readonly tabs: readonly FuelProduct[];
   readonly onMonth: (month: string) => void; readonly onTab: (product: FuelProduct) => void; readonly onSaved: () => Promise<void>;
   readonly onInvoice: (date: string, product: FuelProduct) => void;
@@ -573,7 +581,7 @@ function Reconciliation({ root, data, month, tab, tabs, onMonth, onTab, onSaved,
     });
     if (changes.some((change) => change.value === -1)) { setMessage("Use whole gallons, for example 6,502."); return; }
     if (changes.length === 0) { tableKept.cancel(); setEditing(false); setEdits({}); return; }
-    setBusy(true); setMessage(null);
+    setBusy(true); setMessage(null); tableKept.session.markSubmitted();
     try { await apiSend(`${root}/table`, "POST", { product: tab, changes }, idempotencyKey("fuel-table"), undefined, undefined, intentFor("fuel.ledger", root)); tableKept.saved(); await onSaved(); setEditing(false); setEdits({}); toast.success("Table saved. Later days were recalculated."); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
@@ -612,12 +620,12 @@ function Reconciliation({ root, data, month, tab, tabs, onMonth, onTab, onSaved,
     </div>
     <div role="tablist" aria-label="Fuel type" className="fuel-ledger__tabs">
       {tabs.map((product) => <button key={product} type="button" role="tab" aria-selected={product === tab} className="fuel-ledger__tab"
-        onClick={() => { if (product !== tab) { setEditing(false); setEdits({}); } onTab(product); }}>{PRODUCT_LABEL[product]}</button>)}
+        onClick={() => onTab(product)}>{PRODUCT_LABEL[product]}</button>)}
     </div>
     <p className="field-note">Underlined numbers in column B are deliveries; press one to see its invoice photos. <strong className="fuel-ledger__legend-red">Red ✎</strong> = changed by hand by the owner or a manager; the original entry and the invoice stay on file.</p>
     {editing && <p className="module-message" role="status">Editing {PRODUCT_LABEL[tab]}: change Opening, Delivered, Sold, Closing or Water. Book, Daily and Cumulative follow the formulas. Empty a cell to go back to the calculated value.</p>}
     <form ref={tableForm} aria-label="Fuel table" onSubmit={(event) => { event.preventDefault(); void saveEdits(); }}>
-    {editing && <KeptNotice session={tableKept.session} />}
+    {editing && <KeptNotice session={tableKept.session} onDiscard={() => { setEdits({}); setEditing(false); setMessage(null); }} />}
     <div className="fuel-ledger__table-wrap">
       <table className="fuel-ledger__table">
         <thead><tr><th scope="col">Date</th><th scope="col">A · Opening</th><th scope="col">B · Delivered (net)</th><th scope="col">C · Gallons sold</th>
@@ -664,14 +672,14 @@ function Explanation({ root, month, product, saved, canManage, onSaved }: {
   const explanationForm = useRef<HTMLFormElement>(null);
   const explanationKept = useKeptForm(explanationForm, { kind: "fuel.explanation", path: root, record: `${product}-${month}`, label: "Fuel month explanation" });
   async function save() {
-    setBusy(true); setMessage(null);
+    setBusy(true); setMessage(null); explanationKept.session.markSubmitted();
     try { await apiSend(`${root}/explanation`, "POST", { month, product, explanation: text }, idempotencyKey("fuel-explanation"), undefined, undefined, intentFor("fuel.ledger", root)); explanationKept.saved(); await onSaved(); toast.success("Explanation saved."); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
   if (!canManage) return saved === "" ? null : <div className="fuel-ledger__explanation"><strong>Explanation</strong><p>{saved}</p></div>;
   return <form ref={explanationForm} aria-label="Month explanation" onSubmit={(event) => { event.preventDefault(); if (text !== saved) void save(); }}>
-    <KeptNotice session={explanationKept.session} />
+    <KeptNotice session={explanationKept.session} onDiscard={() => { setText(saved); setMessage(null); }} />
     <label className="form-field fuel-ledger__explanation"><span>Explanation (needed when the check fails; owner/manager)</span>
       <textarea name="explanation" rows={3} maxLength={4000} value={text} onChange={(event) => setText(event.target.value)}
         placeholder="If K is over L, or there are 7 days of shortages in a row: double-check the numbers, call your TM and IPT, and explain here." /></label>

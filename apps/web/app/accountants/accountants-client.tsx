@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { apiGet, apiSend, idempotencyKey } from "../module-client-utils";
+import { KeptNotice, useKeptState } from "../form-session";
 import { useConfirm } from "../confirm-dialog";
 import { useToast } from "../toast";
 
@@ -124,6 +125,14 @@ export function AccountantsClient() {
   const [editing, setEditing] = useState<string | null>(null), [editDraft, setEditDraft] = useState<Draft>(emptyDraft());
   const [activity, setActivity] = useState<Record<string, readonly { action: string; subject: string; at: string }[]>>({});
   const confirm = useConfirm(), toast = useToast();
+  // FX-06: the invitation (email and access) and an open access change are kept in this app session until a confirmed save;
+  // Cancel or Discard clears them. Nothing here is a password or a token (the private link is never kept).
+  const keptInvite = useKeptState({ kind: "accountants.invite", path: "", label: "Accountant invitation", value: { inviting, email, draft }, initial: { inviting, email: "", draft: emptyDraft() },
+    restore: (value) => { setInviting(value.inviting); setEmail(value.email); setDraft(value.draft); } });
+  const editedItem = items?.find(item => item.id === editing);
+  const keptEdit = useKeptState({ kind: "accountants.access", path: "", label: "Accountant access change", value: { editing, editDraft },
+    initial: { editing, editDraft: editedItem ? draftOf(editedItem) : editDraft }, ready: items !== null,
+    restore: (value) => { setEditing(value.editing); setEditDraft(value.editDraft); } });
 
   const load = useCallback(async () => {
     try {
@@ -137,23 +146,23 @@ export function AccountantsClient() {
     event.preventDefault();
     const problem = ready(draft);
     if (problem) { toast.error(problem); return; }
-    setBusy(true); setLink("");
+    setBusy(true); setLink(""); keptInvite.markSubmitted();
     try {
       const result = await apiSend<{ redeem_url: string; email_sent: boolean }>("/api/v1/accountants", "POST",
         { email, expiresInHours: 72, ...draft }, idempotencyKey("accountant-invite"));
       if (result.email_sent) toast.success("Invitation emailed. The link works for 3 days.");
       else { setLink(`${window.location.origin}${result.redeem_url}`); toast.info("The email could not be sent. Copy the link below and send it yourself."); }
-      setInviting(false); setDraft(emptyDraft()); setEmail(""); await load();
+      keptInvite.confirmSaved(); setInviting(false); setDraft(emptyDraft()); setEmail(""); await load();
     } catch (caught) { toast.error(caught instanceof Error ? caught.message : "The invitation could not be sent."); }
     finally { setBusy(false); }
   }
   async function save(item: Accountant) {
     const problem = ready(editDraft);
     if (problem) { toast.error(problem); return; }
-    setBusy(true);
+    setBusy(true); keptEdit.markSubmitted();
     try {
       await apiSend(`/api/v1/accountants/${item.id}`, "PATCH", { version: item.version, ...editDraft }, idempotencyKey("accountant-update"));
-      toast.success("Access saved."); setEditing(null); await load();
+      keptEdit.confirmSaved(); toast.success("Access saved."); setEditing(null); await load();
     } catch (caught) { toast.error(caught instanceof Error ? caught.message : "Access could not be saved."); }
     finally { setBusy(false); }
   }
@@ -180,9 +189,10 @@ export function AccountantsClient() {
     {!inviting ? <button className="module-button" type="button" onClick={() => setInviting(true)} disabled={items === null}>Invite an accountant</button>
       : <form className="section-card accountants-form" onSubmit={event => void invite(event)}>
         <h2>Invite an accountant</h2>
+        <KeptNotice session={keptInvite} />
         <label className="form-field"><span>His email</span><input type="email" required maxLength={254} autoComplete="off" value={email} onChange={event => setEmail(event.target.value)} /></label>
         <AccessFields entities={entities} draft={draft} setDraft={setDraft} />
-        <div className="button-cluster"><button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => { setInviting(false); setDraft(emptyDraft()); }}>Cancel</button>
+        <div className="button-cluster"><button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => { keptInvite.cancel(); setInviting(false); setDraft(emptyDraft()); setEmail(""); }}>Cancel</button>
           <button className="module-button" disabled={busy}>Send invitation</button></div>
       </form>}
     {items === null ? <p className="muted">Loading…</p> : items.length === 0 ? <p className="muted">No accountants yet.</p> : items.map(item => <section className="section-card accountants-item" key={item.id} aria-label={item.name ?? item.email}>
@@ -196,8 +206,9 @@ export function AccountantsClient() {
         </div>
       </div>
       {editing === item.id ? <>
+        <KeptNotice session={keptEdit} />
         <AccessFields entities={entities} draft={editDraft} setDraft={setEditDraft} />
-        <div className="button-cluster"><button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setEditing(null)}>Cancel</button>
+        <div className="button-cluster"><button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => { keptEdit.cancel(); setEditing(null); }}>Cancel</button>
           <button className="module-button" type="button" disabled={busy} onClick={() => void save(item)}>Save changes</button></div>
       </> : <dl className="accountants-summary">
         <dt>Sees</dt><dd>{item.sees.join(", ") || "No locations"}</dd>

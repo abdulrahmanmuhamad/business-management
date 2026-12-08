@@ -246,3 +246,12 @@ Installing the helper is a root action on the host and stays with the owner.
 - Forms kept in this app session (`KeptForm`, `useKeptForm`) keep nothing under a support session. A support administrator acts
   for the business only on the screen in front of them, and a location switch discards what was typed. This is the existing R1
   rule (`bm025b-support-expiry`), now held for every kept form, including the setup cards that were already kept.
+
+## D-UX-32 (8 Dec 2026): a save clears only the form it came from
+- Kept typing is forgotten only by a confirmed save that carries the submission token of that form (`KeptForm`), or by the
+  form's own `confirmSaved()` after its save resolved. Any other save, a validation failure, a cancelled confirm and a failed
+  save keep it.
+- If more was typed after the save was sent, the newer typing stays kept.
+- Discard, Cancel, a confirmed save and a business switch end the scope's generation: a delayed restore or draft reply from
+  before never brings values back.
+- Dialogs keep typing on Close/Escape; explicit Cancel or "Discard it" discards. Nothing is autosaved by this change.

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRefreshSignal } from './refresh-signal';
 import { ApiRequestError, apiGet, apiSend, displayDateTime, idempotencyKey } from './module-client-utils';
+import { KeptNotice, useKeptState } from './form-session';
 
 interface Item { readonly id: string; readonly kind: string; readonly location_id?: string; readonly created_at: string }
 const labels: Record<string, { readonly title: string; readonly undo: string; readonly canReverse: boolean }> = {
@@ -17,6 +18,9 @@ const labels: Record<string, { readonly title: string; readonly undo: string; re
 export function OwnerConfirmationQueue({ version = 0 }: { readonly version?: number } = {}) {
   const [items, setItems] = useState<readonly Item[]>([]), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [reversing, setReversing] = useState<string | null>(null), [reason, setReason] = useState('');
+  // FX-06: a typed reversal reason is kept per entry in this app session until the reversal is saved; Cancel clears it.
+  const kept = useKeptState({ kind: 'owner.reverse', path: '', label: 'Reversal reason', value: { reversing, reason }, initial: { reversing, reason: '' },
+    restore: (value) => { setReversing(value.reversing); setReason(value.reason); } });
   // A failed load is not "nothing waiting" (Codex DASH-05): keep what was shown and say it could not be checked.
   // Only "no access" (403/404) hides the list.
   const [loadFailed, setLoadFailed] = useState(false);
@@ -29,9 +33,10 @@ export function OwnerConfirmationQueue({ version = 0 }: { readonly version?: num
   }, []);
   useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load, version]);
   async function decide(id: string, body: { decision: 'confirmed' } | { decision: 'reversed'; reason: string }) {
-    setBusy(true); setMessage('');
+    setBusy(true); setMessage(''); if (body.decision === 'reversed') kept.markSubmitted();
     try {
       await apiSend(`/api/v1/owner-confirmations/${id}`, 'POST', body, idempotencyKey('owner-confirmation'));
+      if (body.decision === 'reversed') kept.confirmSaved();
       setReversing(null); setReason('');
       await load();
     } catch (error) {
@@ -54,9 +59,10 @@ export function OwnerConfirmationQueue({ version = 0 }: { readonly version?: num
         {label.canReverse && reversing !== item.id && <button className="module-button module-button--secondary" disabled={busy} onClick={() => { setReversing(item.id); setReason(''); }}>Reverse…</button>}
         <small> {label.undo}</small>
         {reversing === item.id && <form className="module-form" onSubmit={event => { event.preventDefault(); if (reason.trim() !== '') void decide(item.id, { decision: 'reversed', reason: reason.trim() }); }}>
+          <KeptNotice session={kept} />
           <label className="form-field">Reason for reversing<input value={reason} maxLength={500} required onChange={event => setReason(event.target.value)} /></label>
           <button className="module-button" disabled={busy || reason.trim() === ''}>Reverse this entry</button>{' '}
-          <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => setReversing(null)}>Cancel</button>
+          <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => { kept.cancel(); setReversing(null); setReason(''); }}>Cancel</button>
         </form>}
       </li>;
     })}</ul>

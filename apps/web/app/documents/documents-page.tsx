@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useConfirm } from '../confirm-dialog';
 import { ApiRequestError, apiGet, apiSend, idempotencyKey } from '../module-client-utils';
+import { KeptNotice, useKeptState } from '../form-session';
 import { preparePhotoForUpload } from '../photo-upload';
 import { SmallPhoto } from '../small-photo';
 import { PdfPages } from './pdf-pages';
@@ -128,6 +129,7 @@ export function DocumentsPage({ locations, initialLocation }: { readonly locatio
   const [sheet, setSheet] = useState<Sheet>(null), [open, setOpen] = useState<Openable | null>(null);
   const [picked, setPicked] = useState<readonly string[]>([]);
   const scope = company ? 'company' : location;
+  const keptPath = company ? '' : `/api/v1/locations/${location}`; // FX-06 scope of the naming and visibility sheets
   const locationName = locations.find((item) => item.id === location)?.name ?? '';
 
   useEffect(() => {
@@ -173,8 +175,8 @@ export function DocumentsPage({ locations, initialLocation }: { readonly locatio
     setOpen({ name: photo.name, media_type: photo.media_type, byte_size: photo.byte_size, created_at: photo.created_at, created_by: photo.created_by,
       url: `${API}/operations/${photo.evidence_id}/content?scope=${location}` });
   }
-  async function act(run: () => Promise<unknown>, done: string) {
-    try { await run(); setSheet(null); setNotice(done); await load(); } catch (error) { setSheet(null); setProblem(message(error)); }
+  async function act(run: () => Promise<unknown>, done: string): Promise<boolean> {
+    try { await run(); setSheet(null); setNotice(done); await load(); return true; } catch (error) { setSheet(null); setProblem(message(error)); return false; }
   }
   const patch = (item: Item, body: Record<string, unknown>) => apiSend(`${API}/items/${item.id}`, 'PATCH', body, idempotencyKey('document'));
   async function remove(item: Item) {
@@ -267,11 +269,11 @@ export function DocumentsPage({ locations, initialLocation }: { readonly locatio
 
     {sheet?.kind === 'upload' && data && <UploadSheet scope={scope} list={data} areaName={company ? 'Company' : locationName} onClose={() => setSheet(null)}
       onDone={async (count) => { setSheet(null); setNotice(count === 1 ? 'File uploaded.' : `${count} files uploaded.`); await load(); }} />}
-    {sheet?.kind === 'folder' && data && <NameSheet title={`New folder in ${data.folder?.name ?? 'Documents'}`} label="Folder name" initial="" submit="Create folder"
+    {sheet?.kind === 'folder' && data && <NameSheet keptAs={{ kind: 'documents.folder', path: keptPath, record: data.folder?.id ?? 'top' }} title={`New folder in ${data.folder?.name ?? 'Documents'}`} label="Folder name" initial="" submit="Create folder"
       visibility={data.level >= 1 ? { level: data.level, floor: data.folder?.effective_visibility ?? 'everyone', areaName: company ? 'Company' : locationName } : null}
       onClose={() => setSheet(null)} onSubmit={(name, visibility) => act(() => apiSend(`${API}/folders`, 'POST',
         { scope, parent_id: data.folder?.id ?? null, name, visibility }, idempotencyKey('document-folder')), `Folder "${name}" created.`)} />}
-    {sheet?.kind === 'rename' && <NameSheet title={`Rename "${sheet.item.name}"`} label="New name" initial={sheet.item.name} submit="Rename" visibility={null}
+    {sheet?.kind === 'rename' && <NameSheet keptAs={{ kind: 'documents.rename', path: keptPath, record: sheet.item.id }} title={`Rename "${sheet.item.name}"`} label="New name" initial={sheet.item.name} submit="Rename" visibility={null}
       onClose={() => setSheet(null)} onSubmit={(name) => act(() => patch(sheet.item, { action: 'rename', name }), 'Renamed.')} />}
     {sheet?.kind === 'actions' && <ActionsSheet item={sheet.item} url={contentUrl(sheet.item)} archivedView={archived} onClose={() => setSheet(null)}
       onOpen={() => { setSheet(null); openItem(sheet.item); }} onRename={() => setSheet({ kind: 'rename', item: sheet.item })}
@@ -281,7 +283,7 @@ export function DocumentsPage({ locations, initialLocation }: { readonly locatio
       onDelete={() => void remove(sheet.item)} />}
     {sheet?.kind === 'move' && <MoveSheet scope={scope} item={sheet.item} onClose={() => setSheet(null)}
       onMove={(target) => act(() => patch(sheet.item, { action: 'move', target_id: target }), 'Moved.')} />}
-    {sheet?.kind === 'visibility' && data && <VisibilitySheet item={sheet.item} level={data.level} areaName={company ? 'Company' : locationName} onClose={() => setSheet(null)}
+    {sheet?.kind === 'visibility' && data && <VisibilitySheet keptPath={keptPath} item={sheet.item} level={data.level} areaName={company ? 'Company' : locationName} onClose={() => setSheet(null)}
       onSave={(visibility) => act(() => patch(sheet.item, { action: 'visibility', visibility }), 'Saved who can see it.')} />}
     {sheet?.kind === 'photo' && <Sheet label={sheet.photo.name} onClose={() => setSheet(null)}>
       <div className="dc-sheet__head"><Icon item={{ kind: 'file', name: sheet.photo.name, media_type: sheet.photo.media_type }} />
@@ -445,23 +447,28 @@ function UploadSheet({ scope, list, areaName, onClose, onDone }: {
   </Sheet>;
 }
 
-function NameSheet({ title, label, initial, submit, visibility, onClose, onSubmit }: {
-  readonly title: string; readonly label: string; readonly initial: string; readonly submit: string;
+function NameSheet({ keptAs, title, label, initial, submit, visibility, onClose, onSubmit }: {
+  readonly keptAs: { readonly kind: string; readonly path: string; readonly record: string }; readonly title: string; readonly label: string; readonly initial: string; readonly submit: string;
   readonly visibility: { readonly level: number; readonly floor: Visibility; readonly areaName: string } | null;
-  readonly onClose: () => void; readonly onSubmit: (name: string, visibility: Visibility) => Promise<void>;
+  readonly onClose: () => void; readonly onSubmit: (name: string, visibility: Visibility) => Promise<boolean>;
 }) {
   const [name, setName] = useState(initial), [who, setWho] = useState<Visibility>(visibility?.floor ?? 'everyone'), [busy, setBusy] = useState(false);
   const field = useId(), radio = useId();
-  async function send(event: FormEvent) { event.preventDefault(); if (!name.trim()) return; setBusy(true); await onSubmit(name.trim(), who); setBusy(false); }
+  // FX-06: Escape or a tap outside keeps the name (opening the same sheet brings it back; the leave guard asks); Cancel
+  // discards it; a confirmed save clears it.
+  const [start] = useState(() => ({ name: initial, who: visibility?.floor ?? 'everyone' as Visibility }));
+  const kept = useKeptState({ ...keptAs, label: title, value: { name, who }, initial: start, restore: (value) => { setName(value.name); setWho(value.who); } });
+  async function send(event: FormEvent) { event.preventDefault(); if (!name.trim()) return; setBusy(true); kept.markSubmitted(); if (await onSubmit(name.trim(), who)) kept.confirmSaved(); setBusy(false); }
   return <Sheet label={title} onClose={onClose}>
     <form style={{ display: 'flex', flexDirection: 'column', gap: 8 }} onSubmit={(event) => void send(event)}>
       <h2>{title}</h2>
+      <KeptNotice session={kept} />
       <label className="dc-label" htmlFor={field}>{label}</label>
       <input id={field} className="dc-input" value={name} maxLength={200} autoFocus onChange={(event) => setName(event.target.value)} />
       {visibility && <><p className="dc-label">Who can see</p>
         <Visibilities name={radio} value={who} onChange={setWho} level={visibility.level} floor={visibility.floor} areaName={visibility.areaName} /></>}
       <button type="submit" className="dc-btn" disabled={busy || !name.trim()}>{submit}</button>
-      <button type="button" className="dc-btn dc-btn--outline" onClick={onClose}>Cancel</button>
+      <button type="button" className="dc-btn dc-btn--outline" onClick={() => { kept.cancel(); onClose(); }}>Cancel</button>
     </form>
   </Sheet>;
 }
@@ -488,7 +495,7 @@ function ActionsSheet({ item, url, archivedView, onClose, onOpen, onRename, onMo
   </Sheet>;
 }
 
-function MoveSheet({ scope, item, onClose, onMove }: { readonly scope: string; readonly item: Item; readonly onClose: () => void; readonly onMove: (target: string | null) => Promise<void> }) {
+function MoveSheet({ scope, item, onClose, onMove }: { readonly scope: string; readonly item: Item; readonly onClose: () => void; readonly onMove: (target: string | null) => Promise<unknown> }) {
   const [folders, setFolders] = useState<{ can_top: boolean; folders: readonly FolderChoice[] } | null>(null);
   const [target, setTarget] = useState<string | null | undefined>(undefined), [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -519,18 +526,21 @@ function MoveSheet({ scope, item, onClose, onMove }: { readonly scope: string; r
   </Sheet>;
 }
 
-function VisibilitySheet({ item, level, areaName, onClose, onSave }: {
-  readonly item: Item; readonly level: number; readonly areaName: string; readonly onClose: () => void; readonly onSave: (value: Visibility) => Promise<void>;
+function VisibilitySheet({ keptPath, item, level, areaName, onClose, onSave }: {
+  readonly keptPath: string; readonly item: Item; readonly level: number; readonly areaName: string; readonly onClose: () => void; readonly onSave: (value: Visibility) => Promise<boolean>;
 }) {
   const [value, setValue] = useState<Visibility>(item.visibility ?? 'everyone'), [busy, setBusy] = useState(false), radio = useId();
+  // FX-06: an unsaved choice survives Escape or a tap outside; Cancel discards it.
+  const kept = useKeptState({ kind: 'documents.visibility', path: keptPath, record: item.id, label: `Who can see ${item.name}`, value, initial: item.visibility ?? 'everyone', restore: setValue });
   return <Sheet label="Who can see" onClose={onClose}>
     <h2>Who can see &ldquo;{item.name}&rdquo;</h2>
     <Visibilities name={radio} value={value} onChange={setValue} level={level} floor="everyone" areaName={areaName} />
     {item.kind === 'folder' && <p className="dc-note">Hiding a folder hides everything inside it.</p>}
     {item.effective_visibility && item.visibility && RANK[item.effective_visibility] > RANK[item.visibility] &&
       <p className="dc-note">Its folder already limits it to {VIS_LABEL[item.effective_visibility].toLowerCase()}.</p>}
-    <button type="button" className="dc-btn" disabled={busy || value === item.visibility} onClick={() => { setBusy(true); void onSave(value).finally(() => setBusy(false)); }}>Save</button>
-    <button type="button" className="dc-btn dc-btn--outline" onClick={onClose}>Cancel</button>
+    <KeptNotice session={kept} />
+    <button type="button" className="dc-btn" disabled={busy || value === item.visibility} onClick={() => { setBusy(true); kept.markSubmitted(); void onSave(value).then((ok) => { if (ok) kept.confirmSaved(); }).finally(() => setBusy(false)); }}>Save</button>
+    <button type="button" className="dc-btn dc-btn--outline" onClick={() => { kept.cancel(); onClose(); }}>Cancel</button>
   </Sheet>;
 }
 

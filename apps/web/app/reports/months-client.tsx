@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { authClient } from "../../lib/auth-client";
 import { apiGet, ApiRequestError, apiSend, idempotencyKey } from "../module-client-utils";
+import { KeptNotice, useKeptState } from "../form-session";
 import { useToast } from "../toast";
 import { MonthChecklist } from "./month-checklist";
 import { csvText } from "../../lib/csv-text";
@@ -66,6 +67,10 @@ export function MonthsClient() {
   const [data, setData] = useState<Overview | null>(null), [error, setError] = useState("");
   const [dialog, setDialog] = useState<{ month: string; locationId: string } | null>(null);
   const [reason, setReason] = useState(""), [managers, setManagers] = useState(false), [busy, setBusy] = useState(false), [dialogError, setDialogError] = useState("");
+  // FX-06: an unfinished reopen (month, location, reason, managers) is kept in this app session until the month is reopened;
+  // Cancel or Discard clears it. The passkey confirmation is never kept.
+  const kept = useKeptState({ kind: "months.reopen", path: "", label: "Month reopening", value: { dialog, reason, managers }, initial: { dialog, reason: "", managers: false },
+    restore: (value) => { setDialog(value.dialog); setReason(value.reason); setManagers(value.managers); } });
   const [changes, setChanges] = useState<ChangesView | null>(null);
   const toast = useToast();
 
@@ -90,7 +95,7 @@ export function MonthsClient() {
   async function reopen() {
     if (dialog === null) return;
     if (reason.trim().length < 3) { setDialogError("Write why you are reopening it."); return; }
-    setBusy(true); setDialogError("");
+    setBusy(true); setDialogError(""); kept.markSubmitted();
     try {
       // A fresh passkey sign-in confirms it is the owner (skipped when the owner just signed in with the passkey).
       if (!data?.passkey_fresh) {
@@ -112,7 +117,7 @@ export function MonthsClient() {
       }
       setDialogError("");
       toast.success(`${monthName(dialog.month, true)} is open for fixes for 24 hours.`);
-      setDialog(null); setReason(""); setManagers(false); await load();
+      kept.confirmSaved(); setDialog(null); setReason(""); setManagers(false); await load();
     } catch (caught) { setDialogError(caught instanceof Error ? caught.message : "The month could not be reopened."); }
     finally { setBusy(false); }
   }
@@ -214,6 +219,7 @@ export function MonthsClient() {
 
       {dialog !== null ? <section role="dialog" aria-labelledby="months-reopen" className="months-dialog">
         <h2 id="months-reopen">Reopen {monthName(dialog.month)}</h2>
+        <KeptNotice session={kept} />
         <label className="months-field">Location
           <select value={dialog.locationId} onChange={event => setDialog({ ...dialog, locationId: event.target.value })}>
             {data.locations.filter(location => data.months.find(month => month.month === dialog.month)?.cells.find(cell => cell.location_id === location.id)?.closed)
@@ -231,7 +237,7 @@ export function MonthsClient() {
         </ul>
         {dialogError ? <p className="module-message module-message--error" role="alert">{dialogError}</p> : null}
         <button type="button" className="months-button months-button--big" disabled={busy} onClick={() => void reopen()}>Confirm with passkey and reopen</button>
-        <button type="button" className="months-link" onClick={() => setDialog(null)}>Cancel</button>
+        <button type="button" className="months-link" onClick={() => { kept.cancel(); setDialog(null); setReason(""); setManagers(false); }}>Cancel</button>
         <div className="months-dialog__foot">Reopening is the only way to change a closed month.</div>
       </section> : null}
     </div>

@@ -28,9 +28,10 @@ async function jpeg(page: Page, text: string): Promise<Buffer> {
 function hold(page: Page, pattern: string) {
   let release: () => void = () => undefined, arrived: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => { release = resolve; }), seen = new Promise<void>((resolve) => { arrived = resolve; });
-  let once = false;
-  const handler = async (route: Route) => { if (once) return route.continue(); once = true; arrived(); await gate; await route.continue(); };
-  return { install: () => page.route(pattern, handler), seen, release: () => release(), remove: () => page.unroute(pattern, handler) };
+  let once = false, finished: () => void = () => undefined;
+  const done = new Promise<void>((resolve) => { finished = resolve; });
+  const handler = async (route: Route) => { if (once) return route.continue(); once = true; arrived(); try { await gate; await route.continue(); } finally { finished(); } };
+  return { install: () => page.route(pattern, handler), seen, release: () => release(), remove: async () => { await done; await page.unroute(pattern, handler); } };
 }
 async function discard(form: Locator) { await form.getByRole('button', { name: 'Discard it', exact: true }).click(); }
 
@@ -135,8 +136,17 @@ test('FX-06 EBT: Close and Escape restore amount/note per shift; Cancel drops th
     const gate = hold(page, `**/ebt-entries/${entry.id}`); await gate.install();
     const changed = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith(`/ebt-entries/${entry.id}`));
     await change.getByRole('button', { name: 'Save EBT', exact: true }).click(); await gate.seen;
-    await change.getByLabel('EBT amount', { exact: true }).fill('34.56'); gate.release(); expect((await changed).status()).toBe(200); await gate.remove();
-    await expect(change).toHaveCount(0); await cards.first().getByRole('button', { name: 'Change EBT $23.45', exact: true }).click();
+    await change.getByLabel('EBT amount', { exact: true }).fill('34.56');
+    // Finish the app's post-save refresh before disabling interception; the refresh must return the committed value.
+    const refreshed = page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/ebt-entries') && new URL(r.url()).searchParams.get('business_date') === today);
+    gate.release(); const result = await changed; expect(result.status()).toBe(200);
+    expect(result.request().postDataJSON()).toMatchObject({ amount_cents: 2345, expected_version: entry.version });
+    const fresh = await refreshed; expect(fresh.status()).toBe(200);
+    expect((await fresh.json() as { shifts: { entries: { id: string; amount_cents: number; can_change: boolean }[] }[] }).shifts.flatMap(shift => shift.entries)).toContainEqual(expect.objectContaining({ id: entry.id, amount_cents: 2345, can_change: true }));
+    await expect(change).toHaveCount(0);
+    await expect(cards.first()).toContainText('$23.45');
+    await gate.remove();
+    await cards.first().getByRole('button', { name: 'Change EBT $23.45', exact: true }).click();
     await expect(change.getByLabel('EBT amount', { exact: true })).toHaveValue('34.56');
     expect((await readEbtDay(pool, { sessionId: target.owner.sessionId, locationId: location, businessDate: today })).shifts.flatMap(shift => shift.entries).map(value => value.amount_cents)).toEqual([2345]);
   } finally { await context.close(); await pool.end(); }

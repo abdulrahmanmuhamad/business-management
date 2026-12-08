@@ -149,11 +149,12 @@ test('The accountant downloads the month package with every Excel file and the r
     await inspect.query("UPDATE bm.accountant_access SET areas = array_remove(areas, 'receipts') WHERE tenant_id = $1", [target.tenantId]);
     await page.reload();
     await expect(page.getByRole('link', { name: 'Download with receipts' })).toHaveCount(0);
-    const res = await page.request.get(`/api/v1/accountant/package?where=all&when=${month}`);
+    const readHeaders = { origin: 'http://localhost:3100', 'sec-fetch-site': 'same-origin' };
+    const res = await page.request.get(`/api/v1/accountant/package?where=all&when=${month}`, { headers: readHeaders });
     expect(res.status()).toBe(200);
     const plain = unzip(Buffer.from(await res.body()));
     expect(Object.keys(plain).some(n => n.startsWith(photos))).toBe(false);
-    expect((await page.request.get(`/api/v1/accountant/package?where=all&when=${month}&only=payouts`)).status()).toBe(200);
+    expect((await page.request.get(`/api/v1/accountant/package?where=all&when=${month}&only=payouts`, { headers: readHeaders })).status()).toBe(200);
   } finally {
     await context.close();
     await Promise.all([pool.end(), inspect.end()]);

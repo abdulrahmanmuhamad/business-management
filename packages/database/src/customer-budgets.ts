@@ -82,10 +82,20 @@ export function configureCustomerBudget(pool: DatabasePool,input: {
 }
 
 export type CustomerExportLease = {readonly allowed:false;readonly reason:"person_busy"|"tenant_busy"|"busy";readonly retry_after_seconds:number}
-  | {readonly allowed:true;readonly lease_id:string;readonly lease_token:string;readonly expires_at:string};
+  | {readonly allowed:true;readonly lease_id:string;readonly lease_token:string;readonly expires_at:string;readonly tenant_id:string};
 export function acquireCustomerExportLease(pool:DatabasePool,input:{readonly sessionId:string;readonly idempotencyKey:string;readonly leaseSeconds?:number;readonly scope?:CustomerResourceScope}):Promise<CustomerExportLease>{
-  return withApplicationTransaction(pool,client=>result(client,"SELECT bm.customer_export_lease_acquire($1::uuid,$2::text,$3::integer,$4::boolean) AS result",
-    [input.sessionId,input.idempotencyKey,input.leaseSeconds??120,input.scope==="accountant"]));
+  return withApplicationTransaction(pool,async client=>{
+    const lease=await result<CustomerExportLease>(client,"SELECT bm.customer_export_lease_acquire($1::uuid,$2::text,$3::integer,$4::boolean) AS result",
+      [input.sessionId,input.idempotencyKey,input.leaseSeconds??120,input.scope==="accountant"]);
+    if(!lease.allowed)return lease;
+    // The canonical command sets this transaction's actual customer context,
+    // including accountant B when the membership selection is A. Its locks
+    // protect the exact acting session until this metadata read commits.
+    const identity=await client.query<{tenant_id:string|null}>("SELECT current_setting('app.tenant_id',true) AS tenant_id");
+    const row=identity.rows[0],uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+    if(!row||!row.tenant_id||!uuid.test(row.tenant_id))throw new Error("Export admission customer is unavailable.");
+    return{...lease,tenant_id:row.tenant_id};
+  });
 }
 export function releaseCustomerExportLease(pool:DatabasePool,input:{readonly sessionId:string;readonly leaseId:string;readonly leaseToken:string;readonly scope?:CustomerResourceScope}):Promise<boolean>{
   return withApplicationTransaction(pool,client=>result(client,"SELECT bm.customer_export_lease_release($1::uuid,$2::uuid,$3::uuid,$4::boolean) AS result",

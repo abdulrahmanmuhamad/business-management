@@ -1,3 +1,4 @@
+import { withCustomerExportBudget } from "../../../../../lib/customer-export-budget";
 import { noteAccountantDownload, readAccountantMe, readAccountantPhoto, type AccountantFuel, type AccountantPayouts, type AccountantPhoto } from "@bm/database";
 import { authenticatedContext, policyPool } from "../../../../../lib/server-context";
 import { periodOf, placeOf, todayIn } from "../../../../../lib/accountant-view";
@@ -7,6 +8,7 @@ import { checkCancelled, checkRows, exportRefusedResponse, withExportBudget } fr
 import { accountantScopeKey, guardedChunks, guardedZipBody, photoExtension, photoPlan, readMe, skippedLabel, type PlannedPhoto } from "../../../../../lib/accountant-package";
 import { uniqueNames, zipChunks, zipLimits, type ZipEntry } from "../../../../../lib/zip-stream";
 import { privateEvidenceStorage } from "../../evidence/_shared";
+import { requireSameOriginRead } from "../../../../../lib/api-security";
 
 export const runtime = "nodejs";
 
@@ -18,7 +20,8 @@ export const runtime = "nodejs";
  * just before it is added. The .zip is streamed, never stored.
  */
 export async function GET(request: Request) {
-  const fail = (status: number, message: string) => Response.json({ message }, { status, headers: { "cache-control": "no-store, private" } });
+  const fail = (status: number, message: string) => Response.json({ message, error: { code: `BM${status}`, message } }, { status, headers: { "cache-control": "no-store, private" } });
+  if (!requireSameOriginRead(request)) return fail(403, "This download must be requested from the app.");
   const current = await authenticatedContext();
   if (current === null) return fail(401, "Sign in first.");
   const sessionId = current.session.session.id, p = new URL(request.url).searchParams;
@@ -29,6 +32,7 @@ export async function GET(request: Request) {
   const areas = me.areas ?? [];
   // Post-#252 audit CP05: the whole access this download is made for.
   const scope = accountantScopeKey(me);
+  const sameScope = async () => accountantScopeKey(await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const }))) === scope;
   if (only === "payouts" && !areas.includes("payouts")) return fail(403, "This area is not switched on for you.");
   const place = placeOf(p.get("where") ?? undefined, me);
   const period = periodOf(p.get("when") ?? undefined, p.get("from") ?? undefined, p.get("through") ?? undefined, todayIn(me.legal_entities?.[0]?.locations[0]?.timezone));
@@ -36,6 +40,7 @@ export async function GET(request: Request) {
   const split = p.get("sheets") === "location";
   const photosAllowed = areas.includes("receipts");
 
+  return withCustomerExportBudget(policyPool(), { sessionId, actorId: current.session.user.id, scope: "accountant", revalidate: sameScope }, request.signal, async (budgetSignal, localPersonKey) => {
   // Everything that can fail with a clear message happens before the first byte is sent.
   const excel: ZipEntry[] = [];
   let plan: PlannedPhoto[] = [];
@@ -43,11 +48,11 @@ export async function GET(request: Request) {
   try {
     // Audit PERF-EXPORT-01: the workbooks are built inside the export budget; the photos are streamed afterwards.
     const files = accountantFiles(policyPool(), input, period.label);
-    await withExportBudget(current.session.user.id, request.signal, async () => {
+    await withExportBudget(localPersonKey, budgetSignal, async () => {
       const wanted = only === "payouts" ? ["payouts" as const] : singleFiles.filter(f => { const a = fileAreas[f]; return a === null || areas.includes(a); });
       let rows = 0;
       for (const f of wanted) {
-        checkCancelled(request.signal);
+        checkCancelled(budgetSignal);
         const sheets = await files.sheets(f);
         rows += sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0);
         checkRows(rows);
@@ -85,7 +90,6 @@ export async function GET(request: Request) {
   // Post-#240 audit CP05, post-#252 CP05: the package follows the accountant's whole access while it streams (areas,
   // locations, pay rates, end date). Any change stops it: every ZIP chunk is checked before it is sent (guardedZipBody),
   // each entry before it starts, and each photo while its bytes stream.
-  const sameScope = async () => accountantScopeKey(await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const }))) === scope;
   const stillAreas = async (needed: readonly string[]) => needed.every((area) => areas.includes(area as never)) && await sameScope();
   if (!(await sameScope())) return fail(403, "Your access changed while the download was being made. Download it again.");
   const areaOfWorkbook = new Map(singleFiles.map((f) => [`${fileNames[f]}.xlsx`, fileAreas[f]]));
@@ -122,6 +126,7 @@ export async function GET(request: Request) {
   const body = guardedZipBody(zipChunks(entries()), sameScope);
   return new Response(body, { status: 200, headers: { "cache-control": "no-store, private", "x-content-type-options": "nosniff",
     "content-type": "application/zip", "content-disposition": `attachment; filename="${base}.zip"` } });
+  });
 }
 
 function ready(p: AccountantPhoto): boolean {

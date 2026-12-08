@@ -1,6 +1,7 @@
+import { withCustomerExportBudget } from "./customer-export-budget";
 import {authorize} from '@bm/domain';
 import {getCashSettings,readOperationalReport} from '@bm/database';
-import {policyPool} from './server-context';
+import {authenticatedContext,policyPool} from './server-context';
 import {posSession} from './pos-api';
 import {uuidString} from './api-security';
 import {reportContext,reportError,reportFailure} from './report-routes';
@@ -16,17 +17,24 @@ export async function reportDownloadGET(request:Request,context:{params:Promise<
  const {reportId}=await context.params,q=new URL(request.url).searchParams,format=q.get('format');
  if(!uuidString(reportId))return reportError('NOT_FOUND',404);
  if(q.size!==1||q.getAll('format').length!==1||!format||!['pdf','xlsx','csv','print'].includes(format))return reportError('INVALID_REQUEST',400);
+ const session=posSession(c),read=()=>readOperationalReport<ReportRevision>(policyPool(),{...session,kind:'report',id:reportId});
+ let revision:ReportRevision;
+ try{revision=await read();if(!canExportReport(c,revision))return reportError('NOT_FOUND',404);}catch(e){return reportFailure(e);}
+ const revalidate=async()=>{
+  const fresh=await authenticatedContext();
+  if(fresh===null||fresh.session.session.id!==c.session.session.id||fresh.policy.tenantId!==c.policy.tenantId||fresh.policy.supportGrantId!==c.policy.supportGrantId||!canExportReport(fresh,revision))return false;
+  await read();return true;
+ };
+  return withCustomerExportBudget(policyPool(), { sessionId: c.session.session.id,actorId: c.session.user.id,revalidate }, request.signal, async (budgetSignal, localPersonKey) => {
  // Post-#227 audit F07: operational report files are prepared inside the shared export budget, by user.
- try{return await withExportBudget(c.session.user.id,request.signal,async()=>{
-  const session=posSession(c),read=()=>readOperationalReport<ReportRevision>(policyPool(),{...session,kind:'report',id:reportId});
-  const revision=await read();if(!canExportReport(c,revision))return reportError('NOT_FOUND',404);
-  const days=await collectReportDays(revision,after=>readOperationalReport<{report_id:string;items:ReportDay[];next_ordinal:string|null}>(policyPool(),{...session,kind:'rows',id:reportId,afterOrdinal:after,limit:100}),request.signal);
+ try{return await withExportBudget(localPersonKey,budgetSignal,async()=>{
+  const days=await collectReportDays(revision,after=>readOperationalReport<{report_id:string;items:ReportDay[];next_ordinal:string|null}>(policyPool(),{...session,kind:'rows',id:reportId,afterOrdinal:after,limit:100}),budgetSignal);
   // Each location's own Safe Drop category names; a location whose names cannot be read uses the defaults.
   const labels=new Map<string,CashLabels>();
   await Promise.all(revision.location_ids.map(async locationId=>{try{labels.set(locationId,(await getCashSettings(policyPool(),{sessionId:session.sessionId,locationId})).labels);}catch{/* defaults */}}));
-  checkCancelled(request.signal);
+  checkCancelled(budgetSignal);
   const document=presentReport(revision,days,labels);
-  checkCancelled(request.signal);
+  checkCancelled(budgetSignal);
   let body:Buffer|null=null;
   try{body=format==='pdf'?await renderReportPdf(document):format==='xlsx'?await renderReportExcel(document):format==='csv'?renderReportCsv(document):Buffer.from(renderReportPrint(document));}
   catch(e){if(!(e instanceof UnsupportedReportPdfText))throw e;}
@@ -35,10 +43,11 @@ export async function reportDownloadGET(request:Request,context:{params:Promise<
   // selected snapshot is never replaced by a new series head.
   const fresh=await reportContext(request);if(fresh instanceof Response)return fresh;
   if(fresh.session.session.id!==c.session.session.id||fresh.policy.tenantId!==c.policy.tenantId||fresh.policy.supportGrantId!==c.policy.supportGrantId||!canExportReport(fresh,revision))return reportError('NOT_FOUND',404);
-  await read();checkCancelled(request.signal);
+  await read();checkCancelled(budgetSignal);
   if(body===null)return reportError('PDF_TEXT_UNSUPPORTED',422);
   const types:Record<string,string>={pdf:'application/pdf',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',csv:'text/csv; charset=utf-8',print:'text/html; charset=utf-8'};
   const filename=`operational-report-${reportId}-r${revision.version}.${format==='print'?'html':format}`;
   return new Response(new Uint8Array(body),{headers:{'content-type':types[format]??'application/octet-stream','content-disposition':`${format==='print'?'inline':'attachment'}; filename="${filename}"`,'cache-control':'no-store, private',pragma:'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
  });}catch(e){return exportRefusedResponse(e)??reportFailure(e);}
+  });
 }

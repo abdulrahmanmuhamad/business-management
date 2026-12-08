@@ -1,3 +1,5 @@
+import { checkCancelled } from "./export-budget";
+import { withCustomerExportBudget } from "./customer-export-budget";
 import {
   readFuelEarnings, saveFuelEarnings, readFuelInvoice, saveFuelInvoice, listFuelInvoices, type FuelInvoiceLine, addFuelLedgerPhoto, changeFuelLedgerDelivery, databaseErrorConstraint, editFuelLedgerTable, raiseFuelLedgerAlert, readFuelLedger, readFuelLedgerSummary, recordFuelLedgerDelivery,
   changeFuelLedgerStart, decideFuelPhotoReview, readFuelPhotoReview, removeFuelLedgerPhoto, saveFuelLedgerDay, saveFuelLedgerExplanation, saveFuelLedgerSettings, setFuelLedgerStart, type FuelLedgerData
@@ -9,7 +11,7 @@ import { addDays, ledgerMonth, monthOf, shiftMonth, type FuelProduct } from "./f
 import { exportRefusedResponse, withExportBudget } from "./export-budget";
 import { renderFuelLedgerCsv, renderFuelLedgerPdf } from "./fuel-ledger-export";
 import { posJsonRequest, readPosJson } from "./pos-api";
-import { policyPool } from "./server-context";
+import { authenticatedContext, policyPool } from "./server-context";
 
 type Params = { params: Promise<{ locationId: string; deliveryId?: string; photoId?: string; recordId?: string }> };
 const PRODUCTS: readonly FuelProduct[] = ["regular", "premium", "diesel", "mid"];
@@ -58,7 +60,7 @@ async function context(request: Request, params: Params["params"]) {
     || (recordId !== undefined && uuidString(recordId) === null)) return failure({ code: "BM404" });
   if (value.policy.supportGrantId !== undefined) return failure({ code: "BM404" });
   const role = value.policy.membership?.role;
-  return { sessionId: value.session.session.id, userId: value.session.user.id, locationId, deliveryId, photoId, recordId, owner: role === "primary_owner" || role === "partner" };
+  return { sessionId: value.session.session.id, userId: value.session.user.id, tenantId: value.policy.tenantId, locationId, deliveryId, photoId, recordId, owner: role === "primary_owner" || role === "partner" };
 }
 async function body(request: Request): Promise<Record<string, unknown> | null> {
   if (new URL(request.url).searchParams.size !== 0 || !posJsonRequest(request)) return null;
@@ -277,18 +279,31 @@ export async function fuelLedgerExportGET(request: Request, { params }: Params) 
   if ([...query.keys()].some((key) => !["month", "product", "format"].includes(key)) || !isMonth(month) || !isProduct(product)
     || (format !== "pdf" && format !== "csv")) return invalid();
   // Audit PERF-EXPORT-01 / PERF-HISTORY-01: the month (from the day before it) inside the export budget.
-  try { return await withExportBudget(ctx.userId, request.signal, async () => {
-    const data: FuelLedgerData = await readFuelLedgerSummary(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId,
-      fromDate: addDays(`${month}-01`, -1), throughDate: lastDay(month) });
+  const read = () => readFuelLedgerSummary(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId,
+    fromDate: addDays(`${month}-01`, -1), throughDate: lastDay(month) });
+  let data: FuelLedgerData;
+  try { data = await read(); } catch (e) { return refused(e); }
+  const revalidate = async () => {
+    const fresh = await authenticatedContext();
+    if (fresh === null || fresh.session.session.id !== ctx.sessionId || fresh.policy.tenantId !== ctx.tenantId || fresh.policy.supportGrantId !== undefined) return false;
+    await read(); return true;
+  };
+  return withCustomerExportBudget(policyPool(), { sessionId: ctx.sessionId,actorId: ctx.userId,revalidate }, request.signal, async (budgetSignal, localPersonKey) => {
+  try { return await withExportBudget(localPersonKey, budgetSignal, async () => {
     const result = ledgerMonth(data, product, month);
     const explanation = data.months.find((item) => item.month.startsWith(month) && item.product === product)?.explanation ?? "";
     const name = `fuel-${product}-${month}.${format}`;
     const file = format === "csv" ? renderFuelLedgerCsv(data.facility, result, explanation) : await renderFuelLedgerPdf(data.facility, result, explanation);
+    // Fuel inventory downloads retain their canonical Fuel read/field scope;
+    // do not substitute the separate financial-report permission model.
+    if (!(await revalidate())) return failure({ code: "BM404" });
+    checkCancelled(budgetSignal);
     return new Response(new Uint8Array(file), { headers: {
       "content-type": format === "csv" ? "text/csv; charset=utf-8" : "application/pdf",
       "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-store, private", "x-content-type-options": "nosniff"
     } });
   }); } catch (e) { return exportRefusedResponse(e) ?? refused(e); }
+  });
 }
 
 /** Settings → Fuel (owner, 19 Nov 2026; migration 168): how this station earns from gas. */

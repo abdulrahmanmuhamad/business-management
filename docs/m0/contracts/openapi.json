@@ -16884,24 +16884,11 @@
                     },
                     "message": {
                       "type": "string"
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
                     }
                   },
                   "required": [
+                    "code",
+                    "request_id",
                     "message"
                   ]
                 }
@@ -16923,24 +16910,11 @@
                     },
                     "message": {
                       "type": "string"
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
                     }
                   },
                   "required": [
+                    "code",
+                    "request_id",
                     "message"
                   ]
                 }
@@ -16962,24 +16936,11 @@
                     },
                     "message": {
                       "type": "string"
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
                     }
                   },
                   "required": [
+                    "code",
+                    "request_id",
                     "message"
                   ]
                 }
@@ -16993,12 +16954,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
                     "message": {
                       "type": "string"
                     },
@@ -17016,6 +16971,12 @@
                         "code",
                         "message"
                       ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -17032,12 +16993,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
                     "message": {
                       "type": "string"
                     },
@@ -17055,6 +17010,51 @@
                         "code",
                         "message"
                       ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -17079,24 +17079,11 @@
                     },
                     "message": {
                       "type": "string"
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
                     }
                   },
                   "required": [
+                    "code",
+                    "request_id",
                     "message"
                   ]
                 }
@@ -17110,12 +17097,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
                     "message": {
                       "type": "string"
                     },
@@ -17133,6 +17114,51 @@
                         "code",
                         "message"
                       ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -17149,12 +17175,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
                     "message": {
                       "type": "string"
                     },
@@ -17172,6 +17192,12 @@
                         "code",
                         "message"
                       ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -28489,29 +28515,17 @@
       "get": {
         "operationId": "getAccountantDownload",
         "summary": "GET ?file=month|summary|sales|fuel|payouts|vendors|pay|cash|lottery&where=…&when=…[&from&through][&sheets=location][&format=csv] The accountant's Excel files (owner, 20 Nov 2026; canvas…",
-        "description": "GET ?file=month|summary|sales|fuel|payouts|vendors|pay|cash|lottery&where=…&when=…[&from&through][&sheets=location][&format=csv] The accountant's Excel files (owner, 20 Nov 2026; canvas \"Exports\"). Each download is noted per location and month (for \"changed after your download\") and in the owner's activity list.\n\nNeeds a signed-in session.\n\nServed by `apps/web/app/api/v1/accountant/download/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "description": "GET ?file=month|summary|sales|fuel|payouts|vendors|pay|cash|lottery&where=…&when=…[&from&through][&sheets=location][&format=csv] The accountant's Excel files (owner, 20 Nov 2026; canvas \"Exports\"). Each download is noted per location and month (for \"changed after your download\") and in the owner's activity list.\n\nNeeds a signed-in session. The request must come from the app's own origin.\n\nServed by `apps/web/app/api/v1/accountant/download/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
         "x-bm-contract-level": "code",
         "x-bm-source": "apps/web/app/api/v1/accountant/download/route.ts",
         "x-bm-authority": [
+          "same-origin",
           "session"
         ],
         "responses": {
           "200": {
             "description": "Authorized result",
             "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "message"
-                  ]
-                }
-              },
               "text/csv; charset=utf-8": {
                 "schema": {
                   "type": "string",
@@ -28662,8 +28676,144 @@
               }
             }
           },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
           "422": {
             "description": "Business rule refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "Refused",
             "content": {
               "application/json": {
                 "schema": {
@@ -28737,29 +28887,17 @@
       "get": {
         "operationId": "getAccountantPackage",
         "summary": "GET ?where=…&when=…[&from&through][&sheets=location][&only=payouts] The month package (owner, 21 Nov 2026; canvas \"Exports\"): every Excel file he may see, one .xlsx each, plus every receipt and…",
-        "description": "GET ?where=…&when=…[&from&through][&sheets=location][&only=payouts] The month package (owner, 21 Nov 2026; canvas \"Exports\"): every Excel file he may see, one .xlsx each, plus every receipt and invoice photo in folders by location and date, as one .zip. With only=payouts it is \"Download with receipts\" on Payouts: the Payouts file and the payout receipts. Photos come only with the Receipts switch; each one is checked again just before it is added. The .zip is streamed, never stored.\n\nNeeds a signed-in session.\n\nServed by `apps/web/app/api/v1/accountant/package/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "description": "GET ?where=…&when=…[&from&through][&sheets=location][&only=payouts] The month package (owner, 21 Nov 2026; canvas \"Exports\"): every Excel file he may see, one .xlsx each, plus every receipt and invoice photo in folders by location and date, as one .zip. With only=payouts it is \"Download with receipts\" on Payouts: the Payouts file and the payout receipts. Photos come only with the Receipts switch; each one is checked again just before it is added. The .zip is streamed, never stored.\n\nNeeds a signed-in session. The request must come from the app's own origin.\n\nServed by `apps/web/app/api/v1/accountant/package/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
         "x-bm-contract-level": "code",
         "x-bm-source": "apps/web/app/api/v1/accountant/package/route.ts",
         "x-bm-authority": [
+          "same-origin",
           "session"
         ],
         "responses": {
           "200": {
             "description": "Authorized result",
             "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "message"
-                  ]
-                }
-              },
               "application/zip": {
                 "schema": {
                   "type": "string",
@@ -28904,6 +29042,40 @@
               }
             }
           },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
           "413": {
             "description": "Too large",
             "content": {
@@ -28940,6 +29112,74 @@
           },
           "422": {
             "description": "Business rule refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "Refused",
             "content": {
               "application/json": {
                 "schema": {
@@ -49596,24 +49836,11 @@
                     },
                     "message": {
                       "type": "string"
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
                     }
                   },
                   "required": [
+                    "code",
+                    "request_id",
                     "message"
                   ]
                 }
@@ -49635,24 +49862,11 @@
                     },
                     "message": {
                       "type": "string"
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
                     }
                   },
                   "required": [
+                    "code",
+                    "request_id",
                     "message"
                   ]
                 }
@@ -49674,24 +49888,11 @@
                     },
                     "message": {
                       "type": "string"
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
                     }
                   },
                   "required": [
+                    "code",
+                    "request_id",
                     "message"
                   ]
                 }
@@ -49705,12 +49906,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
                     "message": {
                       "type": "string"
                     },
@@ -49728,6 +49923,12 @@
                         "code",
                         "message"
                       ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -49784,6 +49985,45 @@
               }
             }
           },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
           "422": {
             "description": "Business rule refused the request",
             "content": {
@@ -49799,24 +50039,11 @@
                     },
                     "message": {
                       "type": "string"
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
                     }
                   },
                   "required": [
+                    "code",
+                    "request_id",
                     "message"
                   ]
                 }
@@ -49830,12 +50057,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
                     "message": {
                       "type": "string"
                     },
@@ -49853,6 +50074,51 @@
                         "code",
                         "message"
                       ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -49869,12 +50135,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
                     "message": {
                       "type": "string"
                     },
@@ -49892,6 +50152,12 @@
                         "code",
                         "message"
                       ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -66309,24 +66575,11 @@
                     },
                     "message": {
                       "type": "string"
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
                     }
                   },
                   "required": [
+                    "code",
+                    "request_id",
                     "message"
                   ]
                 }
@@ -66348,24 +66601,11 @@
                     },
                     "message": {
                       "type": "string"
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
                     }
                   },
                   "required": [
+                    "code",
+                    "request_id",
                     "message"
                   ]
                 }
@@ -66387,24 +66627,11 @@
                     },
                     "message": {
                       "type": "string"
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
                     }
                   },
                   "required": [
+                    "code",
+                    "request_id",
                     "message"
                   ]
                 }
@@ -66418,12 +66645,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
                     "message": {
                       "type": "string"
                     },
@@ -66441,6 +66662,12 @@
                         "code",
                         "message"
                       ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -66457,12 +66684,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
                     "message": {
                       "type": "string"
                     },
@@ -66480,6 +66701,51 @@
                         "code",
                         "message"
                       ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -66504,24 +66770,11 @@
                     },
                     "message": {
                       "type": "string"
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
                     }
                   },
                   "required": [
+                    "code",
+                    "request_id",
                     "message"
                   ]
                 }
@@ -66535,12 +66788,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
                     "message": {
                       "type": "string"
                     },
@@ -66558,6 +66805,51 @@
                         "code",
                         "message"
                       ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -66574,12 +66866,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
                     "message": {
                       "type": "string"
                     },
@@ -66597,6 +66883,12 @@
                         "code",
                         "message"
                       ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -74774,10 +75066,11 @@
       "get": {
         "operationId": "getMonthsCopy",
         "summary": "A month as it closed (migration 194, audit FIN-D). GET ?location&month lists the kept versions for the caller's view; adding &version=N downloads that version: the Excel files rebuilt from the…",
-        "description": "A month as it closed (migration 194, audit FIN-D). GET ?location&month lists the kept versions for the caller's view; adding &version=N downloads that version: the Excel files rebuilt from the numbers kept when it closed, plus a \"Read me\" with when it closed, its SHA-256 and anything that was missing. The owner gets every file; an accountant gets the files of his own view.\n\nNeeds a signed-in session.\n\nServed by `apps/web/app/api/v1/months/copy/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "description": "A month as it closed (migration 194, audit FIN-D). GET ?location&month lists the kept versions for the caller's view; adding &version=N downloads that version: the Excel files rebuilt from the numbers kept when it closed, plus a \"Read me\" with when it closed, its SHA-256 and anything that was missing. The owner gets every file; an accountant gets the files of his own view.\n\nNeeds a signed-in session. The request must come from the app's own origin.\n\nServed by `apps/web/app/api/v1/months/copy/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
         "x-bm-contract-level": "code",
         "x-bm-source": "apps/web/app/api/v1/months/copy/route.ts",
         "x-bm-authority": [
+          "same-origin",
           "session"
         ],
         "responses": {
@@ -74786,32 +75079,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message"
-                      ]
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "items": {
-                          "type": "array",
-                          "items": {
-                            "$ref": "#/components/schemas/CodeMonthCopyItem"
-                          }
-                        }
-                      },
-                      "required": [
-                        "items"
-                      ]
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CodeMonthCopyItem"
+                      }
                     }
+                  },
+                  "required": [
+                    "items"
                   ]
                 }
               },
@@ -74961,6 +75239,108 @@
           },
           "409": {
             "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "Refused",
             "content": {
               "application/json": {
                 "schema": {

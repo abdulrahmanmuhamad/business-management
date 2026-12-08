@@ -47,6 +47,16 @@
     "tests/integration/query-cancellation.test.ts",
     "tests/integration/day-heads.test.ts",
     "tests/unit/worker-report-fairness.test.ts",
-    "tests/integration/report-notification-target.test.ts"
+    "tests/integration/report-notification-target.test.ts",
+    "tests/unit/customer-export-budget.test.ts",
+    "tests/unit/customer-api-boundary.test.ts",
+    "tests/integration/customer-onboarding.test.ts",
+    "tests/integration/customer-budgets.test.ts",
+    "tests/integration/accountant-resource-scope.test.ts",
+    "tests/integration/customer-export-authority.test.ts",
+    "tests/integration/own-advance-notes.test.ts",
+    "tests/integration/manager-advance-notes.test.ts",
+    "tests/unit/customer-export-contract.test.ts",
+    "tests/unit/customer-export-origin.test.ts"
   ]
 }

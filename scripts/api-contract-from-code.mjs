@@ -403,6 +403,10 @@ function deriveOperation(program, checker, components, entry) {
       }
       if (isNewResponse(node)) {
         const init = node.arguments?.[1];
+        // A streamed wrapper `new Response(body, response)` preserves an
+        // existing response's status/media/headers. Describe its original
+        // producer rather than inventing an extra 200 binary media type.
+        if (init !== undefined && checker.getTypeAtLocation(init).symbol?.name === "Response") return;
         const status = literalNumber(initProperty(init, "status"));
         let headerInit = initProperty(init, "headers");
         if (headerInit !== undefined && ts.isIdentifier(headerInit)) { const d = declarationOf(checker, headerInit); if (d !== undefined && ts.isVariableDeclaration(d)) headerInit = d.initializer; }

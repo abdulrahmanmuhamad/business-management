@@ -49,6 +49,8 @@ describe("SV-05 explicit accountant resource context",()=>{
   const member=await acquireCustomerExportLease(runtime,{sessionId:sharedSession,idempotencyKey:randomUUID()});
   const accountant=await acquireCustomerExportLease(runtime,{sessionId:sharedSession,scope:"accountant",idempotencyKey:randomUUID()});
   if(!member.allowed||!accountant.allowed)throw new Error("Expected one slot in each independent customer");
+  expect(member).toMatchObject({tenant_id:a.tenantId});
+  expect(accountant).toMatchObject({tenant_id:b.tenantId});
   try{
    expect(await renewCustomerExportLease(runtime,{sessionId:sharedSession,scope:"accountant",leaseId:accountant.lease_id,leaseToken:accountant.lease_token})).toBe(true);
    expect(await releaseCustomerExportLease(runtime,{sessionId:sharedSession,leaseId:accountant.lease_id,leaseToken:accountant.lease_token})).toBe(false);

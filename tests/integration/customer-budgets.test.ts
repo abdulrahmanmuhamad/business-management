@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { afterAll,beforeAll,describe,expect,it } from "vitest";
+import { withCustomerExportBudget } from "../../apps/web/lib/customer-export-budget";
+import { withExportBudget } from "../../apps/web/lib/export-budget";
 import {
   acquireCustomerExportLease,configureCustomerBudget,consumeCustomerApiBudget,consumeCustomerBudget,createDatabasePool,createTenantFoundation,
   finishCustomerBudget,provisionIdentity,provisionTenantPrimaryOwner,readCustomerUsage,releaseCustomerExportLease,
@@ -25,6 +27,66 @@ beforeAll(async()=>{operatorId=await provisionIdentity(runtime,{email:`quota-ope
 afterAll(async()=>{await runtime.end();await inspector.end();});
 
 describe("SV-05 shared customer budgets",()=>{
+ it("composes shared admission and local rendering for the same person in two unrelated customers",async()=>{
+  const a=await customer(),b=await customer();let entered=()=>{},release=()=>{};
+  const started=new Promise<void>(resolve=>{entered=resolve;}),hold=new Promise<void>(resolve=>{release=resolve;});
+  const keys:string[]=[];
+  const pending=withCustomerExportBudget(runtime,{actorId:sharedId,sessionId:a.sessionId,revalidate:async()=>true},new AbortController().signal,
+   (signal,key)=>withExportBudget(key,signal,async()=>{keys.push(key);entered();await hold;return new Response("A");}));
+  await started;
+  try{
+   const second=await withCustomerExportBudget(runtime,{actorId:sharedId,sessionId:b.sessionId,revalidate:async()=>true},new AbortController().signal,
+    (signal,key)=>withExportBudget(key,signal,async()=>{keys.push(key);return new Response("B");}));
+   expect(second.status).toBe(200);expect(await second.text()).toBe("B");
+   expect(keys).toEqual([`${a.tenantId}:${sharedId}`,`${b.tenantId}:${sharedId}`]);
+  }finally{release();await(await pending).text();}
+ });
+ it("holds shared export slots through response completion while another customer's normal reads proceed",async()=>{
+  const a=await customer(),b=await customer();await policy(a.tenantId,"exports","2");
+  const source=(text:string)=>new Response(text,{headers:{"content-type":"text/plain"}});
+  const first=await withCustomerExportBudget(runtime,{actorId:sharedId,revalidate:async()=>true,sessionId:a.sessionId},new AbortController().signal,async()=>source("A original private package"));
+  expect(first.status).toBe(200);
+  expect((await withCustomerExportBudget(runtime,{actorId:sharedId,revalidate:async()=>true,sessionId:a.sessionId},new AbortController().signal,async()=>source("must not prepare"))).status).toBe(429);
+  // Shared identity and reused pool do not leak A's customer into B's counters.
+  expect(await consumeCustomerApiBudget(runtime,{sessionId:b.sessionId,locationId:b.locationId})).toMatchObject({allowed:true});
+  const second=await withCustomerExportBudget(runtime,{actorId:sharedId,revalidate:async()=>true,sessionId:b.sessionId},new AbortController().signal,async()=>source("B package"));
+  expect(second.status).toBe(200);expect(await first.text()).toBe("A original private package");
+  expect(await second.text()).toBe("B package");
+  expect((await readCustomerUsage(runtime,a.sessionId)).items.find(x=>x.resource==="exports")).toMatchObject({used_units:"1",reserved_units:"0"});
+  expect((await readCustomerUsage(runtime,b.sessionId)).items.find(x=>x.resource==="api_requests")).toMatchObject({used_units:"1"});
+  const retry=await withCustomerExportBudget(runtime,{actorId:sharedId,revalidate:async()=>true,sessionId:a.sessionId},new AbortController().signal,async()=>source("second A"));
+  await retry.body?.cancel();
+  const refused=await withCustomerExportBudget(runtime,{actorId:sharedId,revalidate:async()=>true,sessionId:a.sessionId},new AbortController().signal,async()=>source("quota bypass"));
+  expect(refused.status).toBe(429);expect(await refused.text()).toContain("download allowance");
+  const admitted=await acquireCustomerExportLease(runtime,{sessionId:a.sessionId,idempotencyKey:randomUUID()});
+  expect(admitted.allowed).toBe(true);if(admitted.allowed)await releaseCustomerExportLease(runtime,{sessionId:a.sessionId,leaseId:admitted.lease_id,leaseToken:admitted.lease_token});
+ });
+ it("refuses publishing after session revocation during preparation while the other customer stays usable",async()=>{
+  const a=await customer(),b=await customer();let ready=()=>{},release=()=>{};
+  const entered=new Promise<void>(resolve=>{ready=resolve;}),hold=new Promise<void>(resolve=>{release=resolve;});
+  const pending=withCustomerExportBudget(runtime,{actorId:sharedId,revalidate:async()=>true,sessionId:a.sessionId},new AbortController().signal,async()=>{ready();await hold;return new Response("must stay private");});
+  await entered;
+  await inspector.query("DELETE FROM bm_auth.sessions WHERE id=$1",[a.sessionId]);
+  release();const response=await pending;expect(response.status).toBe(409);expect(await response.text()).not.toContain("must stay private");
+  // Current authority correctly refuses release after logout. Expire only this
+  // test-owned abandoned lease so later global-admission tests remain isolated.
+  await inspector.query("UPDATE bm.customer_export_leases SET expires_at=clock_timestamp()-interval '1 second' WHERE tenant_id=$1",[a.tenantId]);
+  expect(await consumeCustomerApiBudget(runtime,{sessionId:b.sessionId,locationId:b.locationId})).toMatchObject({allowed:true});
+  expect((await readCustomerUsage(runtime,b.sessionId)).items.find(x=>x.resource==="exports")).toMatchObject({used_units:"0"});
+ });
+ it("fences an expired preparing export after another replica acquires the same tenant slot",async()=>{
+  const a=await customer();let ready=()=>{},release=()=>{};
+  const entered=new Promise<void>(resolve=>{ready=resolve;}),hold=new Promise<void>(resolve=>{release=resolve;});
+  const pending=withCustomerExportBudget(runtime,{actorId:sharedId,revalidate:async()=>true,sessionId:a.sessionId},new AbortController().signal,async()=>{ready();await hold;return new Response("stale holder bytes");});
+  await entered;
+  await inspector.query("UPDATE bm.customer_export_leases SET expires_at=clock_timestamp()-interval '1 second' WHERE tenant_id=$1",[a.tenantId]);
+  const newer=await acquireCustomerExportLease(runtime,{sessionId:a.sessionId,idempotencyKey:randomUUID()});
+  expect(newer.allowed).toBe(true);release();const response=await pending;
+  expect(response.status).toBe(409);expect(await response.text()).not.toContain("stale holder bytes");
+  // The stale holder's cleanup must not release its replacement.
+  expect(await acquireCustomerExportLease(runtime,{sessionId:a.sessionId,idempotencyKey:randomUUID()})).toMatchObject({allowed:false});
+  if(newer.allowed)await releaseCustomerExportLease(runtime,{sessionId:a.sessionId,leaseId:newer.lease_id,leaseToken:newer.lease_token});
+ });
  it("defaults existing uncommercialized tenants to measured unlimited usage and preserves exact large counters",async()=>{
   const a=await customer();const amount="9007199254740993";
   expect(await consumeCustomerBudget(runtime,{sessionId:a.sessionId,resource:"storage_bytes",units:amount,idempotencyKey:randomUUID(),locationId:a.locationId})).toMatchObject({allowed:true,state:"committed",units:amount});

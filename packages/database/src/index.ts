@@ -77,3 +77,4 @@ export * from "./workspace.js";
 export * from "./drafts.js";
 export * from "./register.js";
 export * from "./customers.js";
+export * from "./customer-budgets.js";

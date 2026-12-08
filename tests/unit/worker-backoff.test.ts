@@ -8,6 +8,7 @@ vi.mock('@bm/database', () => {
     createDatabasePool: (_url: string, onIdle: () => void) => { mocks.onIdle = onIdle; return { end: async () => undefined }; },
     databaseErrorCode: (error: { code?: string }) => error?.code ?? 'UNKNOWN',
     processOneFoundationDelivery: lost, processOneNotificationEvent: lost, scheduleOneVoidSummary: lost, scheduleOnePosReportReminder: lost,
+    scheduleDueLicenseReminders: lost, licenseReminderDeliveryHealthy: lost,
     endDueGuests: lost, convertDueWeekendCash: lost, runCalendarAutocopy: lost, closeForgottenClocks: lost, processOneMonthCopy: lost,
     reportDeliveryChannels: lost, processOneEvidenceJobEnqueue: lost, processOneEvidenceVerificationJobEnqueue: lost,
     processOneEvidenceNoopJob: lost, processOnePncReconciliation: lost, processOneOperationalReport: lost,

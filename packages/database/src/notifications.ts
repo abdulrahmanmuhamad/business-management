@@ -9,7 +9,7 @@ export const NOTIFICATION_KINDS = [
   'correction', 'report_revision', 'pnc_issue', 'fuel_issue', 'advance', 'void_summary', 'source_failure',
   'schedule_change', 'import', 'owner_confirmation', 'report_replaced', 'pos_report_due', 'pos_report_missing',
   'cash_over_limit', 'fuel_variance', 'pnc_receipt_check', 'schedule_autocopy',
-  'clock_autostop', 'clock_autostop_team', 'clock_forced', 'pos_flag', 'pos_till_alert', 'fuel_invoice_missing', 'pos_rescan'
+  'clock_autostop', 'clock_autostop_team', 'clock_forced', 'pos_flag', 'pos_till_alert', 'fuel_invoice_missing', 'pos_rescan', 'license_expiry'
 ] as const;
 export type NotificationKind = typeof NOTIFICATION_KINDS[number];
 export const isNotificationKind = (value: string): value is NotificationKind => (NOTIFICATION_KINDS as readonly string[]).includes(value);

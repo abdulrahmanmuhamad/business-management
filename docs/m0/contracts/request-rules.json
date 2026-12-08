@@ -28,5 +28,439 @@
         "description": "Why it is reopened. At least 3 characters after trimming is a business rule (400 from the database)."
       }
     }
+  },
+  "POST /locations/{locationId}/licenses": {
+    "required": [
+      "confirm",
+      "document_id",
+      "expected_version",
+      "fields",
+      "recipients",
+      "reminders",
+      "renewal"
+    ],
+    "properties": {
+      "fields": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "address",
+          "effective_date",
+          "expiry_date",
+          "issue_date",
+          "issuer",
+          "licensed_business",
+          "name",
+          "no_expiration",
+          "notes",
+          "number",
+          "renewal_address",
+          "renewal_approach",
+          "renewal_method",
+          "renewal_url"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 300
+          },
+          "licensed_business": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 300
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4000
+          },
+          "renewal_approach": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4000
+          },
+          "renewal_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000,
+            "pattern": "^https://[^\\s/?#@]+(?:[/?#][^\\s]*)?$"
+          },
+          "renewal_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000
+          },
+          "issue_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "effective_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "expiry_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "no_expiration": {
+            "type": "boolean"
+          },
+          "renewal_method": {
+            "type": "string",
+            "enum": [
+              "online",
+              "in_person",
+              "other"
+            ]
+          }
+        }
+      },
+      "reminders": {
+        "type": "array",
+        "maxItems": 3,
+        "description": "Zero to three occasions, with distinct days_before values. Calendar days in the location timezone. No-expiration records have no reminders.",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "days_before",
+            "time"
+          ],
+          "properties": {
+            "days_before": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3650
+            },
+            "time": {
+              "type": "string",
+              "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+            }
+          }
+        }
+      },
+      "recipients": {
+        "type": "array",
+        "maxItems": 100,
+        "description": "Distinct authorized location membership IDs. At least one channel must be true per selected recipient. Email is an explicit per-license reminder choice.",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "membership_id",
+            "email",
+            "app"
+          ],
+          "properties": {
+            "membership_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "email": {
+              "type": "boolean"
+            },
+            "app": {
+              "type": "boolean"
+            }
+          },
+          "anyOf": [
+            {
+              "properties": {
+                "app": {
+                  "const": true
+                }
+              }
+            },
+            {
+              "properties": {
+                "email": {
+                  "const": true
+                }
+              }
+            }
+          ]
+        }
+      },
+      "document_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "expected_version": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 1
+      },
+      "confirm": {
+        "type": "boolean"
+      },
+      "renewal": {
+        "type": "boolean"
+      }
+    }
+  },
+  "PATCH /locations/{locationId}/licenses/{licenseId}": {
+    "required": [
+      "confirm",
+      "document_id",
+      "expected_version",
+      "fields",
+      "recipients",
+      "reminders",
+      "renewal"
+    ],
+    "properties": {
+      "fields": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "address",
+          "effective_date",
+          "expiry_date",
+          "issue_date",
+          "issuer",
+          "licensed_business",
+          "name",
+          "no_expiration",
+          "notes",
+          "number",
+          "renewal_address",
+          "renewal_approach",
+          "renewal_method",
+          "renewal_url"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 300
+          },
+          "licensed_business": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 300
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4000
+          },
+          "renewal_approach": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4000
+          },
+          "renewal_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000,
+            "pattern": "^https://[^\\s/?#@]+(?:[/?#][^\\s]*)?$"
+          },
+          "renewal_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000
+          },
+          "issue_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "effective_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "expiry_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "no_expiration": {
+            "type": "boolean"
+          },
+          "renewal_method": {
+            "type": "string",
+            "enum": [
+              "online",
+              "in_person",
+              "other"
+            ]
+          }
+        }
+      },
+      "reminders": {
+        "type": "array",
+        "maxItems": 3,
+        "description": "Zero to three occasions, with distinct days_before values. Calendar days in the location timezone. No-expiration records have no reminders.",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "days_before",
+            "time"
+          ],
+          "properties": {
+            "days_before": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3650
+            },
+            "time": {
+              "type": "string",
+              "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+            }
+          }
+        }
+      },
+      "recipients": {
+        "type": "array",
+        "maxItems": 100,
+        "description": "Distinct authorized location membership IDs. At least one channel must be true per selected recipient. Email is an explicit per-license reminder choice.",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "membership_id",
+            "email",
+            "app"
+          ],
+          "properties": {
+            "membership_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "email": {
+              "type": "boolean"
+            },
+            "app": {
+              "type": "boolean"
+            }
+          },
+          "anyOf": [
+            {
+              "properties": {
+                "app": {
+                  "const": true
+                }
+              }
+            },
+            {
+              "properties": {
+                "email": {
+                  "const": true
+                }
+              }
+            }
+          ]
+        }
+      },
+      "document_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "expected_version": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 1
+      },
+      "confirm": {
+        "type": "boolean"
+      },
+      "renewal": {
+        "type": "boolean"
+      }
+    }
   }
 }

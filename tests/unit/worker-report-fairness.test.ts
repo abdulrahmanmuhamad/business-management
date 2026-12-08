@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 const mocks = vi.hoisted(() => {
   const idle = () => vi.fn(async () => ({ status: 'idle' }));
   return {
-    foundation: idle(), notification: idle(), voidSummary: idle(), posReminder: idle(), guests: idle(), cash: vi.fn(async () => 0), enqueue: idle(),
+    foundation: idle(), notification: idle(), voidSummary: idle(), posReminder: idle(), licenseReminder: idle(), guests: idle(), cash: vi.fn(async () => 0), enqueue: idle(),
     verificationEnqueue: idle(), verification: idle(), evidence: idle(),
     reconciliation: idle(), reporting: idle(), pnc: idle(), end: vi.fn(async () => {}),
     unresolved: vi.fn(async (): Promise<Record<string, number>> => ({}))
@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
 vi.mock('@bm/database', () => ({
   createDatabasePool: () => ({ end: mocks.end }), databaseErrorCode: () => 'UNKNOWN',
   processOneFoundationDelivery: mocks.foundation, processOneNotificationEvent: mocks.notification,
+  scheduleDueLicenseReminders: mocks.licenseReminder, licenseReminderDeliveryHealthy: async () => true,
   scheduleOneVoidSummary: mocks.voidSummary, scheduleOnePosReportReminder: mocks.posReminder, endDueGuests: mocks.guests, convertDueWeekendCash: mocks.cash, runCalendarAutocopy: vi.fn(async () => 0), closeForgottenClocks: vi.fn(async () => 0), processOneMonthCopy: vi.fn(async () => ({ status: 'idle' })), reportDeliveryChannels: vi.fn(async () => undefined), processOneEvidenceJobEnqueue: mocks.enqueue,
   processOneEvidenceVerificationJobEnqueue: mocks.verificationEnqueue,
   processOneEvidenceNoopJob: mocks.evidence, processOnePncReconciliation: mocks.reconciliation,
@@ -41,6 +42,7 @@ describe('bounded report backlog fairness', () => {
     elapsed = 0;
     for (const mock of Object.values(mocks)) mock.mockClear();
     mocks.reporting.mockReset(); mocks.reporting.mockResolvedValue({ status: 'idle' });
+    mocks.licenseReminder.mockReset(); mocks.licenseReminder.mockResolvedValue({ status: 'idle' });
     mocks.unresolved.mockReset(); mocks.unresolved.mockResolvedValue({});
     vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
     runtime = createWorkerRuntime({ enabled: true, databaseUrl: 'postgresql://synthetic@localhost/bm_test',
@@ -59,6 +61,20 @@ describe('bounded report backlog fairness', () => {
     mocks.reporting.mockResolvedValueOnce({ status: 'succeeded' });
     await current().poll();
     expect(mocks.reporting).toHaveBeenCalledTimes(2);
+  });
+  it('bounds a same-time license reminder backlog and still visits operations', async () => {
+    mocks.licenseReminder.mockResolvedValue({ status: 'processed' });
+    await current().poll();
+    expect(mocks.licenseReminder).toHaveBeenCalledTimes(20);
+    expect(mocks.reporting).toHaveBeenCalledTimes(1);
+    expect(mocks.pnc).toHaveBeenCalledTimes(1);
+  });
+  it('yields a reminder backlog after half a second even before its batch is full', async () => {
+    mocks.licenseReminder.mockImplementation(async () => { elapsed += 300; return { status: 'processed' }; });
+    await current().poll();
+    expect(mocks.licenseReminder).toHaveBeenCalledTimes(2);
+    expect(mocks.reporting).toHaveBeenCalledTimes(1);
+    expect(mocks.pnc).toHaveBeenCalledTimes(1);
   });
   it('yields between reports after one second without interrupting a claimed job', async () => {
     const pending = Array.from({ length: 16 }, () => ({ status: 'succeeded' }));

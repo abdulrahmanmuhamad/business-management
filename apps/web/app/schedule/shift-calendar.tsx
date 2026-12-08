@@ -1,6 +1,7 @@
 'use client';
 import { OutlineIcon } from '@bm/ui';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { KeptNotice, useKeptState } from '../form-session';
 import type { CalendarConflict, CalendarList, CalendarListDay, CalendarListShift, CalendarSpot, PublishCalendarResult } from '@bm/database';
 import { apiGet, apiSend, idempotencyKey, type ApiRecord } from '../module-client-utils';
 import { useDiscovery } from '../discovery-client';
@@ -84,6 +85,14 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
     return day && shift && spot ? { day, shift, spot } : null;
   }, [data, selected]);
   const readOnly = !canEdit || slot === null || slot.shift.locked || slot.day.local_date < today;
+  // FX-06: the chosen spot, the person picked for it and the day's people-needed change are kept per location in this app
+  // session until saved (a saved draft or need clears them; a refresh that matches them forgets them); Discard puts back what
+  // is saved.
+  const savedSpot = { selected, choice: slot ? slot.spot.draft?.employee_location_assignment_id ?? slot.spot.published?.employee_location_assignment_id ?? '' : '',
+    needed: slot ? String(slot.shift.staff_needed) : '', needReason: slot ? slot.shift.override_reason ?? '' : '' };
+  const keptSpot = useKeptState({ kind: 'schedule.spot', path: endpoint, label: 'Schedule spot', ready: data !== null && canEdit,
+    value: { selected, choice: selected ? choice : '', needed: selected ? needed : '', needReason: selected ? needReason : '' }, initial: savedSpot,
+    restore: (value) => { setSelected(value.selected); setChoice(value.choice); setNeeded(value.needed); setNeedReason(value.needReason); } });
 
   function choose(next: Selection) {
     setSelected(next);
@@ -106,6 +115,7 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
 
   const saveDraft = (assignmentId: string | null) => run(async () => {
     await apiSend(`${endpoint}/calendar-drafts`, 'PUT', draftBody(assignmentId), idempotencyKey('calendar-draft'));
+    keptSpot.confirmSaved();
     return assignmentId === null ? 'Spot cleared as a draft. Publish to make it live.' : 'Draft saved. Publish to make it live.';
   });
 
@@ -148,6 +158,7 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
 
   const changeNeed = (staffNeeded: number | null) => selected && run(async () => {
     await apiSend(`${endpoint}/calendar-day-needs`, 'PUT', { date: selected.date, position: selected.position, staff_needed: staffNeeded, reason: staffNeeded === null || needReason.trim() === '' ? null : needReason.trim() }, idempotencyKey('calendar-need'));
+    keptSpot.confirmSaved();
     return staffNeeded === null ? 'Back to the usual number of people for this shift.' : `This shift needs ${staffNeeded} ${staffNeeded === 1 ? 'person' : 'people'} on that day.`;
   });
 
@@ -245,6 +256,7 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
         <aside className="shift-panel" aria-label="Selected spot">
           {slot === null ? <p>Select a spot to put someone on a shift.</p> : <>
             <h3>{slot.shift.label} · {calendarLabel(slot.day.local_date, true)}</h3>
+            <KeptNotice session={keptSpot} />
             <p>{shiftSpan(slot.shift)} · spot {slot.spot.spot}</p>
             <p>Report duties: {dutiesText(slot.shift.duties)}</p>
             <p>Live: {slot.spot.published ? label(slot.spot.published.employee_location_assignment_id, slot.spot.published.person) : 'nobody'}</p>

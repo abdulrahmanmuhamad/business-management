@@ -1,5 +1,5 @@
 "use client";
-import { KeptNotice, useKeptForm } from '../form-session';
+import { KeptForm, KeptNotice, useKeptForm } from '../form-session';
 import { preparePhotoForUpload } from "../photo-upload";
 import { EntryPhotoGallery } from "../operations/entry-photo-field";
 import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit";
@@ -281,7 +281,7 @@ export function MyEntriesClient() {
           <KeptNotice session={correctionKept.session} />
           <h3>Correct entry</h3><p className="field-note">Occurrence time uses your browser timezone. Unchanged values preserve the original instant; changed ambiguous or nonexistent times must be replaced.</p><Field label="Occurred at"><input name="occurred_at" type="datetime-local" step="any" defaultValue={localInput(current.occurred_at)} required /></Field><Field label="Amount"><input name="amount" inputMode="decimal" defaultValue={money(selected).split(" ")[1]} required /></Field><Field label="Notes"><textarea name="notes" rows={3} defaultValue={text(current.notes)} /></Field><p className="field-note">Existing evidence links are always retained. Only clean uploads bound to this record can be added.</p><button className="module-button" disabled={busy}>Save correction</button>
         </form> : <div />}
-        {capability(selected, "can_cancel") ? <form className="module-form consequential-action" onSubmit={(event) => void cancel(event)}><h3>Cancel entry</h3><Field label="Reason"><textarea name="reason" rows={3} required /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel entry</button></form> : null}
+        {capability(selected, "can_cancel") ? <KeptForm kind="entries.cancel-reason" locationId={text((selected.location as ApiRecord)?.id)} record={text(selected.id)} label="Cancellation reason" className="module-form consequential-action" onSubmit={(event) => void cancel(event)}><h3>Cancel entry</h3><Field label="Reason"><textarea name="reason" rows={3} required /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel entry</button></KeptForm> : null}
       </div>
       <section className="record-panel"><h3>Revision history</h3>{revisions.length === 0 ? <p className="empty-inline">No revisions are available.</p> : <div className="record-list">{revisions.map((revision) => <div className="record-row" key={String(revision.revision_number)}><span><strong>Revision {String(revision.revision_number)}</strong><small>{displayDateTime(revision.committed_at)}</small></span><span>{text(revision.transition)}</span></div>)}</div>}{revisionCursor === null ? null : <button className="module-button module-button--secondary" disabled={busy} onClick={() => void moreRevisions()} type="button">Load more history</button>}</section>
     </section>}

@@ -22,7 +22,24 @@ import { useSupportAuthority } from "./support-context";
 export type FieldValues = Readonly<Record<string, string | boolean>>;
 interface Entry { values: FieldValues; dirty: boolean; updatedAt: number; persisted: boolean; label: string; mounted: boolean }
 const kept = new Map<string, Entry>();
+/** Bumped whenever a scope's typing is forgotten (Discard, Cancel, confirmed save): pending restores of an older generation never write. */
+const generations = new Map<string, number>();
+const bump = (key: string) => { generations.set(key, (generations.get(key) ?? 0) + 1); };
+const generationOf = (key: string) => generations.get(key) ?? 0;
 const listeners = new Set<() => void>();
+
+/**
+ * The kept-form submission now in progress (set by a kept form's submit, read by the shared send path when a save starts).
+ * A pointer press or key press outside a dialog ends it, so a later unrelated save is never attributed to this form; a
+ * confirmation dialog opened by the submit keeps it.
+ */
+let activeSubmission: object | null = null;
+export function currentSubmission(): object | null { return activeSubmission; }
+if (typeof document !== "undefined") {
+  const end = (event: Event) => { if (event.target instanceof Element && event.target.closest("dialog") !== null) return; activeSubmission = null; };
+  document.addEventListener("pointerdown", end, true);
+  document.addEventListener("keydown", end, true);
+}
 const notify = () => { for (const listener of listeners) listener(); };
 
 export function formScopeKey(kind: string, scope: { readonly locationId: string; readonly date?: string | undefined }): string {
@@ -39,7 +56,7 @@ export function unsavedForms(options?: { readonly onScreenOnly?: boolean }): rea
     .map(([key, entry]) => ({ key, label: entry.label }));
 }
 export function discardAllUnsaved(options?: { readonly onScreenOnly?: boolean }): void {
-  for (const [key, entry] of kept) if (entry.dirty && !entry.persisted && (options?.onScreenOnly !== true || entry.mounted)) kept.delete(key);
+  for (const [key, entry] of kept) if (entry.dirty && !entry.persisted && (options?.onScreenOnly !== true || entry.mounted)) { kept.delete(key); bump(key); }
   notify();
 }
 
@@ -47,6 +64,10 @@ export function discardAllUnsaved(options?: { readonly onScreenOnly?: boolean })
 export function keptValues(key: string): FieldValues | undefined { return kept.get(key)?.values; }
 
 const fieldTypesNeverKept = new Set(["file", "password", "hidden", "submit", "button", "reset", "image"]);
+
+/** Checkboxes that share a name (a group of choices) are kept one by one, by name and value. */
+const fieldKey = (element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) =>
+  element instanceof HTMLInputElement && element.type === "checkbox" && element.value !== "on" ? `${element.name}=${element.value}` : element.name;
 
 /** Read the allowlisted named fields of a form (no files, passwords or hidden values). */
 export function readFields(form: HTMLFormElement, allow: readonly string[] | "named"): FieldValues {
@@ -56,7 +77,7 @@ export function readFields(form: HTMLFormElement, allow: readonly string[] | "na
     if (element.name === "" || (allow !== "named" && !allow.includes(element.name))) continue;
     if (element instanceof HTMLInputElement) {
       if (fieldTypesNeverKept.has(element.type)) continue;
-      if (element.type === "checkbox") { values[element.name] = element.checked; continue; }
+      if (element.type === "checkbox") { values[fieldKey(element)] = element.checked; continue; }
       if (element.type === "radio") { if (element.checked) values[element.name] = element.value; continue; }
     }
     values[element.name] = element.value;
@@ -68,8 +89,8 @@ export function readFields(form: HTMLFormElement, allow: readonly string[] | "na
 export function writeFields(form: HTMLFormElement, values: FieldValues): void {
   for (const element of Array.from(form.elements)) {
     if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement)) continue;
-    if (!(element.name in values)) continue;
-    const value = values[element.name];
+    if (!(fieldKey(element) in values)) continue;
+    const value = values[fieldKey(element)];
     if (element instanceof HTMLInputElement && fieldTypesNeverKept.has(element.type)) continue;
     if (element instanceof HTMLInputElement && (element.type === "checkbox" || element.type === "radio")) {
       const checked = element.type === "checkbox" ? value === true : value === element.value;
@@ -89,7 +110,8 @@ export function writeFields(form: HTMLFormElement, values: FieldValues): void {
  * what was kept for it, here and online, so the next sheet opens empty. Never call it before or on failure.
  */
 export function forgetKept(kind: string, scope: { readonly locationId: string; readonly date?: string | undefined }, online = true): void {
-  kept.delete(formScopeKey(kind, scope));
+  const key = formScopeKey(kind, scope);
+  kept.delete(key); bump(key);
   if (online && scope.locationId !== "") void fetch(draftUrl(kind, scope), { method: "DELETE", cache: "no-store", headers: { "x-bm-request-id": globalThis.crypto.randomUUID() } }).catch(() => undefined);
   notify();
 }
@@ -118,8 +140,15 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
   readonly persist?: boolean;
   /** Keep nothing (a support session: typing never outlives its screen, D-UX-31). */
   readonly off?: boolean;
-}): FormSessionState & { readonly discard: () => void } {
-  const off = options.off === true;
+}): FormSessionState & { readonly discard: () => void; readonly confirmSaved: () => void; readonly markSubmitted: () => void } {
+  // A support session keeps nothing, for every consumer (D-UX-31).
+  const support = useSupportAuthority() !== undefined;
+  const off = options.off === true || support;
+  // The form element as it is now: a form shown later (a dialog, an opened editor) registers when it actually mounts.
+  const [element, setElement] = useState<HTMLFormElement | null>(null);
+  // After every render: deferred to a microtask so it never sets state synchronously inside the effect.
+  useEffect(() => { const now = form.current; if (now !== element) queueMicrotask(() => setElement(now)); });
+  const baseline = useRef<FieldValues>({}), submitted = useRef<FieldValues | null | undefined>(undefined);
   const key = formScopeKey(options.kind, options.scope);
   const [state, setState] = useState<FormSessionState>({ restored: false, dirty: false });
   const fields = useRef(options.fields), label = useRef(options.label);
@@ -129,18 +158,27 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
   const revision = useRef(0), timer = useRef<number | undefined>(undefined), restoring = useRef(false), stopped = useRef(false);
   useEffect(() => { fields.current = options.fields; label.current = options.label; });
   useEffect(() => {
-    const element = form.current;
     if (element === null || off) return;
     let live = true;
     revision.current = 0; stopped.current = false;
-    const previous = kept.get(key);
+    // The values shown before anything is restored: Discard puts these back (for controlled inputs too).
+    baseline.current = readFields(element, fields.current);
+    const previous = kept.get(key), generation = generationOf(key);
+    const current = () => live && generationOf(key) === generation;
     let second: number | undefined, touched = false;
     if (previous !== undefined) previous.mounted = true;
     if (previous !== undefined && previous.dirty) {
+      restoring.current = true;
       writeFields(element, previous.values);
-      // A restored choice can reveal more fields (a payout's purpose shows vendor or payroll fields): fill those too.
-      second = window.setTimeout(() => { writeFields(element, previous.values); }, 60);
-      queueMicrotask(() => setState({ restored: true, dirty: true, restoredFrom: "memory" }));
+      restoring.current = false;
+      // A restored choice can reveal more fields (a payout's purpose shows vendor or payroll fields): fill those too, unless
+      // the person has typed since or the typing was discarded meanwhile.
+      second = window.setTimeout(() => {
+        second = undefined;
+        if (!current() || touched) return;
+        restoring.current = true; writeFields(element, previous.values); restoring.current = false;
+      }, 60);
+      queueMicrotask(() => { if (current()) setState({ restored: true, dirty: true, restoredFrom: "memory" }); });
     }
     const save = async () => {
       if (!persist || stopped.current || !live) return;
@@ -177,14 +215,19 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
     // Nothing in memory: bring back the online draft, if any (it rechecks the person's current authority).
     if (persist && (previous === undefined || !previous.dirty)) {
       void draftRequest("GET", url).then((result) => {
-        if (!live || result.status !== 200) return;
+        if (!current() || result.status !== 200) return;
         const draft = (result.payload.draft ?? null) as { revision?: number; data?: FieldValues; saved_at?: string } | null;
         // Typing or a reset since the page opened wins over an older draft that arrives late.
         if (draft === null || draft.data === undefined || touched || kept.get(key)?.dirty === true) return;
         revision.current = Number(draft.revision ?? 0);
         restoring.current = true;
         writeFields(element, draft.data);
-        second = window.setTimeout(() => { second = undefined; writeFields(element, draft.data ?? {}); restoring.current = false; }, 60);
+        restoring.current = false;
+        second = window.setTimeout(() => {
+          second = undefined;
+          if (!current() || touched) return;
+          restoring.current = true; writeFields(element, draft.data ?? {}); restoring.current = false;
+        }, 60);
         kept.set(key, { values: draft.data, dirty: true, updatedAt: Date.now(), persisted: true, label: label.current, mounted: true });
         setState({ restored: true, dirty: true, draft: "saved", savedAt: draft.saved_at, restoredFrom: "server" });
         notify();
@@ -193,21 +236,53 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
     // A successful save resets the form; a reset clears what was kept, here and online.
     // A reset (successful save or Discard) also cancels a pending second restore write, so old values never come back.
     const cleared = () => {
+      if (restoring.current) return;
       touched = true; window.clearTimeout(second); second = undefined; restoring.current = false;
-      kept.delete(key); window.clearTimeout(timer.current);
+      kept.delete(key); bump(key); window.clearTimeout(timer.current);
       if (persist && revision.current > 0) void draftRequest("DELETE", url).catch(() => undefined);
       revision.current = 0;
       setState({ restored: false, dirty: false }); notify();
     };
+    // A submit remembers exactly which typing was sent, so a confirmed save forgets only that (never newer typing).
+    const submitting = () => { submitted.current = kept.get(key)?.values ?? null; };
     element.addEventListener("input", capture);
     element.addEventListener("change", capture);
     element.addEventListener("reset", cleared);
-    return () => { live = false; window.clearTimeout(timer.current); const entry = kept.get(key); if (entry !== undefined) entry.mounted = false; window.clearTimeout(second); element.removeEventListener("input", capture); element.removeEventListener("change", capture); element.removeEventListener("reset", cleared); };
+    element.addEventListener("submit", submitting, true);
+    return () => { live = false; window.clearTimeout(timer.current); const entry = kept.get(key); if (entry !== undefined) entry.mounted = false; window.clearTimeout(second); element.removeEventListener("input", capture); element.removeEventListener("change", capture); element.removeEventListener("reset", cleared); element.removeEventListener("submit", submitting, true); };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the scope is in `key`; options are read through refs
-  }, [form, key, persist, url, off]);
-  // Discarding removes only unsent typing; it never cancels anything already saved.
-  const discard = () => { form.current?.reset(); kept.delete(key); setState({ restored: false, dirty: false }); notify(); };
-  return { ...state, discard };
+  }, [element, key, persist, url, off]);
+  /**
+   * Discard removes only unsent typing (it never cancels anything saved): the controls go back to what they showed before
+   * anything was restored, controlled inputs included, and nothing restored later can bring the typing back.
+   */
+  const discard = () => {
+    const target = form.current;
+    kept.delete(key); bump(key);
+    if (target !== null) {
+      restoring.current = true;
+      try { target.reset(); writeFields(target, baseline.current); } finally { restoring.current = false; }
+    }
+    if (persist && revision.current > 0) void draftRequest("DELETE", url).catch(() => undefined);
+    revision.current = 0;
+    setState({ restored: false, dirty: false }); notify();
+  };
+  /** Mark the typing being sent now (for saves started without a submit event). */
+  const markSubmitted = () => { submitted.current = kept.get(key)?.values ?? null; };
+  /**
+   * A save of this form was CONFIRMED: forget the typing that was sent. Typing entered after the submit stays (a late reply
+   * never erases newer typing).
+   */
+  const confirmSaved = () => {
+    const entry = kept.get(key), sent = submitted.current;
+    submitted.current = undefined;
+    if (entry !== undefined && sent !== undefined && sent !== null && entry.values !== sent) return;
+    kept.delete(key); bump(key);
+    if (persist && revision.current > 0) void draftRequest("DELETE", url).catch(() => undefined);
+    revision.current = 0;
+    setState({ restored: false, dirty: false }); notify();
+  };
+  return { ...state, discard, confirmSaved, markSubmitted };
 }
 
 /** "Your unsent entry is back" note for a restored form, with Discard. */
@@ -321,10 +396,8 @@ export function LeaveGuardProvider({ children }: { readonly children: ReactNode 
 export function useKeptForm(form: RefObject<HTMLFormElement | null>, options: { readonly kind: string; readonly path: string; readonly date?: string | undefined; readonly record?: string | undefined; readonly label: string }) {
   const locationId = /\/api\/v1\/locations\/([0-9a-f-]{36})(?:\/|$)/iu.exec(options.path)?.[1] ?? "";
   const kind = `${options.kind}:${options.record ?? "new"}`, scope = { locationId, date: options.date };
-  // A support session keeps nothing: the person acts for the business only on this screen.
-  const support = useSupportAuthority() !== undefined;
-  const session = useFormSession(form, { kind, scope, fields: "named", label: options.label, off: support });
-  return { session, cancel: () => forgetKept(kind, scope, false), saved: () => forgetKept(kind, scope, false) };
+  const session = useFormSession(form, { kind, scope, fields: "named", label: options.label });
+  return { session, cancel: () => forgetKept(kind, scope, false), saved: session.confirmSaved };
 }
 
 /**
@@ -338,16 +411,93 @@ export function KeptForm({ kind, locationId, record, label, children, ...form }:
 }) {
   const ref = useRef<HTMLFormElement>(null);
   const kept = useKeptForm(ref, { kind, path: `/api/v1/locations/${locationId}`, record, label });
-  const submitted = useRef(false);
+  const submission = useRef<object | null>(null);
   const { saved } = kept;
   useEffect(() => {
-    const confirmed = () => { if (submitted.current) { submitted.current = false; saved(); } };
+    // Only a confirmed save started by THIS form's submission forgets its typing: a failed or invalid submit keeps it, and
+    // another form's save never touches it.
+    const confirmed = (event: Event) => {
+      const origin = (event as CustomEvent<{ submission?: object | null }>).detail?.submission ?? null;
+      if (origin !== null && origin === submission.current) { submission.current = null; saved(); }
+    };
     window.addEventListener("bm:saved-change", confirmed);
     return () => window.removeEventListener("bm:saved-change", confirmed);
   }, [saved]);
   const onSubmit = form.onSubmit;
-  return <form {...form} ref={ref} onSubmit={(event) => { submitted.current = true; onSubmit?.(event); }}>
+  return <form {...form} ref={ref} onSubmit={(event) => { const token = {}; submission.current = token; activeSubmission = token; onSubmit?.(event); }}>
     <KeptNotice session={kept.session} />
     {children}
   </form>;
+}
+
+/**
+ * FX-06: keep a structured editor's unsent state (dynamic rows, choices outside a form) in this app session. `value` is the
+ * editor's current state and `initial` what it shows with nothing typed; only an allowlisted, JSON-safe copy is kept (the
+ * caller passes no files, passwords or tokens). Coming back calls `restore` once with the kept state. Discard restores
+ * `initial`; `confirmSaved` forgets the state that was sent (newer typing stays); a support session keeps nothing.
+ */
+export function useKeptState<T>(options: {
+  readonly kind: string; readonly path: string; readonly date?: string | undefined; readonly record?: string | undefined; readonly label: string;
+  readonly value: T; readonly initial: T; readonly restore: (value: T) => void;
+  /** False while the editor is still loading what it starts from: nothing is restored or kept until then. */
+  readonly ready?: boolean | undefined;
+}): FormSessionState & { readonly discard: () => void; readonly confirmSaved: () => void; readonly markSubmitted: () => void; readonly cancel: () => void } {
+  const locationId = /\/api\/v1\/locations\/([0-9a-f-]{36})(?:\/|$)/iu.exec(options.path)?.[1] ?? "";
+  const key = formScopeKey(`${options.kind}:${options.record ?? "new"}`, { locationId, date: options.date });
+  const off = useSupportAuthority() !== undefined || options.ready === false;
+  const [state, setState] = useState<FormSessionState>({ restored: false, dirty: false });
+  const restore = useRef(options.restore), label = useRef(options.label), initialJson = useRef(JSON.stringify(options.initial));
+  const submitted = useRef<FieldValues | null | undefined>(undefined), ready = useRef(false);
+  useEffect(() => { restore.current = options.restore; label.current = options.label; initialJson.current = JSON.stringify(options.initial); });
+  // Mount (or a new scope): bring back what was kept for this scope.
+  useEffect(() => {
+    ready.current = false;
+    if (off) return;
+    const entry = kept.get(key);
+    if (entry !== undefined) entry.mounted = true;
+    if (entry !== undefined && entry.dirty && typeof entry.values.state === "string") {
+      restore.current(JSON.parse(entry.values.state) as T);
+      queueMicrotask(() => setState({ restored: true, dirty: true, restoredFrom: "memory" }));
+    }
+    // Typing is captured from the next change on (the restore itself is not typing).
+    const timer = window.setTimeout(() => { ready.current = true; }, 0);
+    return () => { window.clearTimeout(timer); ready.current = false; const current = kept.get(key); if (current !== undefined) current.mounted = false; };
+  }, [key, off]);
+  const json = JSON.stringify(options.value), startJson = JSON.stringify(options.initial);
+  useEffect(() => {
+    if (off || !ready.current) return;
+    if (json === startJson) {
+      if (kept.has(key)) { kept.delete(key); notify(); }
+      queueMicrotask(() => setState(current => current.dirty || current.restored ? { restored: false, dirty: false } : current));
+      return;
+    }
+    kept.set(key, { values: { state: json }, dirty: true, updatedAt: Date.now(), persisted: false, label: label.current, mounted: true });
+    queueMicrotask(() => setState(current => current.dirty ? current : { ...current, dirty: true }));
+    notify();
+  }, [json, startJson, key, off]);
+  const forget = () => { kept.delete(key); bump(key); setState({ restored: false, dirty: false }); notify(); };
+  return {
+    ...state,
+    discard: () => { forget(); restore.current(JSON.parse(initialJson.current) as T); },
+    cancel: forget,
+    markSubmitted: () => { submitted.current = kept.get(key)?.values ?? null; },
+    confirmSaved: () => {
+      const entry = kept.get(key), sent = submitted.current;
+      submitted.current = undefined;
+      if (entry !== undefined && sent !== undefined && sent !== null && entry.values !== sent) return;
+      forget();
+    }
+  };
+}
+
+/** FX-06: whether `kind` (with `record`) has unsaved typing kept for this scope, so a closed editor can reopen on return. */
+export function hasKept(kind: string, scope: { readonly locationId: string; readonly date?: string | undefined }, record = "new"): boolean {
+  const key = formScopeKey(`${kind}:${record}`, scope);
+  return unsavedForms().some((item) => item.key === key);
+}
+/** FX-06: the records of `kind` with unsaved typing kept for this scope (the first one reopens its editor on return). */
+export function keptRecords(kind: string, scope: { readonly locationId: string; readonly date?: string | undefined }): readonly string[] {
+  const suffix = `|${scope.locationId || "none"}|${scope.date ?? ""}`, prefix = `${kind}:`;
+  return unsavedForms().map((item) => item.key).filter((key) => key.startsWith(prefix) && key.endsWith(suffix))
+    .map((key) => key.slice(prefix.length, key.length - suffix.length));
 }

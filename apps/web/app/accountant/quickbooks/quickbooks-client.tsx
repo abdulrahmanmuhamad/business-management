@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { KeptNotice, useKeptState } from "../../form-session";
 import type { QbLocationView } from "@bm/database";
 
 export interface QbLine { readonly key: string; readonly label: string; readonly side: string; readonly hint: string; readonly optional?: boolean }
@@ -188,6 +189,10 @@ function MatchSection({ pick, locations, paused, onPick, onSaved, onError }: {
   const [list, setList] = useState<readonly { id: string; name: string; type: string }[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // FX-06: the account matches, entry choice and auto-send are kept per location in this app session until a confirmed save.
+  const [start] = useState(() => ({ accounts, entryPer, auto }));
+  const kept = useKeptState({ kind: "quickbooks.match", path: `/api/v1/locations/${pick.id}`, label: `QuickBooks accounts for ${pick.name}`, value: { accounts, entryPer, auto }, initial: start,
+    restore: (value) => { setAccounts(value.accounts); setEntryPer(value.entryPer); setAuto(value.auto); } });
   useEffect(() => {
     if (!connected) return;
     let live = true;
@@ -214,10 +219,10 @@ function MatchSection({ pick, locations, paused, onPick, onSaved, onError }: {
     });
   }
   async function save() {
-    setSaving(true);
+    setSaving(true); kept.markSubmitted();
     const r = await post("/api/v1/accountant/quickbooks/settings", { location_id: pick.id, accounts, entry_per: entryPer, auto_send: auto });
     setSaving(false);
-    if (r.ok) onSaved(`Saved for ${pick.name}.`); else onError(String(r.data.message ?? "That did not save."));
+    if (r.ok) { kept.confirmSaved(); onSaved(`Saved for ${pick.name}.`); } else onError(String(r.data.message ?? "That did not save."));
   }
   const valueOf = (key: string) => {
     const a = accounts[key];
@@ -225,6 +230,7 @@ function MatchSection({ pick, locations, paused, onPick, onSaved, onError }: {
     return (a.id && list.some(x => x.id === a.id) ? a.id : list.find(x => x.name.toLowerCase() === a.name.trim().toLowerCase())?.id) ?? "";
   };
   return <section className="acct-qb-card" aria-labelledby="qb-map">
+    <KeptNotice session={kept} />
     <div className="acct-qb-row acct-qb-row--head">
       <h2 id="qb-map">2 · Match our lines to your accounts · {pick.name}</h2>
       {locations.length > 1 ? <select aria-label="Location" className="acct-qb-input" value={pick.id} onChange={e => onPick(e.target.value)}>

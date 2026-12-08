@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ApiRequestError, apiGet, apiSend, idempotencyKey } from '../module-client-utils';
+import { KeptNotice, formScopeKey, unsavedForms, useKeptState } from '../form-session';
 import '../landing/landing.css';
 import './guests.css';
 
@@ -54,7 +55,8 @@ function statusText(guest: Guest, timezone: string) {
 export function GuestsPage({ locations, initialLocation }: Props) {
   const [location, setLocation] = useState(initialLocation);
   const [data, setData] = useState<List | null>(null), [problem, setProblem] = useState<string | null>(null);
-  const [view, setView] = useState<'list' | 'add' | string>('list'), [tab, setTab] = useState<'open' | 'ended'>('open');
+  // FX-06: an unsaved new guest brings the person back to the Add form with the typing.
+  const [view, setView] = useState<'list' | 'add' | string>(() => initialLocation !== '' && unsavedForms().some((item) => item.key === formScopeKey('guests.add:new', { locationId: initialLocation })) ? 'add' : 'list'), [tab, setTab] = useState<'open' | 'ended'>('open');
   const load = useCallback(async () => {
     if (location === '') return; // FX-03: nothing is loaded or changed until a location is chosen
     try { setData(await apiGet<List>(`/api/v1/locations/${location}/guests`)); setProblem(null); }
@@ -140,6 +142,13 @@ function AddGuest({ locationId, locationName, today, timezone, onDone, onBack }:
   const [hours, setHours] = useState<Hours>('same'), [same, setSame] = useState({ start: '06:00', end: '14:00' }), [each, setEach] = useState<Record<string, { start: string; end: string }>>({});
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null), [done, setDone] = useState<{ invite: string | null; name: string; ends: string } | null>(null);
   const picked = dates.filter((date) => !off.has(date)), planned = buildDays(picked, hours, same, each);
+  // FX-06: identity, period, chosen days, hours and rate are kept for this location in this app session until the guest is
+  // added; Back keeps them (the leave guard asks), Discard clears them.
+  const [start] = useState(() => ({ first: '', last: '', email: '', rate: '', from: today, to: addDays(today, 3), off: [] as string[], hours: 'same' as Hours,
+    same: { start: '06:00', end: '14:00' }, each: {} as Record<string, { start: string; end: string }> }));
+  const keptGuest = useKeptState({ kind: 'guests.add', path: `/api/v1/locations/${locationId}`, label: 'New guest',
+    value: { first, last, email, rate, from, to, off: [...off].sort(), hours, same, each }, initial: start,
+    restore: (value) => { setFirst(value.first); setLast(value.last); setEmail(value.email); setRate(value.rate); setFrom(value.from); setTo(value.to); setOff(new Set(value.off)); setHours(value.hours); setSame(value.same); setEach(value.each); } });
   const last_ = planned.at(-1), rateValue = rate.trim() === '' ? null : Number(rate);
   const endsText = last_ ? (last_.end === null ? `end of ${longDay(last_.date)}` : `${longDay(last_.end <= (last_.start ?? '') ? addDays(last_.date, 1) : last_.date)} at ${clock(last_.end)}`) : '—';
 
@@ -147,11 +156,12 @@ function AddGuest({ locationId, locationName, today, timezone, onDone, onBack }:
     event.preventDefault(); setProblem(null);
     if (picked.length === 0) { setProblem('Pick at least one work day.'); return; }
     if (rateValue !== null && (!Number.isFinite(rateValue) || rateValue < 0)) { setProblem('Enter an hourly rate, or leave it empty.'); return; }
-    setBusy(true);
+    setBusy(true); keptGuest.markSubmitted();
     try {
       const created = await apiSend<{ invite_url: string | null; ends_at: string }>(`/api/v1/locations/${locationId}/guests`, 'POST', {
         first_name: first.trim(), last_name: last.trim(), email: email.trim(), period_from: from, period_to: to, days: planned, hourly_rate: rateValue
       }, idempotencyKey('guest-add'));
+      keptGuest.confirmSaved();
       setDone({ invite: created.invite_url === null ? null : `${window.location.origin}${created.invite_url}`, name: `${first.trim()} ${last.trim()}`, ends: endsAt(created.ends_at, timezone) });
       await onDone();
     } catch (error) { setProblem(message(error)); }
@@ -177,6 +187,7 @@ function AddGuest({ locationId, locationName, today, timezone, onDone, onBack }:
   return <form className="ld gs" onSubmit={(event) => void submit(event)} aria-label="Add a guest">
     <div className="ld-head"><button type="button" className="gs-back" onClick={onBack}>‹ Guests</button><p className="ld-eyebrow">People · {locationName}</p><h1>Add a guest</h1>
       <p className="gs-lead">Someone who works here for a short time. Their access opens on the first day and closes by itself at the end.</p></div>
+    <KeptNotice session={keptGuest} />
     <section className="ld-card" aria-label="Who"><h2>1 · Who</h2>
       <div className="gs-row"><label className="gs-field">First name<input required maxLength={60} autoComplete="off" value={first} onChange={(event) => setFirst(event.target.value)} /></label>
         <label className="gs-field">Last name<input required maxLength={60} autoComplete="off" value={last} onChange={(event) => setLast(event.target.value)} /></label></div>
@@ -214,6 +225,10 @@ function GuestDetail({ locationId, guest, timezone, onBack, onChanged }: { reado
   const locked = new Set(guest.days.filter((day) => day.started).map((day) => day.date));
   const template = guest.days.find((day) => !day.started) ?? guest.days[0] ?? { date: '', start: null, end: null };
   const workedHours = guest.worked_seconds / 3600, rate = guest.hourly_rate === null ? null : Number(guest.hourly_rate);
+  // FX-06: changed work days are kept per guest in this app session until a confirmed save; Discard restores the saved days.
+  const keptDays = useKeptState({ kind: 'guests.days', path: `/api/v1/locations/${locationId}`, record: guest.id, label: `${guest.name}: work days`,
+    value: { to, picked: [...picked].sort() }, initial: { to: guest.period_to, picked: guest.days.map((day) => day.date).sort() },
+    restore: (value) => { setTo(value.to); setPicked(new Set(value.picked)); } });
   const changed = to !== guest.period_to || picked.size !== guest.days.length || guest.days.some((day) => !picked.has(day.date));
 
   async function save() {
@@ -222,9 +237,10 @@ function GuestDetail({ locationId, guest, timezone, onBack, onChanged }: { reado
       const old = guest.days.find((day) => day.date === date);
       return { date, start: old ? old.start : template.start, end: old ? old.end : template.end };
     });
+    keptDays.markSubmitted();
     try {
       await apiSend(`/api/v1/locations/${locationId}/guests/${guest.id}/days`, 'PUT', { expected_version: guest.version, period_from: guest.period_from, period_to: to, days }, idempotencyKey('guest-days'));
-      setNotice({ ok: true, text: 'Work days saved.' }); await onChanged();
+      keptDays.confirmSaved(); setNotice({ ok: true, text: 'Work days saved.' }); await onChanged();
     } catch (error) { setNotice({ ok: false, text: message(error) }); }
     finally { setBusy(false); }
   }
@@ -241,6 +257,7 @@ function GuestDetail({ locationId, guest, timezone, onBack, onChanged }: { reado
       <p className="gs-lead">{guest.status === 'ended' ? `Ended ${at(guest.ended_at ?? guest.ends_at, timezone)}${guest.end_reason === 'early' ? ' (ended early)' : ''}`
         : `${guest.status === 'active' ? 'Active' : 'Invited, not signed up yet'} · access ends ${endsAt(guest.ends_at, timezone)}`}</p></div>
     {guest.clock_closed && <div className="gs-banner gs-banner--warn" role="status"><strong>Shift closed at access end</strong><span>{guest.first_name} was still clocked in. Check their hours on the Hours page.</span></div>}
+    <KeptNotice session={keptDays} />
     <section className="ld-card" aria-label="Work days"><h2>Work days</h2>
       {guest.status === 'ended' ? <p className="gs-sub">{daysLine(guest.days)}</p> : <>
         <DayChips label="Work days" dates={dates} on={picked} locked={locked} onToggle={(date) => setPicked((now) => { const next = new Set(now); if (next.has(date)) next.delete(date); else next.add(date); return next; })} />

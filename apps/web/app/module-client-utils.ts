@@ -1,5 +1,6 @@
 "use client";
 import { markFieldErrors, submittingForm } from "./field-errors-client";
+import { currentSubmission } from "./form-session";
 import { useEffect, useState } from "react";
 import type { SupportAuthority } from './support-authority';
 import { announceChange } from './refresh-signal';
@@ -321,6 +322,8 @@ export const intentOpenedEvent = "bm:intent-open";
 
 export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body: unknown, key: string, authority?: SupportAuthority,notificationContext?:string, options?: SendOptions): Promise<T> {
   authority?.assertActive();
+  // FX-06: the kept-form submission this save belongs to (if any), so only that form forgets its typing on success.
+  const submission = currentSubmission();
   const serialized = JSON.stringify(body);
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${method}\0${path}\0${serialized}${notificationContext?`\0${notificationContext}`:''}`));
   const command = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -364,7 +367,7 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
   // wiping the next entry's choice while this waited).
   if (intentId !== null) void resolveIntent(intentId, "confirmed", response.status, options?.intent);
   // Setup boxes show who changed them last (owner, 18 Nov 2026); they reload after any saved change.
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(savedChangeEvent));
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(savedChangeEvent, { detail: { submission } }));
   // Audit UXN-03: every live view on this page and in other tabs checks again after a committed save.
   announceChange();
   return payload as T;

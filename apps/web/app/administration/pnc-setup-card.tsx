@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { LastChanged } from './last-changed';
 import { apiGet, apiSend, idempotencyKey } from "../module-client-utils";
+import { KeptNotice, useKeptState } from "../form-session";
 
 /**
  * PNC setup (owner, 14 Nov 2026): the Site Name and safe serial printed at the top of the PNC closing receipt, and
@@ -29,17 +30,22 @@ export function PncSetupCard({ locationId }: { readonly locationId: string }) {
     } catch (error) { setFailed(errorText(error)); }
   }, [url]);
   useEffect(() => { const first = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(first); }, [load]);
+  // FX-06: site, serial, cashier links and an added name are kept per location in this app session until a confirmed save.
+  const kept = useKeptState({ kind: "pnc.setup", path: url, label: "PNC safe setup", ready: setup?.owner === true,
+    value: { site, serial, links, extra }, initial: setup === null ? { site, serial, links, extra } : { site: setup.site_name ?? "", serial: setup.safe_serial ?? "",
+      links: Object.fromEntries(setup.cashiers.map((c) => [c.name, c.membership_id ?? ""])), extra: "" },
+    restore: (value) => { setSite(value.site); setSerial(value.serial); setLinks(value.links); setExtra(value.extra); } });
   if (failed) return <section className="module-card" id="pnc-setup"><h2>PNC safe</h2><p className="module-message module-message--error" role="alert">{failed}</p></section>;
   if (setup === null) return <section className="module-card" id="pnc-setup"><h2>PNC safe</h2><p className="field-note">Loading…</p></section>;
   const names = Object.keys(links).sort();
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (setup === null) return;
-    setBusy(true); setMessage(null);
+    setBusy(true); setMessage(null); kept.markSubmitted();
     try {
       await apiSend(url, "PUT", { expected_version: setup.version, site_name: site.trim(), safe_serial: serial.trim(),
         cashiers: names.filter((name) => links[name]).map((name) => ({ name, membership_id: links[name] })) }, idempotencyKey("pnc-setup"));
-      setMessage("PNC setup saved."); await load();
+      kept.confirmSaved(); setMessage("PNC setup saved."); await load();
     } catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
@@ -53,6 +59,7 @@ export function PncSetupCard({ locationId }: { readonly locationId: string }) {
     <h2 id="pnc-setup-h">PNC safe</h2>
     <p className="field-note">Copy these from the top of any PNC closing receipt.{edit ? "" : " Only owners and managers can change them."}</p>
     <form className="module-stack" onSubmit={(event) => void save(event)}>
+      <KeptNotice session={kept} />
       <div className="pnc-setup__fields">
         <label className="form-field"><span>Site Name</span><input value={site} readOnly={!edit} required maxLength={200} autoCapitalize="characters" onChange={(event) => setSite(event.target.value)} placeholder="BELC2" /></label>
         <label className="form-field"><span>Safe Serial Number (optional)</span><input value={serial} readOnly={!edit} maxLength={200} autoCapitalize="characters" onChange={(event) => setSerial(event.target.value)} placeholder="UG27867" /></label>

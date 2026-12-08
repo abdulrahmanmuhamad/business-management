@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { attemptId, recentProblems } from './module-client-utils';
+import { KeptForm, forgetKept } from './form-session';
 import { shortReference } from './api-errors';
 
 /**
@@ -28,6 +29,7 @@ export function ReportProblem() {
           ...(include ? { references: [...new Set(attach.map(item => item.reference))], observed_status: latest.status, ...(latest.idempotencyKey ? { idempotency_key: latest.idempotencyKey } : {}) } : {}) }) });
       const payload = await response.json().catch(() => ({})) as { reference?: string; message?: string };
       if (!response.ok) { setProblem(payload.message ?? 'The report could not be sent. Try again.'); return; }
+      forgetKept('problem.report:new', { locationId: '' }, false); // FX-06: the sent note is forgotten; Escape keeps an unsent one
       setSent(payload.reference ?? '');
     } catch { setProblem('The report could not be sent because the connection dropped. Try again.'); }
     finally { setBusy(false); }
@@ -39,13 +41,13 @@ export function ReportProblem() {
       <div className="confirm-dialog__body">
         <h2 id={titleId}>Report a problem</h2>
         {sent ? <><p role="status">Sent. Your report reference is <strong>{sent}</strong>.</p><div className="confirm-dialog__actions"><button type="button" className="module-button" onClick={close}>Close</button></div></> :
-          <form className="module-form" onSubmit={(event) => { void submit(event); }}>
+          <KeptForm kind="problem.report" locationId="" label="Problem report" className="module-form" onSubmit={(event) => { void submit(event); }}>
             <label className="form-field">What happened? (3–500 characters)<textarea name="description" required minLength={3} maxLength={500} rows={4} /></label>
             {attach[0] !== undefined && <label className="toggle-field"><input type="checkbox" name="include" defaultChecked /><span>Include the reference of the last problem on this page ({shortReference(attach[0].reference)})</span></label>}
             <p className="field-note">Only this note, the page, the location you are viewing and technical references are sent: no amounts, entries or photos.</p>
             {problem && <p role="alert">{problem}</p>}
-            <div className="confirm-dialog__actions"><button type="button" className="module-button module-button--secondary" onClick={close}>Cancel</button><button className="module-button" disabled={busy}>{busy ? 'Sending…' : 'Send report'}</button></div>
-          </form>}
+            <div className="confirm-dialog__actions"><button type="button" className="module-button module-button--secondary" onClick={() => { forgetKept('problem.report:new', { locationId: '' }, false); close(); }}>Cancel</button><button className="module-button" disabled={busy}>{busy ? 'Sending…' : 'Send report'}</button></div>
+          </KeptForm>}
       </div>
     </dialog>}
   </>;

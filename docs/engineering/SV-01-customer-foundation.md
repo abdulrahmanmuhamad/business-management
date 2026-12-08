@@ -56,3 +56,15 @@ Next dependency-ready foundation task: atomic tenant budgets and export leases
 for SV-05; then asynchronous complete export and billing receipt/state storage.
 Follow [customer-onboarding.md](../runbooks/customer-onboarding.md) for supported
 API steps and forward-only rollback posture.
+
+Hosted CI found the enrollment-contract test still pinned the complete pre-SV-01
+OpenAPI hash. The follow-up authorizes the new hash only with an exact comparison
+to `45f0a6a1`: precisely seven new customer paths and `CodeCustomerLifecycle` /
+`CodeCustomerSetup`, with every pre-existing operation/schema/document field
+unchanged. The earlier W12 and historical hash/semantic guards remain enabled.
+The focused `enrollment-contract.test.ts` run passed all 11 tests. A requested
+full unit run in the combined working tree (including unmerged migration 250)
+observed 1290 passed / 10 failed: nine timeouts during heavy local executor
+contention and the existing staging migration-head compatibility assertion.
+That full run is failed evidence; hosted CI and the final combined gate remain
+required. No timeout, retry or historical guard was relaxed.

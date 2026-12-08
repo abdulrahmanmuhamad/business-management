@@ -1,0 +1,11 @@
+[Unit]
+Description=Business Management publish new completed captures and check point age
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Persistent=true
+Unit=laila26-s3-backup.service
+
+[Install]
+WantedBy=timers.target

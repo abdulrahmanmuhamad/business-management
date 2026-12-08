@@ -1,0 +1,11 @@
+[Unit]
+Description=Business Management receiver integrity and age check every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Persistent=true
+Unit=laila26-offhost-receiver.service
+
+[Install]
+WantedBy=timers.target

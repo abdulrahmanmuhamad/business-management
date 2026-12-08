@@ -23,6 +23,8 @@ export function pageTitle(pathname: string, search: string, role: ShellRole): st
   const employee = role === "employee";
   if (pathname === "/") return employee ? "My day" : "Overview";
   if (pathname === "/vendors") return "Vendors";
+  if (pathname === "/documents") return "Documents";
+  if (pathname === "/documents/licenses") return "Licenses & permits";
   if (pathname === "/operations") return operationsModules[query.get("module") ?? ""] ?? (employee ? "Transactions" : "Operations");
   if (pathname === "/administration") return query.get("screen") === "pattern" ? "Shift pattern" : administrationViews[query.get("view") ?? ""] ?? "Administration";
   if (pathname === "/operations/invoice") return "Delivery invoice";

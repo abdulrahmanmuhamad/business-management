@@ -9,7 +9,7 @@ const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" 
 const posixPath = (path: string) => path.replace(/^([A-Za-z]):\\/u, (_match, drive: string) => `/${drive.toLowerCase()}/`).replaceAll("\\", "/");
 const candidateSha = "b".repeat(40);
 const historicalSha = "d037c71d97e959bf47c278d582495aaac2f94b06";
-const candidateHead = "245_intent_where_author_worked.sql";
+const candidateHead = "246_location_licenses.sql";
 const historicalHead = "055_v1_daily_operations_qa_remediation.sql";
 const backupSet = `20260930T172652Z-${historicalSha.slice(0, 12)}`;
 
@@ -148,7 +148,7 @@ describe("bounded historical restore wrapper", () => {
     } finally { f.remove(); }
   });
 
-  it.each(["malformed", "unsupported-head", "unapproved-073", "previous-072", "candidate-as-history", "missing", "wrong-backup", "extra-argument", "missing-argument", "unknown-mode", "wrong-project", "wrong-image", "historical-as-candidate"])("rejects %s before Compose execution", (scenario) => {
+  it.each(["malformed", "unsupported-head", "unapproved-073", "previous-072", "previous-245", "candidate-as-history", "missing", "wrong-backup", "extra-argument", "missing-argument", "unknown-mode", "wrong-project", "wrong-image", "historical-as-candidate"])("rejects %s before Compose execution", (scenario) => {
     const f = fixture();
     try {
       let args = [backupSet, "--historical-release", posixPath(f.historical)];
@@ -158,6 +158,7 @@ describe("bounded historical restore wrapper", () => {
       if (scenario === "candidate-as-history") writeFileSync(f.historical, releaseRecord(candidateSha, candidateHead));
       if (scenario === "unapproved-073") writeFileSync(f.historical, releaseRecord(historicalSha, "073_pnc_genuine_image_adapter.sql"));
       if (scenario === "previous-072") writeFileSync(f.historical, releaseRecord(historicalSha, "072_mg05_capture_security_invalidation.sql"));
+      if (scenario === "previous-245") writeFileSync(f.historical, releaseRecord(historicalSha, "245_intent_where_author_worked.sql"));
       if (scenario === "missing") args[2] += ".absent";
       if (scenario === "wrong-backup") args[0] = "20260930T172652Z-aaaaaaaaaaaa";
       if (scenario === "extra-argument") args.push("unexpected");
@@ -168,7 +169,7 @@ describe("bounded historical restore wrapper", () => {
       if (scenario === "historical-as-candidate") writeFileSync(f.candidate, releaseRecord(historicalSha, historicalHead));
       const result = f.run(args, extra);
       expect(result.status).toBe(scenario === "wrong-image" ? 9 : 1); expect(result.calls).toBe("");
-      if (["candidate-as-history", "previous-072"].includes(scenario)) expect(result.stderr).toContain("Historical restore requires a reviewed historical migration record.");
+      if (["candidate-as-history", "previous-072", "previous-245"].includes(scenario)) expect(result.stderr).toContain("Historical restore requires a reviewed historical migration record.");
       if (scenario === "unapproved-073") expect(result.stderr).toContain("Release migration head is invalid.");
     } finally { f.remove(); }
   });

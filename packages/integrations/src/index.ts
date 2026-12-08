@@ -20,6 +20,7 @@ export * from "./private-object-storage.js";
 export * from "./storage/local-private-object-storage.js";
 export * from "./evidence/content-validation.js";
 export * from "./notifications.js";
+export * from "./sms.js";
 export * from "./quickbooks-journal.js";
 export * from "./quickbooks-client.js";
 export * from "./quickbooks-send.js";

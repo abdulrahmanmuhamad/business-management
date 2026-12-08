@@ -37,9 +37,9 @@ export function finishCustomerBudget(pool: DatabasePool, input: {
 }
 
 /**
- * Charge the authorized accepted request once, atomically. Use a server-created
- * attempt identity for API budgets, and the original durable work identity for
- * OCR/export acceptance so retries cannot double-charge. Async workers receive
+ * Charge the authorized accepted request once, atomically. Use the original
+ * durable work identity for OCR/export acceptance so retries cannot double-charge.
+ * For API attempts use consumeCustomerApiBudget instead. Async workers receive
  * no generic budget mutation capability.
  */
 export function consumeCustomerBudget(pool: DatabasePool,input: CustomerBudgetRequest): Promise<CustomerBudgetReservation> {

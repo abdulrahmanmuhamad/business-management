@@ -141,7 +141,8 @@ export async function ownAdvancesPOST(request: Request) {
   try {
     return payrollSuccess(projectAdvance(await requestOwnAdvance(policyPool(), {
       sessionId: value.session.session.id, employeeLocationId: parsed.employeeLocationId,
-      amount: parsed.amount, requestedDate: parsed.requestedDate, idempotencyKey
+      amount: parsed.amount, requestedDate: parsed.requestedDate, idempotencyKey,
+      ...(parsed.notes === undefined ? {} : { notes: parsed.notes })
     })), 201);
   } catch (error) { return payrollDatabaseError(error); }
 }
@@ -163,7 +164,8 @@ export async function managerAdvancesPOST(request: Request, context: Params<{ lo
   if (pathId(locationId) === null) return payrollError("NOT_FOUND", 404, "The requested location was not found.");
   if (idempotencyKey === null || parsed === null) return refusedBody(request, "A valid idempotency key and manager advance body are required.");
   try { return payrollSuccess(projectAdvance(await createManagerAdvance(policyPool(), { ...payrollSession(value), locationId,
-    employeeLocationId: parsed.employeeLocationId, amount: parsed.amount, idempotencyKey })), 201); }
+    employeeLocationId: parsed.employeeLocationId, amount: parsed.amount, idempotencyKey,
+    ...(parsed.notes === undefined ? {} : { notes: parsed.notes }) })), 201); }
   catch (error) { return payrollDatabaseError(error); }
 }
 export async function payAllocationsPOST(request: Request, context: Params<{ locationId: string }>) {

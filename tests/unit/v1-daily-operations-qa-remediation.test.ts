@@ -228,6 +228,7 @@ source '${posixPath(join(bin, "deploy.sh"))}'
           PATH: commandPath,
           BM_RELEASE_FILE: posixPath(candidate),
           BM_RELEASE_STORE: posixPath(releaseStore),
+          BM_LIFECYCLE_LOCK: posixPath(join(directory, "lifecycle.lock")),
           BM_STAGING_SECRETS_FILE: posixPath(secrets),
           BM_STAGING_DEPLOYMENT_FILE: posixPath(deployment),
           BM_DEPLOY_FAIL_STAGE: "start",

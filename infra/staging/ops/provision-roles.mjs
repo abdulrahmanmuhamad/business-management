@@ -1,4 +1,5 @@
 import pg from "pg";
+import { auditRuntimeRoles } from "./audit-runtime-roles.mjs";
 
 const required = (name) => {
   const value = process.env[name];
@@ -49,6 +50,9 @@ try {
   await client.query(`ALTER DATABASE ${identifier} OWNER TO bm_migrator`);
   await client.query(`REVOKE CONNECT ON DATABASE ${identifier} FROM PUBLIC`);
   await client.query(`GRANT CONNECT ON DATABASE ${identifier} TO bm_migrator, bm_web_runtime, bm_worker_runtime, bm_observer`);
+  // Existing unsafe roles are refused transactionally; do not silently demote or
+  // revoke operator grants. Initial provisioning precedes tenant-table migrations.
+  await auditRuntimeRoles(client, {}, { requireTenantTables: false });
   await client.query("COMMIT");
   console.log("Staging database roles are provisioned.");
 } catch {

@@ -569,25 +569,31 @@ export function useKeptState<T>(options: {
   const off = useSupportAuthority() !== undefined || options.ready === false;
   const [state, setState] = useState<FormSessionState>({ restored: false, dirty: false });
   const restore = useRef(options.restore), label = useRef(options.label), initialJson = useRef(JSON.stringify(options.initial));
-  const submitted = useRef<FieldValues | null | undefined>(undefined), ready = useRef(false);
+  const submitted = useRef<FieldValues | null | undefined>(undefined);
+  // While a restore is landing: the kept state being put back (renders before it lands are not typing).
+  const landing = useRef<string | null>(null);
   useEffect(() => { restore.current = options.restore; label.current = options.label; initialJson.current = JSON.stringify(options.initial); });
   // Mount (or a new scope): bring back what was kept for this scope.
   useEffect(() => {
-    ready.current = false;
+    landing.current = null;
     if (off) return;
     const entry = kept.get(key);
     if (entry !== undefined) entry.mounted = true;
+    let timer: number | undefined;
     if (entry !== undefined && entry.dirty && typeof entry.values.state === "string") {
+      landing.current = entry.values.state;
       restore.current(JSON.parse(entry.values.state) as T);
       queueMicrotask(() => setState({ restored: true, dirty: true, restoredFrom: "memory" }));
+      // Should the editor shape the restored state differently, typing is tracked again shortly anyway.
+      timer = window.setTimeout(() => { landing.current = null; }, 150);
     }
-    // Typing is captured from the next change on (the restore itself is not typing).
-    const timer = window.setTimeout(() => { ready.current = true; }, 0);
-    return () => { window.clearTimeout(timer); ready.current = false; const current = kept.get(key); if (current !== undefined) current.mounted = false; };
+    // Without a restore, typing is tracked from the first render on (typing right after opening is never lost).
+    return () => { window.clearTimeout(timer); landing.current = null; const current = kept.get(key); if (current !== undefined) current.mounted = false; };
   }, [key, off]);
   const json = JSON.stringify(options.value), startJson = JSON.stringify(options.initial);
   useEffect(() => {
-    if (off || !ready.current) return;
+    if (off) return;
+    if (landing.current !== null) { if (json === landing.current) landing.current = null; return; }
     if (json === startJson) {
       if (kept.has(key)) { kept.delete(key); notify(); }
       queueMicrotask(() => setState(current => current.dirty || current.restored ? { restored: false, dirty: false } : current));

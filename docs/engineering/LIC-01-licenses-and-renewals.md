@@ -37,7 +37,7 @@ Draft saves do not cancel current reminders. Renewal intent is persisted so a dr
 
 Apply migration 246 before starting the new web/worker versions. Existing `PRIVATE_OBJECT_STORAGE_ROOT`, Haiku API configuration and externally enabled notification email/push settings are reused. Manual license recording remains available without Haiku; external delivery status remains distinct from the persistent inbox. No SMS channel is advertised as working during stages 1–2.
 
-Rollback application code by redeploying the prior web/worker version; retain the additive schema, source objects and history. Existing notification clients safely display unknown notice titles. Before rolling forward again, inspect queued license deliveries and source access; do not drop customer history.
+Retain the additive schema, source objects and history during recovery. The release wrapper requires equal migration heads and must reject a prior head-245 release record after the head-246 upgrade; do not relabel it. Prepare reviewed forward remediation or an explicitly validated head-246-compatible application release. Existing notification clients safely display unknown notice titles. Inspect queued license deliveries and source access before promotion; do not drop customer history.
 
 ## Verification record
 

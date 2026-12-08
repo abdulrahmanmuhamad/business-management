@@ -30436,6 +30436,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "areas": {},
+                  "endsOn": {},
+                  "legalEntities": {},
+                  "locations": {},
+                  "showPayRates": {},
                   "version": {
                     "type": "number"
                   }
@@ -31005,10 +31010,15 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "areas": {},
                   "email": {
                     "type": "string"
                   },
-                  "expiresInHours": {}
+                  "endsOn": {},
+                  "expiresInHours": {},
+                  "legalEntities": {},
+                  "locations": {},
+                  "showPayRates": {}
                 },
                 "required": [
                   "email"

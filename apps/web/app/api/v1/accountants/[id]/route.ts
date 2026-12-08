@@ -2,7 +2,7 @@ import { removeAccountant, updateAccountant } from "@bm/database";
 import { requireSameOrigin, strictObjectBody } from "../../../../../lib/api-security";
 import { authenticatedContext, policyPool } from "../../../../../lib/server-context";
 import { enrollmentRateLimit } from "../../../../../lib/enrollment-http";
-import { accountantHeaders as headers, accountantMutationError, accountantScopeKeys, canManageAccountants, parseAccountantScope } from "../../../../../lib/accountant-http";
+import { accountantHeaders as headers, accountantMutationError, canManageAccountants, parseAccountantScope } from "../../../../../lib/accountant-http";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 type Params = { readonly params: Promise<{ readonly id: string }> };
@@ -22,7 +22,7 @@ export async function PATCH(request: Request, { params }: Params) {
   const { id } = await params;
   const checked = await owner(request, "enrollment.invitation.rotate");
   if (checked.error !== undefined) return checked.error;
-  const body = strictObjectBody(await request.json().catch(() => null), ["version", ...accountantScopeKeys]);
+  const body = strictObjectBody(await request.json().catch(() => null), ["version", "legalEntities", "locations", "areas", "showPayRates", "endsOn"]);
   const scope = body === null ? null : parseAccountantScope(body);
   if (!uuid.test(id) || body === null || scope === null || typeof body.version !== "number" || !Number.isInteger(body.version) || body.version < 1) {
     return Response.json({ error: "invalid_request" }, { status: 400, headers });

@@ -138,7 +138,7 @@ function DayTotals({ root, locationId, data, timezone, onSaved, onPhotos, onTabl
   }
   return <div className="module-stack">
     <form ref={formRef} className="module-card lottery-day" onSubmit={(event) => void save(event)} aria-label="Lottery and scratch-off">
-      <KeptNotice session={kept.session} discardable={false} />
+      <KeptNotice session={kept.session} />
       <div className="section-heading-row"><h2>Lottery · {longDate(data.business_date)}</h2>
         {data.day && <span className="field-note">Saved by {data.day.created_by} · {time(data.day.created_at)}{data.day.version > 2 ? ` · changed by ${data.day.updated_by}` : ""}</span>}</div>
       <div className="lottery-day__grid" role="table" aria-label="Register, actual and over / short">

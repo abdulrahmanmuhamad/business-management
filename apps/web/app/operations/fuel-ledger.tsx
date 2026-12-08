@@ -562,6 +562,9 @@ function ReconciliationScope({ root, data, month, tab, tabs, onMonth, onTab, onS
   const tableKey = formScopeKey(`fuel.table:${tab}-${month}`, { locationId: locationOf(root) });
   const [editing, setEditing] = useState(() => data.can_manage && unsavedForms().some((item) => item.key === tableKey));
   const [edits, setEdits] = useState<Readonly<Record<string, string>>>({});
+  // The edits as they are now, for a save that completes later (typing may continue while it is pending).
+  const editsNow = useRef(edits);
+  useEffect(() => { editsNow.current = edits; }, [edits]);
   const tableForm = useRef<HTMLFormElement>(null);
   const tableKept = useKeptForm(tableForm, { kind: "fuel.table", path: root, record: `${tab}-${month}`, label: `Fuel table (${PRODUCT_LABEL[tab]})` });
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
@@ -582,7 +585,17 @@ function ReconciliationScope({ root, data, month, tab, tabs, onMonth, onTab, onS
     if (changes.some((change) => change.value === -1)) { setMessage("Use whole gallons, for example 6,502."); return; }
     if (changes.length === 0) { tableKept.cancel(); setEditing(false); setEdits({}); return; }
     setBusy(true); setMessage(null); tableKept.session.markSubmitted();
-    try { await apiSend(`${root}/table`, "POST", { product: tab, changes }, idempotencyKey("fuel-table"), undefined, undefined, intentFor("fuel.ledger", root)); tableKept.saved(); await onSaved(); setEditing(false); setEdits({}); toast.success("Table saved. Later days were recalculated."); }
+    const sent = edits; // the exact typing this save carries (this scope only: the editor is remounted per product and month)
+    try {
+      await apiSend(`${root}/table`, "POST", { product: tab, changes }, idempotencyKey("fuel-table"), undefined, undefined, intentFor("fuel.ledger", root));
+      tableKept.saved(); // forgets the kept typing only if nothing was typed after the send
+      await onSaved();
+      // FX-06: cells typed or changed while the save or its refresh was pending stay in the editor, kept and guarded.
+      const newer = Object.fromEntries(Object.entries(editsNow.current).filter(([key, text]) => sent[key] !== text));
+      setEdits(newer);
+      if (Object.keys(newer).length === 0) setEditing(false);
+      toast.success("Table saved. Later days were recalculated.");
+    }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }

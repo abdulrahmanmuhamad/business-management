@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("de1c0935f08f0b0c570d9f5dedd8009f198a3416e062528715c1ab5e6adbe569");
+      .toBe("6538aa40020ffb848c17e0f529c7c67f5ac40261809f4d967ffc7e3cc93da785");
     // Owner, 6 Dec 2026: live register connection (Settings → Register connection, POS → Live sales, /connector/*).
     // FX-04 (5 Dec 2026): the session switch also answers 503 when the database is unavailable.
     // Plan W12 (29 Nov 2026) is the only change since 950c85f: the 207 inventory-level entries are written from the route

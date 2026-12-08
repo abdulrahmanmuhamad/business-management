@@ -3,7 +3,7 @@ import { idempotencyKey, requireSameOrigin, requireSameOriginRead, strictObjectB
 import { authenticatedContext, policyPool } from "../../../../lib/server-context";
 import { sendInvitationEmail } from "../../../../lib/invitation-mail";
 import { enrollmentRateLimit } from "../../../../lib/enrollment-http";
-import { accountantHeaders as headers, accountantMutationError, accountantScopeKeys, canManageAccountants, parseAccountantScope } from "../../../../lib/accountant-http";
+import { accountantHeaders as headers, accountantMutationError, canManageAccountants, parseAccountantScope } from "../../../../lib/accountant-http";
 
 /** The owner's accountants and the LLC/location picker (owner, 19 Nov 2026). */
 export async function GET(request: Request) {
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
   if (limited !== null) return limited;
   if (!canManageAccountants(current.policy)) return Response.json({ error: "forbidden" }, { status: 403, headers });
   const key = idempotencyKey(request);
-  const body = strictObjectBody(await request.json().catch(() => null), ["email", "expiresInHours", ...accountantScopeKeys]);
+  const body = strictObjectBody(await request.json().catch(() => null), ["email", "expiresInHours", "legalEntities", "locations", "areas", "showPayRates", "endsOn"]);
   const scope = body === null ? null : parseAccountantScope(body);
   const hours = body?.expiresInHours;
   if (key === null || body === null || scope === null || typeof body.email !== "string" || body.email.length > 254 ||

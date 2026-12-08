@@ -201,8 +201,8 @@ function LicenseEditor({ location, record, renewal, people, timezone, onBack, on
           {textField('licensed_business', 'Licensed business')}{textField('address', 'Licensed address', 'text', 1000)}</div>
         <label>Additional details<textarea name="notes" maxLength={4000} value={value.fields.notes ?? ''} disabled={busy || !editing} onChange={event => field('notes', event.target.value)} /></label>
         <h2>Renewal approach</h2><p>Your instructions for renewing this license. Document reading never overwrites these.</p>
-        <label>Renewal method<select name="renewal_method" value={value.fields.renewal_method} disabled={busy || !editing} onChange={event => field('renewal_method', event.target.value)}>
-          <option value="other">Other / not specified</option><option value="online">Online</option><option value="in_person">In person</option></select></label>
+        <label htmlFor="license-renewal-method">Renewal method</label><select id="license-renewal-method" name="renewal_method" value={value.fields.renewal_method} disabled={busy || !editing} onChange={event => field('renewal_method', event.target.value)}>
+          <option value="other">Other / not specified</option><option value="online">Online</option><option value="in_person">In person</option></select>
         <label>Renewal approach<textarea name="renewal_approach" maxLength={4000} placeholder="For example: renew online, or visit the licensing office with the current permit and payment." value={value.fields.renewal_approach ?? ''} disabled={busy || !editing} onChange={event => field('renewal_approach', event.target.value)} /></label>
         {textField('renewal_url', 'Renewal website (https://)', 'url', 2000)}{textField('renewal_address', 'Renewal office address', 'text', 1000)}
         {!editing && value.fields.renewal_url && <a href={value.fields.renewal_url} target="_blank" rel="noreferrer noopener">Open renewal website ↗</a>}

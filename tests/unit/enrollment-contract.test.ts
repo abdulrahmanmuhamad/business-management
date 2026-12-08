@@ -143,7 +143,8 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("6538aa40020ffb848c17e0f529c7c67f5ac40261809f4d967ffc7e3cc93da785");
+      .toBe("73574034be508e7c03e329e3d6e2aa7d4ed85d1db53893e7c580a8d4c839a6d1");
+    // LIC-01 (8 Dec 2026): reviewed license records, retained originals and strict reminder request schemas.
     // Owner, 6 Dec 2026: live register connection (Settings → Register connection, POS → Live sales, /connector/*).
     // FX-04 (5 Dec 2026): the session switch also answers 503 when the database is unavailable.
     // Plan W12 (29 Nov 2026) is the only change since 950c85f: the 207 inventory-level entries are written from the route
@@ -167,7 +168,8 @@ describe("controlled enrollment OpenAPI contract", () => {
           'get /setup-readiness',
           // OP-04: technical service state, attempt lookup and problem reports.
           'get /platform/status','get /platform/request-traces','get /platform/problem-reports','post /me/problem-reports',
-          // Owner, 6 Dec 2026: live register connection.
+          // LIC-01 (8 Dec 2026): reviewed license records, retained originals and strict reminder request schemas.
+    // Owner, 6 Dec 2026: live register connection.
           'get /locations/{locationId}/register-connections','post /locations/{locationId}/register-connections',
           'put /locations/{locationId}/register-connections/{connectionId}','post /locations/{locationId}/register-connections/{connectionId}/pairing-code',
           'post /locations/{locationId}/register-connections/{connectionId}/devices/{deviceId}/remove','get /locations/{locationId}/register-sales',

@@ -78,15 +78,21 @@ export async function publishSealedSet({ sealedDirectory, finalRoot, metadata, s
 /** Validate provenance/integrity with a separately pinned PUBLIC signing key.
  * This does not decrypt age ciphertext or certify producer semantics by itself.
  */
+export function verifyPublicationMetadata({ bytes, signature, id, source, publicKey }) {
+  check(Buffer.isBuffer(bytes) && bytes.length <= 65_536 && Buffer.isBuffer(signature) && signature.length === 64, "PUBLICATION_SIZE_INVALID");
+  const key = createPublicKey(publicKey); check(key.asymmetricKeyType === "ed25519" && verify(null, bytes, key, signature), "SIGNATURE_INVALID");
+  const envelope = JSON.parse(bytes.toString("utf8")); validateEnvelope(envelope, { id, source });
+  check(Buffer.from(canonical(envelope) + "\n").equals(bytes), "NONCANONICAL_ENVELOPE");
+  return envelope;
+}
+
 export async function verifyPublishedSet({ root, id, source, publicKey, nowMs = Date.now(), clockUncertaintyMs }) {
   check(idPattern.test(id), "INVALID_SET_ID"); await safeDirectory(root);
   const directory = join(root, id); await safeDirectory(directory);
   check(sameNames(await readdir(directory), [...encryptedArtifactNames, envelopeName, signatureName]), "INCOMPLETE_SET");
   await digestRegularFile(join(directory, envelopeName), 65_536); await digestRegularFile(join(directory, signatureName), 128);
   const bytes = await readFile(join(directory, envelopeName)), signature = await readFile(join(directory, signatureName));
-  const key = createPublicKey(publicKey); check(key.asymmetricKeyType === "ed25519" && signature.length === 64 && verify(null, bytes, key, signature), "SIGNATURE_INVALID");
-  const envelope = JSON.parse(bytes.toString("utf8")); validateEnvelope(envelope, { id, source });
-  check(Buffer.from(canonical(envelope) + "\n").equals(bytes), "NONCANONICAL_ENVELOPE");
+  const envelope = verifyPublicationMetadata({ bytes, signature, id, source, publicKey });
   for (const artifact of envelope.artifacts) {
     const observed = await digestRegularFile(join(directory, artifact.name), maximumArtifactBytes);
     check(observed.bytes === artifact.bytes && observed.sha256 === artifact.sha256, "ARTIFACT_INTEGRITY_FAILED");

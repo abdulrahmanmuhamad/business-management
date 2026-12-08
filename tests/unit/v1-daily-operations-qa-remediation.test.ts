@@ -1,11 +1,13 @@
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
+import { copySourceMigrationFixture } from "../support/source-migration-fixture";
 
 const root = process.cwd();
 const validator = join(root, "infra/staging/ops/validate-release-record.mjs");
+const candidateHead = readdirSync("packages/database/migrations").filter(name => /^\d{3}_[a-z0-9_]+\.sql$/u.test(name)).sort().at(-1) ?? "";
 const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\bin\\bash.exe" : "/bin/bash";
 const digest = (value: string) => `sha256:${value.repeat(64)}`;
 const posixPath = (path: string) => path.replace(/^([A-Za-z]):\\/u, (_match, drive: string) => `/${drive.toLowerCase()}/`).replaceAll("\\", "/");
@@ -52,8 +54,8 @@ describe("V1 daily-operations focused QA remediation", () => {
     const historical053 = join(directory, "historical-053.env");
     const unsupported = join(directory, "unsupported.env");
     try {
-      writeFileSync(candidate, releaseRecord("b".repeat(40), "245_intent_where_author_worked.sql", "candidate"));
-      writeFileSync(candidateWithoutMailEgress, releaseRecord("b".repeat(40), "245_intent_where_author_worked.sql", "candidate", true));
+      writeFileSync(candidate, releaseRecord("b".repeat(40), candidateHead, "candidate"));
+      writeFileSync(candidateWithoutMailEgress, releaseRecord("b".repeat(40), candidateHead, "candidate", true));
       writeFileSync(historical, releaseRecord("6b321e3477aadf89f2b7b7727898f296a5a66fbd", "052_v1_controlled_user_enrollment.sql", "old", true));
       writeFileSync(fabricatedHistorical, releaseRecord("6b321e3477aadf89f2b7b7727898f296a5a66fbd", "052_v1_controlled_user_enrollment.sql", "old"));
       writeFileSync(mismatchedHistorical, releaseRecord("a".repeat(40), "052_v1_controlled_user_enrollment.sql", "old", true));
@@ -65,8 +67,8 @@ describe("V1 daily-operations focused QA remediation", () => {
       for (const [from, to, reason] of [
         ["BM_RELEASE_SHA=" + "b".repeat(40), "BM_RELEASE_SHA=wrong", "Release identity is invalid."],
         [`BM_WEB_IMAGE=registry.invalid/candidate-web@${digest("a")}`, `BM_WEB_IMAGE=registry.invalid/candidate-web@${digest("f")}`, "WEB image is not bound to its digest."],
-        ["245_intent_where_author_worked.sql", "073_pnc_genuine_image_adapter.sql", "Release migration head is invalid."],
-        ["245_intent_where_author_worked.sql", "072_mg05_capture_security_invalidation.sql", "Release migration head is invalid."]
+        [candidateHead, "073_pnc_genuine_image_adapter.sql", "Release migration head is invalid."],
+        [candidateHead, "072_mg05_capture_security_invalidation.sql", "Release migration head is invalid."]
       ] as const) {
         writeFileSync(candidate, validCandidate.replace(from, to));
         const rejected = run(candidate);
@@ -108,7 +110,7 @@ describe("V1 daily-operations focused QA remediation", () => {
     const directory = mkdtempSync(join(tmpdir(), "bm-current-provenance-"));
     try {
       const record = join(directory, "candidate.env");
-      writeFileSync(record, releaseRecord("b".repeat(40), "245_intent_where_author_worked.sql", "candidate"));
+      writeFileSync(record, releaseRecord("b".repeat(40), candidateHead, "candidate"));
       // Execute actual common.sh identity checks with synthetic local image
       // inspection and public Caddyfile hash. No Docker daemon is contacted.
       const script = `source "$1"
@@ -151,6 +153,7 @@ validate_release_images "$2"
     const candidateSha = "b".repeat(40), oldSha = "6b321e3477aadf89f2b7b7727898f296a5a66fbd";
     try {
       for (const path of [bin, ops, releaseStore]) mkdirSync(path, { recursive: true });
+      copySourceMigrationFixture(root, directory);
       writeFileSync(join(directory, "package.json"), "{}\n");
       writeFileSync(join(staging, "compose.yaml"), "services: {}\n");
       for (const name of ["deploy.sh", "backup.sh", "common.sh"]) {
@@ -175,7 +178,7 @@ validate_release_images "$2"
       }
       writeFileSync(join(bin, "preflight.sh"), `#!/usr/bin/env bash\nset -Eeuo pipefail\nsource "$(cd -- "$(dirname -- "${"${BASH_SOURCE[0]}"}")" && pwd -P)/common.sh"\nrequire_files\n`);
       chmodSync(join(bin, "preflight.sh"), 0o755);
-      writeFileSync(candidate, releaseRecord(candidateSha, "245_intent_where_author_worked.sql", "candidate"));
+      writeFileSync(candidate, releaseRecord(candidateSha, candidateHead, "candidate"));
       writeFileSync(join(releaseStore, "current.env"), releaseRecord(oldSha, "052_v1_controlled_user_enrollment.sql", "old", true));
       writeFileSync(secrets, "POSTGRES_DATABASE=synthetic\n");
       writeFileSync(deployment, "COMPOSE_PROJECT_NAME=bm_qa_release\nBM_MAIL_EGRESS_NETWORK=laila26-staging-mail-egress\n");

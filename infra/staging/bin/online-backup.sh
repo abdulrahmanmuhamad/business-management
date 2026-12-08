@@ -8,6 +8,12 @@ validate_release_images "$RELEASE_FILE"
 test "$(id -u)" = 0 || { echo "Online capture wrapper requires the approved root operator." >&2; exit 1; }
 test -n "${BM_ONLINE_PUBLICATION_ROOT:-}" && test -n "${BM_ONLINE_SIGNING_KEY_FILE:-}" || { echo "Explicit online publication root and signing key are required." >&2; exit 1; }
 test -d "$BM_ONLINE_PUBLICATION_ROOT" && test ! -L "$BM_ONLINE_PUBLICATION_ROOT" || exit 1
+if test -n "${BM_BACKUP_READER_GID:-}"; then
+  [[ "$BM_BACKUP_READER_GID" =~ ^[1-9][0-9]{0,8}$ ]] && test "$BM_BACKUP_READER_GID" != 10001 || { echo "A dedicated reader group distinct from the signing-key group is required." >&2; exit 1; }
+  test "$(stat -c '%u:%g:%a' "$BM_ONLINE_PUBLICATION_ROOT")" = "10001:$BM_BACKUP_READER_GID:2750" || { echo "Reader publication root must be owner10001, dedicated group, mode2750." >&2; exit 1; }
+else
+  test "$(stat -c '%u:%a' "$BM_ONLINE_PUBLICATION_ROOT")" = 10001:700 || { echo "Private publication root must be owner10001, mode0700." >&2; exit 1; }
+fi
 test -f "$BM_ONLINE_SIGNING_KEY_FILE" && test ! -L "$BM_ONLINE_SIGNING_KEY_FILE" || exit 1
 test "$(stat -c '%U:%g:%a' "$BM_ONLINE_SIGNING_KEY_FILE")" = root:10001:640 || { echo "Online signing key owner/group/mode must be root:10001:640." >&2; exit 1; }
 mkdir -p /run/laila26-online

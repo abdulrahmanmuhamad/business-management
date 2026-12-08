@@ -85,7 +85,7 @@ export async function encryptedProducer({ command, args, output, recipient, env,
  * This publishes locally; acceptance advances only on the independent receiver.
  */
 export async function captureEncryptedOnlineSet({ client, source, recipient, signingKey, configurationRoot,
-  runtimeIdentityFile, evidenceRoot, publicationRoot, scratchRoot, env, signal, encrypt = encryptedProducer,
+  runtimeIdentityFile, evidenceRoot, publicationRoot, scratchRoot, env, signal, readOnlyGroupId, encrypt = encryptedProducer,
   copyObject = copySnapshotObject, requireTmpfs = true }) {
   if (!/^[a-f0-9]{40}$/u.test(source) || !/^age1[a-z0-9]{58}$/u.test(recipient)) throw new Error("ONLINE_CAPTURE_IDENTITY_REQUIRED");
   if (requireTmpfs && (process.platform !== "linux" || Number((await statfs(scratchRoot)).type) !== 0x01021994)) throw new Error("PRIVATE_TMPFS_REQUIRED");
@@ -141,7 +141,7 @@ export async function captureEncryptedOnlineSet({ client, source, recipient, sig
     await jsonArtifact("binding-manifest.json.age", { format: "bm-online-binding-v1", id, source, boundary: canonicalBoundary,
       configurationSha256: before, artifacts, excludesSelf: true });
     if (signal?.aborted) throw new Error("CAPTURE_DEADLINE_EXCEEDED");
-    const envelope = await publishSealedSet({ sealedDirectory: sealed, finalRoot: publicationRoot, signingKey,
+    const envelope = await publishSealedSet({ sealedDirectory: sealed, finalRoot: publicationRoot, signingKey, readOnlyGroupId,
       metadata: { id, source, boundary: canonicalBoundary, configurationSha256: before, writersPaused: false, producersComplete: true, controlPlaneStable: true } });
     published = true; return { id: envelope.id, boundary: envelope.boundary, source, artifacts: envelope.artifacts.length, offhostVerified: false };
   } finally {

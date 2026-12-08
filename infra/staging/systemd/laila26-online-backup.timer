@@ -1,8 +1,8 @@
 [Unit]
-Description=Business Management online capture every ten minutes
+Description=Business Management online capture every five minutes
 
 [Timer]
-OnCalendar=*-*-* *:00/10:00
+OnCalendar=*-*-* *:00/5:00
 AccuracySec=1s
 Persistent=true
 Unit=laila26-online-backup.service

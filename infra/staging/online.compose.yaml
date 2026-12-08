@@ -8,6 +8,7 @@ services:
       POSTGRES_ADMIN_DATABASE_URL: ${POSTGRES_ADMIN_DATABASE_URL:?set POSTGRES_ADMIN_DATABASE_URL}
       BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:?set BACKUP_AGE_RECIPIENT}
       BM_RELEASE_SHA: ${BM_RELEASE_SHA:?set BM_RELEASE_SHA}
+      BM_BACKUP_READER_GID: ${BM_BACKUP_READER_GID:-}
     read_only: true
     init: true
     security_opt: ["no-new-privileges:true"]

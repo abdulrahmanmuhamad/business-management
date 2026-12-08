@@ -168,8 +168,11 @@ describe("controlled enrollment OpenAPI contract", () => {
           'get /setup-readiness',
           // OP-04: technical service state, attempt lookup and problem reports.
           'get /platform/status','get /platform/request-traces','get /platform/problem-reports','post /me/problem-reports',
-          // LIC-01 (8 Dec 2026): reviewed license records, retained originals and strict reminder request schemas.
-    // Owner, 6 Dec 2026: live register connection.
+          // LIC-01: only these five reviewed license operations are new; older operations stay protected below.
+          'get /locations/{locationId}/licenses','post /locations/{locationId}/licenses',
+          'get /locations/{locationId}/licenses/{licenseId}','patch /locations/{locationId}/licenses/{licenseId}',
+          'get /locations/{locationId}/licenses/{licenseId}/documents/{documentId}/content',
+          // Owner, 6 Dec 2026: live register connection.
           'get /locations/{locationId}/register-connections','post /locations/{locationId}/register-connections',
           'put /locations/{locationId}/register-connections/{connectionId}','post /locations/{locationId}/register-connections/{connectionId}/pairing-code',
           'post /locations/{locationId}/register-connections/{connectionId}/devices/{deviceId}/remove','get /locations/{locationId}/register-sales',

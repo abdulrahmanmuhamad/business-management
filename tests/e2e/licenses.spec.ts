@@ -69,7 +69,7 @@ test('owner reviews a license, keeps renewal instructions and custom reminders, 
     await page.getByRole('button', { name: /Food permit.*00042-AB/u }).click();
     await expect(page.getByLabel('Renewal approach', { exact: true })).toHaveValue('Local unsent instructions');
     await page.getByRole('button', { name: 'Confirm license & reminders', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('This license changed');
+    await expect(page.getByRole('alert').filter({ hasText: 'This license changed' })).toBeVisible();
     await page.getByRole('button', { name: 'Compare saved version', exact: true }).click();
     await expect(page.getByText('Someone saved changes while you were editing. Your entries have not been overwritten.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Keep my entries', exact: true })).toHaveCount(0);

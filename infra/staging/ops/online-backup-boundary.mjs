@@ -11,10 +11,12 @@ const beneath = (root, path) => { const child = relative(root, path); return chi
  * publication before advancing freshness. Application files must remain immutable;
  * file GC and control-plane/config changes must be excluded by the approved operator policy.
  */
-export async function captureOnlineBoundary({ client, dumpSnapshot, copyObject, maximumReferences = 100_000 }) {
+export async function captureOnlineBoundary({ client, dumpSnapshot, copyObject, maximumReferences = 100_000, signal }) {
   if (!Number.isSafeInteger(maximumReferences) || maximumReferences < 1 || maximumReferences > 100_000) throw new Error("REFERENCE_LIMIT_INVALID");
+  const checkDeadline = () => { if (signal?.aborted) throw new Error("CAPTURE_DEADLINE_EXCEEDED"); };
   let started = false;
   try {
+    checkDeadline();
     // Read the database clock BEFORE BEGIN so the boundary is a conservative lower bound.
     const boundary = (await client.query("SELECT clock_timestamp()::text AS boundary")).rows[0].boundary;
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); started = true;
@@ -22,9 +24,14 @@ export async function captureOnlineBoundary({ client, dumpSnapshot, copyObject, 
     await client.query("SET LOCAL row_security = off");
     const snapshot = (await client.query("SELECT pg_export_snapshot() AS snapshot")).rows[0].snapshot;
     if (!/^[0-9A-F]+-[0-9A-F]+-[0-9]+$/u.test(snapshot)) throw new Error("SNAPSHOT_INVALID");
-    const result = await client.query(`SELECT storage_provider AS provider, storage_key AS key,
-      byte_size::text AS bytes, checksum_sha256 AS sha256
-      FROM bm.evidence_object_versions ORDER BY storage_provider, storage_key LIMIT $1`, [maximumReferences + 1]);
+    // Documents (migration 148) share the private store but have independent
+    // authoritative object rows. Omitting them yields an incomplete recovery set.
+    const documentsPresent = (await client.query("SELECT to_regclass('bm.document_objects') IS NOT NULL AS present")).rows[0]?.present === true;
+    const result = await client.query(`SELECT provider,key,bytes,sha256 FROM (
+      SELECT storage_provider AS provider, storage_key AS key, byte_size::text AS bytes, checksum_sha256 AS sha256
+      FROM bm.evidence_object_versions
+      ${documentsPresent ? "UNION SELECT 'local-private' AS provider, storage_key AS key, byte_size::text AS bytes, checksum_sha256 AS sha256 FROM bm.document_objects" : ""}
+      ) objects ORDER BY provider,key LIMIT $1`, [maximumReferences + 1]);
     if (result.rows.length > maximumReferences) throw new Error("REFERENCE_LIMIT_EXCEEDED");
     const keys = new Set();
     for (const item of result.rows) {
@@ -33,14 +40,19 @@ export async function captureOnlineBoundary({ client, dumpSnapshot, copyObject, 
     }
     // The exported snapshot remains alive until BOTH dump and all referenced files finish.
     // Sequential execution also avoids orphan child jobs on an early reference-copy failure.
+    checkDeadline();
     const database = await dumpSnapshot(snapshot);
+    checkDeadline();
     if (!Number.isSafeInteger(database?.bytes) || database.bytes < 1 || !/^[a-f0-9]{64}$/u.test(database.sha256)) throw new Error("DUMP_RECEIPT_INVALID");
     const files = [];
     for (const item of result.rows) {
+      checkDeadline();
       const copied = await copyObject(item);
+      checkDeadline();
       if (!copied || Object.keys(item).some(key => copied[key] !== item[key])) throw new Error("COPY_RECEIPT_INVALID");
       files.push(copied);
     }
+    checkDeadline();
     await client.query("COMMIT"); started = false;
     return { format: "bm-online-boundary-v1", boundary, writersPaused: false, database, files,
       snapshotReferenceCount: files.length, freshnessEstablished: false };
@@ -59,7 +71,9 @@ function validateReference(item) {
  * Destination is caller-owned private scratch (tmpfs for any real data), then encrypted.
  * On failure a partial scratch object may remain for diagnosis, but is never published.
  */
-export async function copySnapshotObject(sourceRoot, destinationRoot, item) {
+export async function copySnapshotObject(sourceRoot, destinationRoot, item, { signal } = {}) {
+  const checkDeadline = () => { if (signal?.aborted) throw new Error("CAPTURE_DEADLINE_EXCEEDED"); };
+  checkDeadline();
   validateReference(item);
   const source = await realpath(sourceRoot), destination = await realpath(destinationRoot);
   const input = resolve(source, item.key), output = resolve(destination, item.key);
@@ -70,9 +84,11 @@ export async function copySnapshotObject(sourceRoot, destinationRoot, item) {
     current = resolve(current, component);
     if (!(await lstat(current)).isDirectory() || (await lstat(current)).isSymbolicLink()) throw new Error("UNSAFE_SOURCE_DIRECTORY");
   }
+  checkDeadline();
   await mkdir(dirname(output), { recursive: true, mode: 0o700 });
   if (!(await realpath(dirname(output))).startsWith(destination + sep)) throw new Error("UNSAFE_DESTINATION_DIRECTORY");
   if (!(await lstat(input)).isFile() || (await lstat(input)).isSymbolicLink()) throw new Error("UNSAFE_SOURCE_OBJECT");
+  checkDeadline();
   const inputHandle = await open(input, constants.O_RDONLY | constants.O_NOFOLLOW);
   let outputHandle;
   try {
@@ -80,11 +96,13 @@ export async function copySnapshotObject(sourceRoot, destinationRoot, item) {
     if (!before.isFile() || BigInt(before.size) !== BigInt(item.bytes)) throw new Error("OBJECT_SIZE_MISMATCH");
     outputHandle = await open(output, "wx", 0o600);
     const hash = createHash("sha256"); let bytes = 0n;
-    for await (const chunk of inputHandle.createReadStream({ autoClose: false })) {
+    for await (const chunk of inputHandle.createReadStream({ autoClose: false, signal })) {
+      checkDeadline();
       bytes += BigInt(chunk.length); if (bytes > BigInt(item.bytes)) throw new Error("OBJECT_CHANGED");
       hash.update(chunk); let offset = 0;
-      while (offset < chunk.length) { const { bytesWritten } = await outputHandle.write(chunk, offset); if (bytesWritten < 1) throw new Error("WRITE_STALLED"); offset += bytesWritten; }
+      while (offset < chunk.length) { checkDeadline(); const { bytesWritten } = await outputHandle.write(chunk, offset); if (bytesWritten < 1) throw new Error("WRITE_STALLED"); offset += bytesWritten; }
     }
+    checkDeadline();
     const after = await inputHandle.stat();
     if (bytes !== BigInt(item.bytes) || hash.digest("hex") !== item.sha256 || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ino !== after.ino) throw new Error("OBJECT_INTEGRITY_MISMATCH");
     await outputHandle.sync();

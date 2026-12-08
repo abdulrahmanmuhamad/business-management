@@ -98,6 +98,14 @@ jobs:
       - name: Validate synthetic CI configuration
         id: environment
         run: pnpm env:check
+      - name: Prove runtime role audit on isolated PostgreSQL
+        id: runtime_role_audit
+        env:
+          BM_ROLE_AUDIT_TEST_DATABASE_URL: postgresql://bm_local_admin:bm_ci_admin_synthetic@127.0.0.1:55432/postgres
+          BM_ROLE_AUDIT_ISOLATED_ACK: isolated-synthetic-cluster
+        # Must precede local role initialization: the probe requires an empty
+        # disposable cluster and rolls every catalog mutation back.
+        run: node tests/recovery/runtime-role-audit-probe.mjs
       - name: Initialize isolated PostgreSQL roles (idempotent replay)
         id: postgres_roles
         env:

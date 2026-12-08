@@ -1,4 +1,5 @@
-import { readdir } from "node:fs/promises";
+import { lstat, readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import type { PlatformHealth } from "@bm/database";
 
 /**
@@ -27,12 +28,12 @@ export function configurationLines(env: Readonly<Record<string, string | undefin
   const set = (name: string) => (env[name] ?? "").trim() !== "";
   const mail = env.AUTH_MAIL_MODE ?? "";
   return [
-    { id: "mail", label: "Sign-in and notice email", state: mail === "" ? "unknown" : mail === "capture" ? "unconfigured" : "healthy",
-      detail: mail === "capture" ? "Capture mode: messages are not delivered (development/test)." : mail === "" ? "Mail mode not visible to this process." : `Mode ${mail}; delivery itself is checked per message (Delivery status).` },
-    { id: "external", label: "External notifications (push/email fallback)", state: env.NOTIFICATION_EXTERNAL_ENABLED === "true" ? "healthy" : "unconfigured",
-      detail: env.NOTIFICATION_EXTERNAL_ENABLED === "true" ? "Enabled." : "Switched off; in-app notices only." },
-    { id: "ocr", label: "PNC photo reading", state: set("PNC_OCR_PYTHON") ? "healthy" : "unconfigured",
-      detail: set("PNC_OCR_PYTHON") ? "Reader configured." : "Not configured; PNC totals are typed by hand." }
+    { id: "mail", label: "Sign-in and notice email", state: mail === "capture" ? "unconfigured" : "unknown",
+      detail: mail === "capture" ? "Capture mode: messages are not delivered (development/test)." : mail === "external" ? "External mail configured; successful delivery has not been measured here. Check message delivery status." : "Mail configuration or delivery health is unknown." },
+    { id: "external", label: "External notifications (push/email fallback)", state: env.NOTIFICATION_EXTERNAL_ENABLED === "true" ? "unknown" : "unconfigured",
+      detail: env.NOTIFICATION_EXTERNAL_ENABLED === "true" ? "Enabled; provider delivery has not been measured here." : "Switched off; in-app notices only." },
+    { id: "ocr", label: "PNC photo reading", state: set("PNC_OCR_PYTHON") ? "unknown" : "unconfigured",
+      detail: set("PNC_OCR_PYTHON") ? "Reader configured; successful photo processing has not been measured here." : "Not configured; PNC totals are typed by hand." }
   ];
 }
 
@@ -47,12 +48,27 @@ export async function backupLine(directory: string | undefined, now = Date.now()
   try {
     const names = (await readdir(directory)).filter(name => /^\d{8}T\d{6}Z-[0-9a-f]{12}\.verified$/u.test(name)).sort();
     const newest = names.at(-1);
-    if (newest === undefined) return { id: "backup", label: "Latest accepted backup", state: "degraded", detail: "No verified backup set." };
+    if (newest === undefined) return { id: "backup", label: "Latest accepted backup", state: "degraded", detail: "No verified backup receipt." };
+    const path = join(directory, newest), info = await lstat(path);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 16_384)
+      return { id: "backup", label: "Latest accepted backup", state: "degraded", detail: "Backup receipt is not a bounded regular file." };
+    const receipt = JSON.parse(await readFile(path, "utf8")) as { format?: unknown; backup_set?: unknown; verified_at?: unknown; artifacts?: unknown };
     const stamp = newest.slice(0, 16), at = Date.parse(`${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(9, 11)}:${stamp.slice(11, 13)}:${stamp.slice(13, 15)}Z`);
-    const age = Math.max(0, Math.floor((now - at) / 1000));
-    // The accepted target is RPO <= 15 minutes; a same-host set is not off-host recovery.
-    return { id: "backup", label: "Latest accepted backup", state: age <= 900 ? "healthy" : "degraded",
-      detail: `${newest.replace(/\.verified$/u, "")}, ${minutes(age)} old (target 15 min). Off-host status is shown by the recovery report, not here.` };
+    const verified = typeof receipt.verified_at === "string" ? Date.parse(receipt.verified_at) : Number.NaN;
+    const artifactNames = ["database.dump.age", "manifest.json.age", "private-evidence.tar.gz.age"];
+    const validArtifacts = Array.isArray(receipt.artifacts) && receipt.artifacts.length === 3 && receipt.artifacts.every((artifact: unknown, index: number) => {
+      if (typeof artifact !== "object" || artifact === null) return false;
+      const item = artifact as Record<string, unknown>;
+      return item.name === artifactNames[index] && typeof item.bytes === "number" && Number.isSafeInteger(item.bytes) && item.bytes > 0 && typeof item.sha256 === "string" && /^[0-9a-f]{64}$/u.test(item.sha256);
+    });
+    if (!Number.isFinite(now) || !Number.isFinite(at) || at > now || verified < at || verified > now || !Number.isFinite(verified) ||
+        new Date(at).toISOString().replace(/[-:]/gu, "").replace(".000", "") !== stamp ||
+        receipt.format !== "bm-backup-verified-v2" || receipt.backup_set !== newest.replace(/\.verified$/u, "") || !validArtifacts)
+      return { id: "backup", label: "Latest accepted backup", state: "degraded", detail: "Backup receipt identity, contents or clock is invalid." };
+    const age = (now - at) / 1000;
+    // A local receipt is an operator attestation, not a fresh byte check or off-host proof.
+    return { id: "backup", label: "Latest accepted backup", state: age <= 900 ? "unknown" : "degraded",
+      detail: `${newest.replace(/\.verified$/u, "")}, ${minutes(Math.floor(age))} old (target 15 min). Local verification receipt only; current artifact integrity and off-host recovery are not measured here.` };
   } catch {
     return { id: "backup", label: "Latest accepted backup", state: "unknown", detail: "Backup receipts could not be read." };
   }

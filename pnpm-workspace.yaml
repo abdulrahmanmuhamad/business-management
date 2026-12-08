@@ -19,6 +19,9 @@ patchedDependencies:
 
 # Security fixes inside the same major line for packages we do not depend on directly (audit SEC-01, 22 Nov 2026).
 overrides:
+  # Dec 8 release review: remove the archive-extraction advisory from ExcelJS's
+  # transitive dependency without changing its workbook API or parent version.
+  'exceljs>unzipper': 0.12.4
   zod: 4.6.7
   source-map-js: 1.2.4
   fast-uri: 3.1.9

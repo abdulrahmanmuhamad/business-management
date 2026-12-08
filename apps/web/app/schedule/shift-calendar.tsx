@@ -88,11 +88,11 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
   // FX-06: the chosen spot, the person picked for it and the day's people-needed change are kept per location in this app
   // session until saved (a saved draft or need clears them; a refresh that matches them forgets them); Discard puts back what
   // is saved.
-  const savedSpot = { selected, choice: slot ? slot.spot.draft?.employee_location_assignment_id ?? slot.spot.published?.employee_location_assignment_id ?? '' : '',
+  const savedSpot = { anchor, view, selected, choice: slot ? slot.spot.draft?.employee_location_assignment_id ?? slot.spot.published?.employee_location_assignment_id ?? '' : '',
     needed: slot ? String(slot.shift.staff_needed) : '', needReason: slot ? slot.shift.override_reason ?? '' : '' };
   const keptSpot = useKeptState({ kind: 'schedule.spot', path: endpoint, label: 'Schedule spot', ready: data !== null && canEdit,
-    value: { selected, choice: selected ? choice : '', needed: selected ? needed : '', needReason: selected ? needReason : '' }, initial: savedSpot,
-    restore: (value) => { setSelected(value.selected); setChoice(value.choice); setNeeded(value.needed); setNeedReason(value.needReason); } });
+    value: { anchor, view, selected, choice: selected ? choice : '', needed: selected ? needed : '', needReason: selected ? needReason : '' }, initial: savedSpot,
+    restore: (value) => { setAnchor(value.anchor); setView(value.view); setSelected(value.selected); setChoice(value.choice); setNeeded(value.needed); setNeedReason(value.needReason); } });
 
   function choose(next: Selection) {
     setSelected(next);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useToast } from "../toast";
 import { KeptForm, forgetKept, formScopeKey, unsavedForms } from "../form-session";
 import { locationLocalDateTimeToInstant } from "../../lib/location-local-time";
@@ -59,10 +59,18 @@ export function ClockPanel({ controls }: { readonly controls: WorkClockControls 
   const { now, clock, shifts, coverage, loaded, busy, error } = controls;
   // FX-06: an unsaved start-time edit reopens with its typing when the person comes back.
   const keptStart = (kind: string, locationId: string) => unsavedForms().some((item) => item.key === formScopeKey(`${kind}:new`, { locationId }));
-  const [editing, setEditing] = useState(() => (clock !== null && keptStart("clock.start-change", clock.location_id))
-    || (clock === null && keptStart("clock.start-earlier", clockableShift(shifts, now)?.locationId ?? "")));
+  const [editing, setEditing] = useState(false);
   const [extras, setExtras] = useState<readonly ExtraTime[]>([]);
   const target = clockableShift(shifts, now);
+  // FX-06: once the clock and shifts are known, an unsaved start-time edit reopens with its typing (the panel mounts before
+  // they load, so this cannot be decided at mount).
+  const reopened = useRef(false);
+  useEffect(() => {
+    if (!loaded || reopened.current) return;
+    reopened.current = true;
+    const kept = clock !== null ? keptStart("clock.start-change", clock.location_id) : keptStart("clock.start-earlier", target?.locationId ?? coverage.find((item) => Date.parse(item.startsAt) <= now && now < Date.parse(item.endsAt))?.locationId ?? "");
+    if (kept) queueMicrotask(() => setEditing(true));
+  }, [loaded, clock, target, coverage, now]);
   const runningCoverage = coverage.find((item) => Date.parse(item.startsAt) <= now && now < Date.parse(item.endsAt)) ?? null;
   const upcoming = shifts.find((shift) => !shift.recorded && Date.parse(shift.startsAt) - EARLY_CLOCK_IN_MS > now) ?? null;
   const tz = clock ? controls.timezoneOf(clock.location_id) : target?.timezone ?? upcoming?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;

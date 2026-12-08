@@ -255,3 +255,11 @@ Installing the helper is a root action on the host and stays with the owner.
 - Discard, Cancel, a confirmed save and a business switch end the scope's generation: a delayed restore or draft reply from
   before never brings values back.
 - Dialogs keep typing on Close/Escape; explicit Cancel or "Discard it" discards. Nothing is autosaved by this change.
+
+## D-UX-33 (8 Dec 2026): online drafts are written and removed in order; Discard returns the first values
+- Per draft scope, a draft write, its cleanup and the next write go to the server one after another; the acknowledged
+  revision is kept per scope. Removing a draft uses the exact revision this tab saw, so it never deletes a newer one.
+- A Discard, confirmed save or business switch while a draft write is pending removes what that write committed.
+- "First values" (what Discard puts back) are what the form showed when the person started on it; typing that arrived
+  before the form was listening is kept, and the page's own defaults are its first values.
+- No new service, schema or dependency; no autosave of business entries.

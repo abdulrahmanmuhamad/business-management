@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation';
 import type { FuelInvoiceLine, FuelInvoicePage } from '@bm/database';
 import { apiGet, apiSend, intentFor, idempotencyKey, type ApiRecord } from '../../module-client-utils';
-import { KeptNotice, useKeptState } from '../../form-session';
+import { KeptNotice, discardAllUnsaved, useKeptState, useLeaveGuard } from '../../form-session';
 import { useToast } from '../../toast';
 import { useConfirm } from '../../confirm-dialog';
 import { PhotoViewer, type ViewerItem } from '../../photo-viewer';
@@ -86,6 +86,7 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
   readonly onChanged: () => Promise<void>; readonly onSaved: (page: FuelInvoicePage) => void;
 }) {
   const router = useRouter(), toast = useToast(), confirm = useConfirm();
+  const leave = useLeaveGuard();
   const invoice = page.invoice, read = invoice?.read ?? null;
   const [start] = useState(() => ({ supplier: invoice?.supplier ?? '', number: invoice?.invoice_number ?? '', due: invoice?.due_date ?? '',
     rows: startRows(page), note: invoice?.note ?? '' }));
@@ -306,7 +307,12 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
         <div className="fuel-inv__actions">
           {invoice?.cost_state === 'saved' && invoice.saved_at && <span className="fuel-inv__saved">Saved by {invoice.saved_by} · {stamp(invoice.saved_at)}</span>}
           <button type="button" className="fuel-inv__button fuel-inv__button--secondary" disabled={busy}
-            onClick={() => { if (window.history.length > 1) router.back(); else router.push(fuelHref); }}>Later</button>
+            onClick={() => { void leave(fuelHref, { canKeep: false }).then((choice) => {
+              // FX-06: Fuel is another page load, so unsaved typing cannot travel with it: Stay, or Discard and go.
+              if (choice === 'stay') return;
+              if (choice === 'discard') discardAllUnsaved();
+              if (window.history.length > 1) router.back(); else router.push(fuelHref);
+            }); }}>Later</button>
           {page.can_manage && !locked && <button type="submit" className="fuel-inv__button" disabled={busy}>Save invoice cost</button>}
         </div>
       </section>

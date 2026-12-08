@@ -35,7 +35,8 @@ Common baseline facts (apply to every row unless stated):
 | Business switch | shell account menu | Select value | `POST /api/v1/session/tenant` | — (session update) | Full-document reload | Active membership recheck | `fe01-shell.spec.ts`, `navigation.spec.ts` |
 | Location Apply (shell) | shell | Select value | URL `?location=` | — | Navigation | Server re-resolves selection per request | `navigation.spec.ts` |
 
-**Rows added 8 Dec 2026 (FX-06 closure; previously omitted editable subforms).** Protection for each is in `form-protection.md`
+**Rows added 8 Dec 2026 (FX-06 closure; previously omitted editable subforms).** Every form registered by the shared
+hook carries `data-kept-form="<kind>"` in the page (FX-06 final), so a page's kept forms can be listed in the browser. Protection for each is in `form-protection.md`
 ("FX-06 closure, per subform").
 
 | Form / flow | Route (page) | State and leave paths | Canonical writer (HTTP) |

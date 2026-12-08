@@ -79,57 +79,101 @@ coverage and is withdrawn.
   forgets itself when a refresh makes it equal to what is saved.
 - **Grouped checkboxes** sharing a name are kept one by one (`name=value`), so a group of choices restores exactly.
 - **Support sessions** keep nothing (enforced inside `useFormSession` and `useKeptState`, D-UX-31).
+- **Online drafts in order (FX-06 final, 8 Dec).** Each draft scope has one queue: a draft PUT, its cleanup and the next PUT
+  reach the server strictly in order, and the revision the server last acknowledged is kept per scope (not per mount). A
+  Discard, a confirmed save or a business switch while the first PUT is still pending removes exactly what that PUT
+  committed (by its revision), never a newer draft; an old answer never marks newer typing as saved; leaving the module and
+  coming back no longer resets the revision (which caused a false "changed in another tab" conflict).
+- **First values (what Discard puts back)** are taken when the person starts on the form (pointer, key or focus, once per
+  start) and kept per scope across remounts; if typing reached the form before its listeners were attached, the page's own
+  defaults are used and that typing is kept.
+- **Late-filling forms:** for 5 s after mounting, restored values are placed again as the page fills the form by itself
+  (select options arriving, a choice revealing fields); a select is never blanked by a value it has no option for.
+- **Discard on controlled inputs:** after `reset()`, every first value is written again with its events, including selects
+  and boxes `reset()` already shows as before; disabled controls are left untouched; a choice the page offers only while it
+  is current (a time-zone list built around the current zone) is reached through a stand-in option that is removed once the
+  page renders its own.
+- `data-kept-form="<kind>"` marks every form registered by the shared hook (absent under a support session); the sweep
+  spec uses it to find every kept form on a page.
 - FX-07 preparation, idempotency keys and "Saves to check" are unchanged.
 
-### Per subform
-Scope is always the business (the kept map is cleared on a business switch) plus what is listed. "Close" = ordinary close/Escape/Back.
+### Per subform (final review, 8 Dec 2026)
+Scope always includes the business (kept typing is cleared on a business switch). "Kept" = in this app session (memory),
+not saved; online drafts only where the row says so. Specs are in `tests/e2e/`; "sweep · <page>" is
+`fx06-sweep.spec.ts › sweep: every kept form on <page> …`, which fills every named, enabled field of every kept form on that
+page, moves to another location and back, requires every value back exactly, then Discards and requires the first values
+back with no request sent.
 
-| Subform | Scope | Retained | Close / leave | Discard / Cancel | Cleared by | Never kept | Test |
+| Subform | Scope | Retained | Close / leave | Discard / Cancel | Cleared by | Never kept | Browser proof |
 |---|---|---|---|---|---|---|---|
-| Fuel table edits | location + product + month | edit mode, every typed cell (blank vs 0 kept as typed) | kept; leave guard asks | KeptNotice Discard: saved values, edit off, no request; Cancel: same | confirmed save of that product/month only | — | `fx06-closure` A/B, C/D |
-| Fuel month explanation | location + product + month | text | kept | Discard: saved text | confirmed save, unless newer typing | — | `fx06-closure` A/B, C/D, G |
-| Fuel start change | location | date, openings | kept; editor reopens | Cancel | own confirmed save | — | `fuel-ledger`, `fx06-closure` F |
-| Operations cancellation reason (Safe Drop / Payout) | location + record | reason | kept | dialog Cancel | own confirmed save | — | covered by `form-sessions` family; source review |
-| My entries cancellation reason | location + record | reason | kept | Cancel | own confirmed save | — | source review |
-| Lottery scratch closings grid | location + business day | every typed closing (per pack) | kept; guard asks | Discard clears drafts | confirmed "Save N closings" (no autosave) | — | source review (lottery e2e regression run) |
-| Lottery pack dialogs (add/replace/remove/fix) | location + day + action + pack | mode, cell, last ticket, game, book, value, opening, direction, closing, reason | Close/Escape keep (reopening the same action brings it back) | Cancel discards | confirmed save | — | source review |
-| Fuel invoice cost | location + delivery record | supplier, number, due date, all lines (fuel + tax rows), note | kept; refresh (photo read) never overwrites | Discard: values as loaded | confirmed save | photos (uploads) | source review (`fuel-invoice` e2e regression run) |
-| Clock: extra-time reason | location + extra period | reason | kept while shown; guard asks | Cancel | own confirmed save | — | source review |
-| Clock: change start / start earlier | location | start time; editor reopens | kept | Cancel | own confirmed save | — | source review |
-| Shift pattern screen | location | effective date, day pattern choice, editor open, all rows (name, times, people, duties), one-day staffing date/count/reason/shift | kept (late reload never overwrites) | Cancel / Discard | confirmed pattern save | — | source review |
-| Guests: add | location | first, last, email, rate, from, to, days off, hours mode, same/each hours | Back keeps; page reopens Add | Discard | guest added | — | `fx06-closure` H |
-| Guests: work days | location + guest | end date, picked days | kept | Discard: saved days | confirmed save | — | source review |
-| Admin: category rename | location + category | new name; editor reopens | kept | Cancel | confirmed rename | — | `fx06-closure` H/I |
-| Admin: support invitation configuration | business + administrator | locations, mode, start/end, record types, actions, fields, note | kept for the same administrator | — | confirmed invitation | the private link | source review |
-| Admin: location assignment, presets | location (+ member) | role, status, dates, member choice; preset choices | kept | — | own confirmed save | — | source review |
-| People dialog (membership, assignment, preset, grant) | location + member | named fields incl. each action checkbox | Close/Escape keep | "Refresh current access" discards them (an explicit request for the authoritative state) | committed reviewed save of that form | — | `fe04-owner` (refresh shows server state) |
-| Settings: EBT / Lottery proposal | location + module | proposed on/off, version | kept; not saved by itself | Discard | confirmed save | — | `fx06-closure` H/I |
-| Vendors form | business + vendor (or new name) | name, chosen locations | Close/Escape keep | Discard | confirmed save | — | `fx06-closure` H/I |
-| Documents: new folder / rename / who can see | area (location or company) + folder/item | name, visibility | Escape / tap outside keep | Cancel discards | confirmed save | file contents, upload tokens (upload sheet excluded) | `fx06-closure` H/I |
-| Accountants: invitation / access change | business (+ accountant) | email, entities, locations, areas, pay-rate switch, end date | kept | Cancel | confirmed save | the private link | source review |
-| QuickBooks account matching | location | account matches, entry per day/month, auto-send | kept | Discard | confirmed save | — | source review |
-| POS setup (till, alert, registers) and fuel names | location | all values | kept | Discard | confirmed save | — | source review |
-| PNC safe setup | location | site, serial, cashier links, added name | kept | Discard | confirmed save | — | source review |
-| Schedule calendar spot panel | location | chosen spot, person, people needed, reason | kept | Discard | saved draft/need, or a refresh that matches | — | source review |
-| Month reopen dialog | business | month, location, reason, managers | kept | Cancel | reopened | passkey | source review |
-| Owner reversal reason | business + entry | reason | kept | Cancel | reversed | — | source review |
-| Account display name | user | name | kept; guard asks | Discard | saved | passkeys | `fx06-closure` (guard) |
-| Report a problem | user | note, include switch | Escape keeps | Cancel | sent | — | source review |
+| Safe Drop, Payout (new) | location + day | allowlisted fields; online draft | kept; guard asks | Discard (online draft removed in order) | confirmed save of that form | photos | `form-sessions` › unsent entries…; `draft-recovery` (3); `fx06-drafts` (all 7); sweep · Operations · cash |
+| Corrections (Operations) | location + record | named fields | kept | Discard | own save | photos | **No dedicated browser proof yet** (same shared form as the cancellation reason in `fx06-forms` › Operations and My entries) |
+| Cancellation reason (Operations, My entries) | location + record | reason | Close keeps | Discard | own confirmed cancellation | — | `fx06-forms` › Operations and My entries: a cancellation reason is kept per record… |
+| Cash: pickup | location | amount, part/full, note; online draft | Escape keeps | Discard | saved pickup | — | `cash-recovery` › an unsent pickup is kept… |
+| Cash: starting balance | location | date, amounts, reason | kept; guard | Discard | save | — | `cash-recovery` › a controlled form…; sweep · Cash |
+| Cash: undo reason | movement | reason | Escape keeps | Discard (Undo disabled) | confirmed undo | — | `fx06-forms` › Cash: an undo reason survives closing the sheet… |
+| Transfers | place money leaves | amount, date, note (from/to fall back to defaults: generated names) | Escape keeps | Discard | save | — | sweep · Transfers |
+| Lottery day totals | location + day | five amounts | kept; guard | Discard (enabled 8 Dec) | save | photos | sweep · Operations · lottery |
+| Lottery scratch closings | location + day | each typed closing | kept (explicit Save; nothing sent as typed) | Discard | "Save N closings" | — | `fx06-forms` › Lottery: scratch closings… |
+| Lottery pack dialogs | location + day + action + pack | action, cell, numbers, game, book, value, direction, reason | Close/Escape keep | Cancel | save | — | `fx06-forms` › Lottery: … pack dialogs keep every field… |
+| Fuel start / start change / day | location (+ day) | named fields | kept; editor reopens | Cancel / Discard | own save | photos | `fuel-ledger` (start change); `fx06-closure` (F); sweep · Operations · fuel |
+| Fuel table edits | location + product + month | edit mode, cells | kept; guard | Discard / Cancel | save of that scope; cells typed during the save or its refresh stay | — | `fx06-closure` › A/B…, C/D…; `fx06-final` › fuel table: typing during a pending save… |
+| Fuel month explanation | location + product + month | text | kept | Discard | save, unless newer typing | — | `fx06-closure` › A/B, C/D, a save clears only its own form… |
+| Fuel invoice cost | location + delivery | supplier, number, due date, all lines incl. added tax rows, note | Later and links ask (another page load: Stay keeps) | Discard and leave | save | photos | `fx06-forms` › Fuel invoice cost: Later and menu links ask first… |
+| EBT shift amounts, PNC typed total | location + shift / receipt | amount | kept | Cancel | save | photos | **No browser proof yet** (needs a shift with an EBT entry / a read receipt) |
+| POS fix | location + report | every number, short/over choice, grade lines, note | kept per report | Discard (read values back, selects included) | save | — | `fx06-forms` › POS fix form: numbers, grade lines and note are kept… |
+| POS setup, fuel names | location | till, registers, alert; name→fuel matches | kept | Discard | the matching Save | — | `fx06-forms` › POS setup and PNC safe setup…; POS fix test (fuel names part) |
+| PNC safe setup | location | site, serial, links, added name | kept | Discard | save | — | `fx06-forms` › POS setup and PNC safe setup… |
+| Hours: manager unscheduled entry | location | named fields | kept; guard | Discard | own save | — | sweep · Hours (owner) · work requests |
+| Hours: own and manager time entries, own extra hours, corrections, review decisions, cancellations, force clock-out | location (+ record) | named fields | kept; guard | Discard | own save | — | **No browser proof yet** (need assignments / records on screen) |
+| Hours settings | location | named fields | Close keeps | Discard | save | — | `fx-remaining` › FX-06: Hours settings typing… |
+| Clock: start earlier / change start | person's clock (location of the shift) | start time; editor reopens after data loads | kept; guard | Cancel | clock in / save | — | `fx06-forms` › Clock: … |
+| Clock: extra-time reason | person + period | reason | guard asks | Cancel (default reason back) | sent | — | `fx06-forms` › Clock: … |
+| Shift pattern screen | location | date, day pattern, rows, duties, one-day staffing | kept | Discard / Cancel | save | — | `fx06-forms` › Shift pattern… |
+| Schedule spot panel | location | week shown, spot, person, people needed, reason | kept | Discard | saved draft / need | — | `fx06-forms` › Schedule spot panel… |
+| Schedule setup forms (template, removal reason) | location | named fields | kept | Discard | save | — | **No browser proof yet** (template is the legacy builder, hidden once a pattern exists; removal needs a published shift) |
+| Guests: add (incl. per-day hours) | location | identity, period, chosen days, hours mode and per-day times, rate | Back keeps | Discard | guest added | — | `fx06-closure` › newly protected forms…; `fx06-forms` › Guests: per-day hours… |
+| Guests: work days | location + guest | end date, picked days | kept | Discard | save | — | `fx06-forms` › Guests: … work-day edits… |
+| Team pay dialogs, advances, allocations, repayments | location (+ person, period) | named fields (private, memory only) | closing the dialog discards (stated in the dialog) | — | save | — | **No browser proof yet** (the sweep did not reach these tabs for the owner fixture) |
+| Operational setup cards (cash settings, entry rules, category, …) | location | named fields | kept | Discard | save | — | sweep · Operational setup; `form-sessions` › setup forms… |
+| Category rename | location + category | name; editor reopens | kept | Cancel | rename | — | `fx06-closure` › newly protected forms… |
+| Locations: create location | business | entity, name, type, time zone, dates | kept | Discard | create | — | sweep · Locations |
+| Legal entities | business | named fields | kept | Discard | save | — | sweep · Legal entities |
+| People page: invitations, memberships, delegation | business | named fields | kept | Discard | save | — | sweep · People |
+| People dialog (membership, assignment, preset, grant) | location + member | named fields, each action box | Close/Escape keep | Discard (own form only); Refresh current access discards | committed reviewed save | — | `fx06-forms` › People dialog…; `fe04-owner` › FE04 conflict… |
+| Location assignment, employee defaults (location-scoped administration) | location + member | member, role, status, dates; preset choice | kept | Discard | save | — | `fx06-forms` › Location assignment and employee defaults… |
+| Support invitation configuration | business + administrator | mode, dates, locations, record types, actions, fields, note | kept for the same administrator | — | invitation created | private link | `fx06-forms` › Support invitation… |
+| Location settings, fuel setup, fuel earnings, register connection | location | named fields | kept; guard | Discard | save | passwords, bank account numbers (unnamed) | `fx-remaining` › FX-06: unsent location settings…; sweep · Location settings |
+| EBT / Lottery proposal | location + module | on/off, version | kept (not saved by itself) | Discard | save | — | `fx06-closure` › newly protected forms… |
+| Vendors | business + vendor | name, chosen locations | Close/Escape keep | Discard | save | — | `fx06-closure` › newly protected forms… |
+| Documents: new folder, rename, who can see | area + item | name, visibility | Escape keeps | Cancel | save | file contents, upload tokens | `fx06-closure` (new folder); `fx06-forms` › Documents: a rename and a "who can see" choice… |
+| Accountants: invitation, access change | business (+ accountant) | email, places, areas, pay-rate switch, end date | guard asks | Cancel | sent / saved | private link | `fx06-forms` › Accountants… |
+| QuickBooks matching | location | account names, entry per day/month, auto-send | kept | Discard | save | — | `fx06-forms` › QuickBooks matching… |
+| Month reopen | business | month, location, reason, managers | guard asks | Cancel | reopened | passkey | `fx06-forms` › Month reopen… |
+| Owner reversal reason | business + entry | reason | kept | Cancel | reversed | — | `fx06-forms` › Owner reversal reason… |
+| Display name | user | name | guard asks | Discard and leave | saved | passkeys | `fx06-closure` › an unsaved display name… |
+| Report a problem | user | note, include switch | Escape keeps | Cancel | sent | — | `fx06-forms` › Report a problem… |
+| Support session (any of the above) | — | nothing | nothing asks | — | — | everything | `bm025b-support-expiry` (R1); `fx06-forms` › Support sessions keep no typing… |
 
-**Excluded on purpose (no typing worth keeping, or must not be kept):**
-- Read-only filters and pickers: accountant picker, weekly comparison, POS report range, lottery month, personal hours location,
-  month checklist, live sales date, EBT history year, daily workspace date, dashboard date, payouts filters, report selection
-  (GET form), discovery search, download "one sheet per location".
-- Lookup-only: find account (administration, existing account), find support administrator, platform reference lookup; the
-  "add existing account" choice right after a lookup.
-- Immediate saves (verified: each change is one PUT with expected version, nothing waits): module switches in Available modules,
-  manager access switches, schedule auto-copy switch.
-- Credentials: owner QuickBooks app keys (Client ID + Client Secret are a credential pair; never kept); passwords, bank account
-  numbers, files and upload tokens everywhere; enrollment OTP. Enrollment names are typed before sign-in, outside the app shell.
-- Unreachable: `operations/lottery-card.tsx` and `my-entries/lottery-history.tsx` are not rendered anywhere.
+**Not kept, with the actual behaviour:**
+- Read-only filters and pickers (nothing is changed by them; they live in the URL or reset on purpose): accountant picker,
+  weekly comparison, POS report range, lottery month, personal hours location, month checklist, live sales date, EBT history
+  year, daily workspace date, dashboard date, payouts filters, report selection (GET form), discovery search, download "one
+  sheet per location".
+- Lookups (the result is fetched again on demand; the typed lookup email itself is kept): find account, find support
+  administrator, platform reference lookup; the "add existing account" choice shown right after a lookup.
+- Immediate saves (each change is one PUT with expected version; nothing waits for a Save button): Available-modules
+  switches, manager access switches, schedule auto-copy switch. (The EBT/Lottery switches on the Settings page wait for
+  Save and ARE kept, above.)
+- Credentials and files: owner QuickBooks app keys (Client ID + Secret, a credential pair), passwords, bank account
+  numbers, files and upload tokens, enrollment one-time codes. Enrollment names are typed before sign-in, outside the app.
+- Unreachable code: `operations/lottery-card.tsx`, `my-entries/lottery-history.tsx`, and the "Authorized Manager Setup"
+  preset inside `administration-client.tsx` (only rendered with `fullAdministration` and no section, which no page does;
+  the People dialog's preset is the reachable one, covered above).
 
 ### What remains
-- Browser tests prove the fuel scope, the lifecycle (F, G) and the H/I families listed above; the other new rows are verified by
-  source review and by the existing e2e specs for those pages still passing. POS fix and cash undo Discard rely on the shared
-  `discard()` (baseline write-back); they have no dedicated browser test yet.
-- Device, usability, rollout and backup work are separate (traceability.md).
+- **FX-06 is not closed.** Rows marked "No browser proof yet" above have the same shared protection but no dedicated
+  browser test: EBT shift amounts, PNC typed total, Hours time entries / own extra hours / corrections / decisions /
+  cancellations / force clock-out, Operations corrections, schedule template and shift removal, Pay dialogs and tabs. Each
+  needs a fixture with the record on screen; that is the next task.
+- Real-device acceptance, usability, rollout and backup/restore are separate (traceability.md).

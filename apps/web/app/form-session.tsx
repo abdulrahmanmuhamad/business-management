@@ -85,19 +85,53 @@ export function readFields(form: HTMLFormElement, allow: readonly string[] | "na
   return values;
 }
 
+/** Whether a named text field already differs from what the page rendered (typed before listening started). */
+function typedBeforeListening(form: HTMLFormElement, allow: readonly string[] | "named"): boolean {
+  return Array.from(form.elements).some((element) => {
+    // Text only: a select's or checkbox's default can lag a value the page itself chose, which is not typing.
+    if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) return false;
+    if (element.name === "" || (allow !== "named" && !allow.includes(element.name))) return false;
+    if (element instanceof HTMLInputElement && (fieldTypesNeverKept.has(element.type) || element.type === "checkbox" || element.type === "radio")) return false;
+    return element.value !== element.defaultValue;
+  });
+}
+
 /** Put kept values back so both plain and React-controlled inputs see them (native setter + input/change events). */
-export function writeFields(form: HTMLFormElement, values: FieldValues): void {
+export function writeFields(form: HTMLFormElement, values: FieldValues, force = false): void {
   for (const element of Array.from(form.elements)) {
     if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement)) continue;
     if (!(fieldKey(element) in values)) continue;
+    // A disabled control is the page's own value (nobody could type into it) and ignores events: it is left alone.
+    if (element.disabled) continue;
     const value = values[fieldKey(element)];
     if (element instanceof HTMLInputElement && fieldTypesNeverKept.has(element.type)) continue;
     if (element instanceof HTMLInputElement && (element.type === "checkbox" || element.type === "radio")) {
       const checked = element.type === "checkbox" ? value === true : value === element.value;
+      // `force` (Discard after a form reset): the page may still hold the old state although the box already shows the
+      // right value, so the change is replayed through a real click.
+      if (force && element.checked === checked && (element.type === "checkbox" || checked)) { element.checked = !checked; element.click(); continue; }
       if (element.checked !== checked) element.click();
       continue;
     }
-    if (typeof value !== "string" || element.value === value) continue;
+    if (typeof value !== "string" || (!force && element.value === value)) continue;
+    // A select can only show one of its options: a value whose option is not there (yet) is skipped, never blanked. On
+    // Discard (`force`) the page may offer that option only while it is the current choice (a time zone list built around
+    // the current zone): the choice is then made through a stand-in option, so the page takes it and renders its own.
+    if (element instanceof HTMLSelectElement && !Array.from(element.options).some((option) => option.value === value)) {
+      if (!force || value === "") continue;
+      const standIn = new Option(value, value);
+      element.add(standIn);
+      element.value = value;
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+      // Once the page has rendered its own option for that choice, the stand-in goes.
+      const tidy = (tries: number) => window.setTimeout(() => {
+        if (standIn.parentElement === null) return;
+        if (Array.from(element.options).filter((option) => option.value === value).length > 1) { standIn.remove(); element.value = value; } else if (tries > 0) tidy(tries - 1);
+      }, 20);
+      tidy(25);
+      continue;
+    }
     const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(element, value);
     element.dispatchEvent(new Event("input", { bubbles: true }));
@@ -112,7 +146,15 @@ export function writeFields(form: HTMLFormElement, values: FieldValues): void {
 export function forgetKept(kind: string, scope: { readonly locationId: string; readonly date?: string | undefined }, online = true): void {
   const key = formScopeKey(kind, scope);
   kept.delete(key); bump(key);
-  if (online && scope.locationId !== "") void fetch(draftUrl(kind, scope), { method: "DELETE", cache: "no-store", headers: { "x-bm-request-id": globalThis.crypto.randomUUID() } }).catch(() => undefined);
+  if (online && scope.locationId !== "") {
+    const url = draftUrl(kind, scope);
+    // In order behind any pending write; when this tab never learned a revision, the draft of this scope is removed as a whole.
+    void inDraftOrder(url, async () => {
+      const revision = draftRevisions.get(url);
+      draftRevisions.delete(url);
+      await draftRequest("DELETE", revision === undefined ? url : `${url}&revision=${revision}`).catch(() => undefined);
+    });
+  }
   notify();
 }
 
@@ -123,6 +165,29 @@ export function forgetKept(kind: string, scope: { readonly locationId: string; r
 export type DraftStatus = "none" | "saving" | "saved" | "conflict" | "error";
 export type FormSessionState = { readonly restored: boolean; readonly dirty: boolean; readonly draft?: DraftStatus; readonly savedAt?: string | undefined; readonly restoredFrom?: "memory" | "server" | undefined };
 
+/**
+ * FX-07 online drafts, per draft URL (one author + location + form + day): the revision last acknowledged by the server,
+ * and one queue so a draft write, its cleanup and the next write reach the server strictly in order. A cleanup queued
+ * behind a pending first PUT therefore deletes what that PUT committed (by its exact revision), and never a newer draft
+ * written after it.
+ */
+const draftRevisions = new Map<string, number>();
+/** What each scope's form showed before anything was typed or restored (Discard puts it back), per scope key. */
+const firstValues = new Map<string, FieldValues>();
+const draftQueues = new Map<string, Promise<void>>();
+function inDraftOrder(url: string, task: () => Promise<void>): Promise<void> {
+  const next = (draftQueues.get(url) ?? Promise.resolve()).then(task, task).catch(() => undefined);
+  draftQueues.set(url, next);
+  return next;
+}
+/** Remove the online draft of `url` once every earlier write is known; only the revision this tab last saw. */
+function dropOnlineDraft(url: string): void {
+  void inDraftOrder(url, async () => {
+    const revision = draftRevisions.get(url) ?? 0;
+    draftRevisions.delete(url);
+    if (revision > 0) await draftRequest("DELETE", `${url}&revision=${revision}`).catch(() => undefined);
+  });
+}
 const draftUrl = (kind: string, scope: { readonly locationId: string; readonly date?: string | undefined }) =>
   `/api/v1/me/form-drafts?${new URLSearchParams({ location: scope.locationId, kind, scope: scope.date ?? "" }).toString()}`;
 async function draftRequest(method: "GET" | "PUT" | "DELETE", url: string, body?: unknown): Promise<{ status: number; payload: Record<string, unknown> }> {
@@ -155,22 +220,41 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
   // "named" (every named field) is for keeping typing in this tab only; an online draft always needs an explicit allowlist.
   const persist = options.persist === true && options.fields !== "named" && options.scope.locationId !== "";
   const url = draftUrl(options.kind, options.scope);
-  const revision = useRef(0), timer = useRef<number | undefined>(undefined), restoring = useRef(false), stopped = useRef(false);
+  const timer = useRef<number | undefined>(undefined), restoring = useRef(false), stopped = useRef(false), started = useRef(false);
   useEffect(() => { fields.current = options.fields; label.current = options.label; });
   useEffect(() => {
     if (element === null || off) return;
+    // A marker for audits and browser tests: this form keeps its typing (absent under a support session).
+    element.setAttribute("data-kept-form", options.kind);
     let live = true;
-    revision.current = 0; stopped.current = false;
-    // The values shown before anything is restored: Discard puts these back (for controlled inputs too).
-    baseline.current = readFields(element, fields.current);
+    stopped.current = false;
     const previous = kept.get(key), generation = generationOf(key);
+    // The values shown before anything was typed or restored: Discard puts these back (for controlled inputs too). A form
+    // that mounts again with kept typing (another module and back, a re-rendered form) keeps the first values it had.
+    const fresh = readFields(element, fields.current);
+    if (previous === undefined || !previous.dirty || !firstValues.has(key)) firstValues.set(key, fresh);
+    baseline.current = firstValues.get(key) ?? fresh;
     const current = () => live && generationOf(key) === generation;
     let second: number | undefined, touched = false;
+    // For a few seconds after mounting, the page may still fill the form by itself (options of a select arriving, a choice
+    // revealing fields, a date following an earlier choice). Until the person types, values being restored are placed again
+    // as their fields appear or change. (The first values Discard puts back are taken when the person starts, below.)
+    let pending: FieldValues | null = null, rewrites = 0;
+    const observer = new MutationObserver(() => {
+      if (!current() || touched) { pending = null; return; }
+      if (pending !== null) {
+        if (rewrites++ > 50) { pending = null; return; }
+        restoring.current = true; writeFields(element, pending); restoring.current = false;
+      }
+    });
+    observer.observe(element, { childList: true, subtree: true, attributes: true });
+    const settle = window.setTimeout(() => { observer.disconnect(); pending = null; }, 5000);
     if (previous !== undefined) previous.mounted = true;
     if (previous !== undefined && previous.dirty) {
       restoring.current = true;
       writeFields(element, previous.values);
       restoring.current = false;
+      pending = previous.values;
       // A restored choice can reveal more fields (a payout's purpose shows vendor or payroll fields): fill those too, unless
       // the person has typed since or the typing was discarded meanwhile.
       second = window.setTimeout(() => {
@@ -180,27 +264,37 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
       }, 60);
       queueMicrotask(() => { if (current()) setState({ restored: true, dirty: true, restoredFrom: "memory" }); });
     }
-    const save = async () => {
-      if (!persist || stopped.current || !live) return;
-      const entry = kept.get(key);
+    const save = () => inDraftOrder(url, async () => {
+      if (!persist || stopped.current) return;
+      const entry = kept.get(key), generation = generationOf(key);
       if (entry === undefined || !entry.dirty) return;
-      setState(current => ({ ...current, draft: "saving" }));
+      if (live) setState(current => ({ ...current, draft: "saving" }));
       try {
-        const result = await draftRequest("PUT", "/api/v1/me/form-drafts", { location_id: options.scope.locationId, kind: options.kind, scope: options.scope.date ?? "", data: entry.values, expected_revision: revision.current });
-        if (!live) return;
+        const result = await draftRequest("PUT", "/api/v1/me/form-drafts", { location_id: options.scope.locationId, kind: options.kind, scope: options.scope.date ?? "", data: entry.values, expected_revision: draftRevisions.get(url) ?? 0 });
         if (result.status === 200) {
-          revision.current = Number(result.payload.revision);
+          // The server's revision is recorded even if the page moved on, so a queued cleanup removes exactly this write.
+          draftRevisions.set(url, Number(result.payload.revision));
+          if (generationOf(key) !== generation) {
+            // Discarded, saved or forgotten while this write was pending: what it committed is stale. Remove it now, in
+            // order, before any newer write (a cleanup queued meanwhile finds nothing left to do).
+            const revision = draftRevisions.get(url) ?? 0;
+            draftRevisions.delete(url);
+            if (revision > 0) await draftRequest("DELETE", `${url}&revision=${revision}`).catch(() => undefined);
+            return;
+          }
+          if (!live) return;
           const latest = kept.get(key);
           // Acknowledged only if nothing was typed meanwhile; otherwise the next pause saves again.
           if (latest !== undefined && latest.values === entry.values) latest.persisted = true;
           setState(current => ({ ...current, draft: "saved", savedAt: String(result.payload.saved_at) }));
           notify();
         } else if (result.status === 409) {
+          if (!live) return;
           stopped.current = true;
           setState(current => ({ ...current, draft: "conflict" }));
-        } else setState(current => ({ ...current, draft: "error" }));
+        } else if (live) setState(current => ({ ...current, draft: "error" }));
       } catch { if (live) setState(current => ({ ...current, draft: "error" })); }
-    };
+    });
     const capture = () => {
       if (restoring.current) return;
       touched = true;
@@ -219,10 +313,11 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
         const draft = (result.payload.draft ?? null) as { revision?: number; data?: FieldValues; saved_at?: string } | null;
         // Typing or a reset since the page opened wins over an older draft that arrives late.
         if (draft === null || draft.data === undefined || touched || kept.get(key)?.dirty === true) return;
-        revision.current = Number(draft.revision ?? 0);
+        draftRevisions.set(url, Number(draft.revision ?? 0));
         restoring.current = true;
         writeFields(element, draft.data);
         restoring.current = false;
+        pending = draft.data;
         second = window.setTimeout(() => {
           second = undefined;
           if (!current() || touched) return;
@@ -238,9 +333,8 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
     const cleared = () => {
       if (restoring.current) return;
       touched = true; window.clearTimeout(second); second = undefined; restoring.current = false;
-      kept.delete(key); bump(key); window.clearTimeout(timer.current);
-      if (persist && revision.current > 0) void draftRequest("DELETE", url).catch(() => undefined);
-      revision.current = 0;
+      kept.delete(key); bump(key); window.clearTimeout(timer.current); started.current = false;
+      if (persist) dropOnlineDraft(url);
       setState({ restored: false, dirty: false }); notify();
     };
     // A submit remembers exactly which typing was sent, so a confirmed save forgets only that (never newer typing).
@@ -249,7 +343,27 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
     element.addEventListener("change", capture);
     element.addEventListener("reset", cleared);
     element.addEventListener("submit", submitting, true);
-    return () => { live = false; window.clearTimeout(timer.current); const entry = kept.get(key); if (entry !== undefined) entry.mounted = false; window.clearTimeout(second); element.removeEventListener("input", capture); element.removeEventListener("change", capture); element.removeEventListener("reset", cleared); element.removeEventListener("submit", submitting, true); };
+    // The first values are taken again the moment the person starts on the form (pointer, key or focus come before the change), so values
+    // the page filled in after mounting (loaded settings, a box it ticked) are what Discard puts back.
+    // Taken once per start (until the form is clean again): a second event of the same gesture can come after the value
+    // already changed.
+    started.current = false;
+    const starting = () => { if (!started.current && !touched && kept.get(key)?.dirty !== true) { started.current = true; baseline.current = readFields(element, fields.current); firstValues.set(key, baseline.current); } };
+    element.addEventListener("focusin", starting);
+    element.addEventListener("pointerdown", starting, true);
+    element.addEventListener("keydown", starting, true);
+    // Typing that reached the form before these listeners were attached (right after the page appeared, or while the
+    // page was still starting) is kept as well.
+    if (previous === undefined && typedBeforeListening(element, fields.current)) {
+      // What the page rendered is the first value of those fields, not what was already typed into them.
+      const first = { ...baseline.current };
+      for (const control of Array.from(element.elements)) {
+        if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && control.name in first && typeof first[control.name] === "string") first[control.name] = control.defaultValue;
+      }
+      baseline.current = first; firstValues.set(key, first);
+      capture();
+    }
+    return () => { live = false; observer.disconnect(); window.clearTimeout(settle); window.clearTimeout(timer.current); const entry = kept.get(key); if (entry !== undefined) entry.mounted = false; window.clearTimeout(second); element.removeEventListener("input", capture); element.removeEventListener("change", capture); element.removeEventListener("reset", cleared); element.removeEventListener("submit", submitting, true); element.removeEventListener("focusin", starting); element.removeEventListener("pointerdown", starting, true); element.removeEventListener("keydown", starting, true); };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the scope is in `key`; options are read through refs
   }, [element, key, persist, url, off]);
   /**
@@ -258,13 +372,22 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
    */
   const discard = () => {
     const target = form.current;
-    kept.delete(key); bump(key);
+    kept.delete(key); bump(key); started.current = false;
     if (target !== null) {
       restoring.current = true;
-      try { target.reset(); writeFields(target, baseline.current); } finally { restoring.current = false; }
+      // reset() changes what the controls show without telling the page; writing every value again (with its events)
+      // also brings React-controlled state back, including a select or box that reset() already shows as before.
+      // A disabled control cannot tell the page about a change, so reset() must not move it: its value is put back as is.
+      const locked = Array.from(target.elements).filter((element): element is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement =>
+        (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) && element.disabled)
+        .map((element) => [element, element instanceof HTMLInputElement && (element.type === "checkbox" || element.type === "radio") ? element.checked : element.value] as const);
+      try {
+        target.reset();
+        for (const [element, value] of locked) { if (typeof value === "boolean") (element as HTMLInputElement).checked = value; else element.value = value; }
+        writeFields(target, baseline.current, true);
+      } finally { restoring.current = false; }
     }
-    if (persist && revision.current > 0) void draftRequest("DELETE", url).catch(() => undefined);
-    revision.current = 0;
+    if (persist) dropOnlineDraft(url);
     setState({ restored: false, dirty: false }); notify();
   };
   /** Mark the typing being sent now (for saves started without a submit event). */
@@ -277,9 +400,8 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
     const entry = kept.get(key), sent = submitted.current;
     submitted.current = undefined;
     if (entry !== undefined && sent !== undefined && sent !== null && entry.values !== sent) return;
-    kept.delete(key); bump(key);
-    if (persist && revision.current > 0) void draftRequest("DELETE", url).catch(() => undefined);
-    revision.current = 0;
+    kept.delete(key); bump(key); started.current = false;
+    if (persist) dropOnlineDraft(url);
     setState({ restored: false, dirty: false }); notify();
   };
   return { ...state, discard, confirmSaved, markSubmitted };

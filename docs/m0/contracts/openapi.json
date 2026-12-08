@@ -43145,6 +43145,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -43171,6 +43178,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -43197,6 +43211,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -43223,6 +43244,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -43259,6 +43287,13 @@
                     "message": {
                       "type": "string"
                     },
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "request_id": {
                       "type": "string"
                     }
@@ -43278,6 +43313,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -43304,6 +43346,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -43330,6 +43379,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -43432,6 +43488,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -43458,6 +43521,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -43484,6 +43554,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -43510,6 +43587,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -43546,6 +43630,13 @@
                     "message": {
                       "type": "string"
                     },
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "request_id": {
                       "type": "string"
                     }
@@ -43565,6 +43656,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -43591,6 +43689,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -43617,6 +43722,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -59703,6 +59815,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -59729,6 +59848,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -59755,6 +59881,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -59781,6 +59914,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -59807,6 +59947,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -59833,6 +59980,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -59859,6 +60013,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -59885,6 +60046,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -59945,45 +60113,14 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "amount_minor": {
-                    "type": "string",
-                    "enum": [
-                      "0"
-                    ]
-                  },
-                  "check_number": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "employee_location_id": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "evidence_ids": {
-                    "type": "array"
-                  },
-                  "method": {
-                    "type": "string",
-                    "enum": [
-                      "Cash",
-                      "Check"
-                    ]
-                  },
-                  "notes": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "occurred_at": {
-                    "type": "string"
-                  },
-                  "period_date": {
-                    "type": "string",
-                    "format": "date"
-                  }
+                  "amount_minor": {},
+                  "check_number": {},
+                  "employee_location_id": {},
+                  "evidence_ids": {},
+                  "method": {},
+                  "notes": {},
+                  "occurred_at": {},
+                  "period_date": {}
                 },
                 "required": [
                   "amount_minor",
@@ -60035,6 +60172,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60061,6 +60205,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60087,6 +60238,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60113,6 +60271,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60139,6 +60304,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60165,6 +60337,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60191,6 +60370,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60217,6 +60403,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60279,6 +60472,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60305,6 +60505,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60331,6 +60538,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60357,6 +60571,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60383,6 +60604,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60409,6 +60637,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60435,6 +60670,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60461,6 +60703,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60510,32 +60759,17 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "default_anchor": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "format": "date"
-                  },
+                  "default_anchor": {},
                   "default_frequency": {},
-                  "default_pay_weekday": {
-                    "type": [
-                      "number",
-                      "null"
-                    ]
-                  },
+                  "default_pay_weekday": {},
                   "expected_version": {
                     "type": "number"
                   },
-                  "overtime_after_hours": {
-                    "type": "string"
-                  },
+                  "overtime_after_hours": {},
                   "overtime_enabled": {
                     "type": "boolean"
                   },
-                  "overtime_multiplier": {
-                    "type": "string"
-                  },
+                  "overtime_multiplier": {},
                   "rate_managers": {
                     "type": [
                       "array",
@@ -60576,6 +60810,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60602,6 +60843,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60628,6 +60876,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60654,6 +60909,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60680,6 +60942,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60706,6 +60975,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60732,6 +61008,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -60758,6 +61041,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -73061,6 +73351,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -73087,6 +73384,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -73113,6 +73417,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -73139,6 +73450,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -73165,6 +73483,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -73191,6 +73516,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -73217,6 +73549,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -73243,6 +73582,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76106,6 +76452,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76132,6 +76485,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76158,6 +76518,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76184,6 +76551,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76210,6 +76584,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76236,6 +76617,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76262,6 +76650,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76288,6 +76683,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76346,26 +76748,10 @@
                     "type": "string",
                     "format": "uuid"
                   },
-                  "amount_minor": {
-                    "type": "string"
-                  },
-                  "how": {
-                    "type": "string",
-                    "enum": [
-                      "cash",
-                      "pay"
-                    ]
-                  },
-                  "note": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "paid_on": {
-                    "type": "string",
-                    "format": "date"
-                  }
+                  "amount_minor": {},
+                  "how": {},
+                  "note": {},
+                  "paid_on": {}
                 },
                 "required": [
                   "advance_id",
@@ -76409,6 +76795,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76435,6 +76828,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76461,6 +76861,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76487,6 +76894,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76513,6 +76927,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76539,6 +76960,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76565,6 +76993,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76591,6 +77026,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76643,6 +77085,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76669,6 +77118,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76695,6 +77151,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76721,6 +77184,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76747,6 +77217,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76773,6 +77250,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76799,6 +77283,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76825,6 +77316,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76877,6 +77375,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76903,6 +77408,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76929,6 +77441,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76955,6 +77474,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -76981,6 +77507,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77007,6 +77540,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77033,6 +77573,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77059,6 +77606,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77100,17 +77654,12 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "effective_from": {
-                    "type": "string",
-                    "format": "date"
-                  },
+                  "effective_from": {},
                   "employee_location_id": {
                     "type": "string",
                     "format": "uuid"
                   },
-                  "hourly_rate": {
-                    "type": "string"
-                  }
+                  "hourly_rate": {}
                 },
                 "required": [
                   "effective_from",
@@ -77148,6 +77697,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77174,6 +77730,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77200,6 +77763,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77226,6 +77796,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77252,6 +77829,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77278,6 +77862,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77304,6 +77895,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77330,6 +77928,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77391,47 +77996,17 @@
                     ],
                     "format": "uuid"
                   },
-                  "advance_minor": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "amount_minor": {
-                    "type": "string"
-                  },
-                  "check_number": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
+                  "advance_minor": {},
+                  "amount_minor": {},
+                  "check_number": {},
                   "employee_location_id": {
                     "type": "string",
                     "format": "uuid"
                   },
-                  "evidence_ids": {
-                    "type": "array"
-                  },
-                  "from": {
-                    "type": "string",
-                    "format": "date"
-                  },
-                  "method": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "enum": [
-                      "Cash",
-                      "Check",
-                      null
-                    ]
-                  },
-                  "through": {
-                    "type": "string",
-                    "format": "date"
-                  }
+                  "evidence_ids": {},
+                  "from": {},
+                  "method": {},
+                  "through": {}
                 },
                 "required": [
                   "advance_id",
@@ -77479,6 +78054,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77505,6 +78087,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77531,6 +78120,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77557,6 +78153,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77583,6 +78186,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77609,6 +78219,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77635,6 +78252,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77661,6 +78285,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77702,23 +78333,12 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "anchor": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "format": "date"
-                  },
+                  "anchor": {},
                   "employee_location_ids": {
                     "type": "array"
                   },
                   "frequency": {},
-                  "pay_weekday": {
-                    "type": [
-                      "number",
-                      "null"
-                    ]
-                  }
+                  "pay_weekday": {}
                 },
                 "required": [
                   "anchor",
@@ -77761,6 +78381,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77787,6 +78414,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77813,6 +78447,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77839,6 +78480,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77865,6 +78513,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77891,6 +78546,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77917,6 +78579,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77943,6 +78612,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -77995,6 +78671,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -78021,6 +78704,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -78047,6 +78737,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -78073,6 +78770,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -78099,6 +78803,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -78125,6 +78836,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -78151,6 +78869,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -78177,6 +78902,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
                     "code": {
                       "type": "string"
                     },
@@ -82902,28 +83634,6 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "Authorized result",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "null"
-                    },
-                    "recorded": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "recorded"
-                  ]
-                }
-              }
-            }
-          },
           "201": {
             "description": "Created",
             "content": {

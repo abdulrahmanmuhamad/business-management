@@ -1,4 +1,5 @@
 'use client';
+import { KeptForm } from '../../form-session';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { FuelEarningModel, FuelEarnings } from '@bm/database';
 import { apiGet, apiSend, idempotencyKey } from '../../module-client-utils';
@@ -94,7 +95,7 @@ function FuelEarningsForm({ url, data, onSaved }: {
   const since = data.model_since === null ? 'Since the start (now)' : `Since ${longDate(data.model_since)} (now)`;
   const monthLabel = (month: string) => month === thisMonth ? `${longDate(month)} (this month)` : longDate(month);
 
-  return <form className="fuel-earn" onSubmit={(event) => void save(event)}>
+  return <KeptForm kind="setup.fuel-earnings" locationId={/locations\/([0-9a-f-]{36})/u.exec(url)?.[1] ?? ''} label="Fuel earnings" className="fuel-earn" onSubmit={(event) => void save(event)}>
     <div>
       <h1>Fuel · {data.location_name}</h1>
       <p className="fuel-earn__lead">How this station earns from gas. The owner or a manager of this station can change it.</p>
@@ -111,7 +112,7 @@ function FuelEarningsForm({ url, data, onSaved }: {
         </label>)}
       </fieldset>
       <label className="fuel-earn__starting">Starting
-        <select value={starting} disabled={!editable} onChange={(event) => { setStarting(event.target.value); setMessage(null); }}>
+        <select name="starting" value={starting} disabled={!editable} onChange={(event) => { setStarting(event.target.value); setMessage(null); }}>
           <option value="">{since}</option>
           {upcoming.map((month) => <option key={month} value={month}>{monthLabel(month)}</option>)}
           {earlier.length > 0 && <optgroup label="Earlier months (not closed)">{earlier.map((month) => <option key={month} value={month}>{longDate(month)}</option>)}</optgroup>}
@@ -135,7 +136,7 @@ function FuelEarningsForm({ url, data, onSaved }: {
               <th scope="row">{GRADE[product]}</th>
               <td className="num">{now ? rateText(now.rate_e4) : '—'}{later && <small>{rateText(later.rate_e4)} from {shortDate(later.starts_on)}</small>}</td>
               <td>{now ? shortDate(now.starts_on) : 'Not set'}</td>
-              <td><input className="fuel-earn__rate" aria-label={`New ${GRADE[product].replace(/ \(\d+\)$/u, '')} rate`} inputMode="decimal" placeholder="$0.0000"
+              <td><input className="fuel-earn__rate" name={`rate_${product}`} aria-label={`New ${GRADE[product].replace(/ \(\d+\)$/u, '')} rate`} inputMode="decimal" placeholder="$0.0000"
                 autoComplete="off" disabled={!editable} value={rates[product] ?? ''}
                 onChange={(event) => { setRates((all) => ({ ...all, [product]: event.target.value })); setMessage(null); }} /></td>
             </tr>;
@@ -143,7 +144,7 @@ function FuelEarningsForm({ url, data, onSaved }: {
         </table>
       </div>
       <div className="fuel-earn__starts">
-        <label>New rates start <input type="date" className="fuel-earn__date" aria-label="New rates start" disabled={!editable} value={ratesStart}
+        <label>New rates start <input type="date" name="rates_start" className="fuel-earn__date" aria-label="New rates start" disabled={!editable} value={ratesStart}
           onChange={(event) => { setRatesStart(event.target.value); setMessage(null); }} /></label>
         <span className="fuel-earn__note">Days before the start date keep the old rate.</span>
       </div>
@@ -160,5 +161,5 @@ function FuelEarningsForm({ url, data, onSaved }: {
         onClick={() => { setModel(data.model); setStarting(''); setRates({}); setRatesStart(''); setMessage(null); }}>Cancel</button>
       <button type="submit" className="fuel-earn__button" disabled={busy}>Save fuel setup</button>
     </div> : <p className="fuel-earn__note" role="status">You can see the fuel setup. Only the owner or a manager of this station with Fuel access can change it.</p>}
-  </form>;
+  </KeptForm>;
 }

@@ -2,6 +2,7 @@
 
 import { useConfirm } from "../confirm-dialog";
 import { Field, focusFirstInvalid } from "../form-field";
+import { KeptForm } from "../form-session";
 import { AwaitingOwnerApproval } from '../owner-confirmation-queue';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ShellRole } from "../../lib/ui-shell";
@@ -307,26 +308,26 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
       </section>}
 
       <div className={personal ? "module-grid" : "module-grid module-grid--two"} hidden={!on('advances')}>
-        {!managerAuthority && <form className="module-card module-form" onSubmit={(event) => void requestAdvance(event)}>
+        {!managerAuthority && <KeptForm kind="pay.own-advance" locationId="" label="Advance request" className="module-card module-form" onSubmit={(event) => void requestAdvance(event)}>
           <h2>{personal ? "Request an advance" : "Own Advance Request"}</h2>
           <Field label="Work location"><select name="employee_location_id">{ownEmployeeLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized work assignment ${index + 1}`}</option>)}</select></Field>
-          <Field label="Amount" error={advanceErrors.own?.amount}><input name="amount" inputMode="decimal" placeholder="200.00" /></Field>
+          <Field label="Amount" error={advanceErrors.own?.amount}><input name="amount" data-request-field="requested_amount" inputMode="decimal" placeholder="200.00" /></Field>
           <Field label="Requested date"><input name="requested_date" type="date" defaultValue={today(timezone)} /></Field>
           {role !== 'manager' && <Field label="Notes"><textarea name="notes" rows={3} /></Field>}
           <button className="module-button" disabled={busy} type="submit">{personal ? "Send request" : "Request Advance"}</button>
-        </form>}
+        </KeptForm>}
 
-        {personal || managerAuthority?.create === false || !canDiscoverPeople ? null : <form className="module-card module-form" onSubmit={(event) => void managerAdvance(event)}>
+        {personal || managerAuthority?.create === false || !canDiscoverPeople ? null : <KeptForm kind="pay.manager-advance" locationId="" label="Recorded advance" className="module-card module-form" onSubmit={(event) => void managerAdvance(event)}>
           <h2>Manager-Recorded Advance</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
           <Field label="Amount" error={advanceErrors.manager?.amount}><input name="amount" inputMode="decimal" placeholder="50.00" /></Field>
           {!managerMode && <Field label="Notes"><textarea name="notes" rows={3} /></Field>}
           <button className="module-button" disabled={busy} type="submit">Record Advance</button>
-        </form>}
+        </KeptForm>}
       </div>
 
-      {personal || managerAuthority?.create === false || !on('apply') ? null : <form className="module-card module-form" onSubmit={(event) => void allocatePayment(event)}>
+      {personal || managerAuthority?.create === false || !on('apply') ? null : <KeptForm kind="pay.allocation" locationId="" label="Payment allocation" className="module-card module-form" onSubmit={(event) => void allocatePayment(event)}>
         <h2>Allocate Recorded Payroll Payment</h2>
         <p className="field-note">{managerMode ? 'Choose an authorized recorded payroll payment and a target for the same employee.' : "Uses the selected day’s authorized payroll payout and current pay/advance projections."} Applying links the payout already recorded in Daily Transactions; it never creates another payout. A payout record is not itself proof that an employee was paid.</p>
         <DiscoveryControls controller={payoutDiscovery} label="Search payroll payouts" />
@@ -336,25 +337,25 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
         {managerMode && <p className="field-note">Choose a recorded payment first. Targets belong to that payment&apos;s employee. This list does not verify remaining allocation amounts; the server checks limits when you save.</p>}
         <Field label="Amount to allocate"><input name="amount" inputMode="decimal" required /></Field>
         <button className="module-button" disabled={busy || payrollPayouts.length === 0 || managerMode && (!allocationPayment || payoutDiscovery.status === 'loading')}>Save Allocation</button>
-      </form>}
+      </KeptForm>}
 
       {personal || managerAuthority?.create === false || !on('advances') ? null : <div className="module-grid module-grid--two">
-        {!managerAuthority && <form className="module-card module-form" onSubmit={(event) => void decideAdvance(event)}>
+        {!managerAuthority && <KeptForm kind="pay.advance-decision" locationId="" label="Advance decision" className="module-card module-form" onSubmit={(event) => void decideAdvance(event)}>
           <h2>Advance Decision</h2>
           <Field label="Advance"><select name="advance_id">{authorizedAdvances.map((item) => <option key={String(item.id)} value={String(item.id)}>{displayMoney(item.amount)} · {valueOf(item, "state")}</option>)}</select></Field>
           <Field label="Decision"><select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></Field>
           <Field label="Notes"><textarea name="notes" rows={3} /></Field>
           <button className="module-button module-button--secondary" disabled={busy} type="submit">Save Decision</button>
-        </form>}
+        </KeptForm>}
 
-        <form className="module-card module-form" onSubmit={(event) => void recordRepayment(event)}>
+        <KeptForm kind="pay.repayment" locationId="" label="Manual repayment" className="module-card module-form" onSubmit={(event) => void recordRepayment(event)}>
           <h2>Manual Repayment</h2>
           {managerMode && <p className="field-note">Choose an advance with a recorded payment. Remaining balances are unavailable in this view; review repayment history. The server validates the repayment amount.</p>}
           <Field label="Advance"><select name="advance_id">{repayableAdvances.map((item) => <option key={String(item.id)} value={String(item.id)}>{managerMode ? `${advanceLabel(item)} · ` : ''}{displayMoney(item.amount)} · {valueOf(item, "state")}</option>)}</select></Field>
           <Field label="Amount"><input name="amount" inputMode="decimal" placeholder="40.00" /></Field>
           <Field label="Actual repayment time"><input name="actual_repayment_at" type="datetime-local" /></Field>
           <button className="module-button module-button--secondary" disabled={busy || managerMode && repayableAdvances.length === 0} type="submit">Record Repayment</button>
-        </form>
+        </KeptForm>
       </div>}
 
       <div className={personal ? "module-grid" : "module-grid module-grid--two"} hidden={!on('advances')}>
@@ -365,7 +366,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
       {selected === null ? null : <section className="module-card record-detail">
         <div className="section-heading-row"><div><p className="module-eyebrow">Private payroll record</p><h2>Advance Detail</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => { detailEpoch.current++; setSelected(null); setRepayments([]); }}>Close</button></div>
         <dl className="detail-grid"><div><dt>Amount</dt><dd>{displayMoney(selected.amount)}</dd></div><div><dt>State</dt><dd>{valueOf(selected, "state")}</dd></div><div><dt>Payment status</dt><dd>{valueOf(selected, "payment_status")}</dd></div><div><dt>Requested date</dt><dd>{valueOf(selected, "requested_date")}</dd></div><div><dt>Outstanding</dt><dd>{selected.outstanding_amount ? displayMoney(selected.outstanding_amount) : role === 'manager' ? "Unavailable in this view" : "Not recorded"}</dd></div><div><dt>Repaid</dt><dd>{selected.net_repaid_amount ? displayMoney(selected.net_repaid_amount) : role === 'manager' ? "Unavailable in this view" : "Not recorded"}</dd></div><div className="detail-grid__wide"><dt>Notes</dt><dd>{valueOf(selected, "notes") || "None"}</dd></div></dl>
-        {selectedIsOwn && selected.state === "requested" ? <form className="module-form consequential-action" onSubmit={(event) => void cancelOwn(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Advance Request</button></form> : null}
+        {selectedIsOwn && selected.state === "requested" ? <KeptForm kind="pay.own-cancel" locationId="" record={String(selected.id)} label="Advance cancellation" className="module-form consequential-action" onSubmit={(event) => void cancelOwn(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Advance Request</button></KeptForm> : null}
         <div className="revision-list"><h3>Repayment History</h3>{repayments.length === 0 ? <p className="empty-inline">No repayments recorded.</p> : repayments.map((item) => <div className="repayment-row" key={String(item.id)}><span><strong>{displayMoney(item.amount)}</strong><small>{displayDateTime(item.actual_repayment_at)}{item.reversed_at ? " · Reversed" : ""}</small></span>{item.reversed_at || personal || managerAuthority?.approve === false ? null : <button className="module-button module-button--danger" type="button" disabled={busy} onClick={() => void reverseRepayment(item)}>Reverse</button>}</div>)}</div>
       </section>}
     </div>

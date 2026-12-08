@@ -91,4 +91,19 @@ describe("submission intents", () => {
     await inspect.query("UPDATE bm.employee_location_assignments SET active_until=NULL WHERE tenant_id=$1 AND employee_membership_id=$2", [t.tenantId, employee.membership]);
     expect((await openSubmissionIntents(pool, employee.sid)).items.map((item) => item.id)).toEqual([intent.id]);
   });
+  it("FX-07 (245): after leaving a location, corrections of one's own entries still keep their record; other forms are refused", async () => {
+    await inspect.query("UPDATE bm.employee_location_assignments SET active_until='2021-01-01' WHERE tenant_id=$1 AND employee_membership_id=$2", [t.tenantId, employee.membership]);
+    try {
+      const correction = await prepareSubmissionIntent(pool, { ...command(`correction-${randomUUID()}`), kind: "operations.correction",
+        path: `/api/v1/locations/${t.locations[0]}/operations/entries/${randomUUID()}/corrections` });
+      expect((await openSubmissionIntents(pool, employee.sid)).items.map((item) => item.id)).toEqual([correction.id]);
+      await resolveSubmissionIntent(pool, { sessionId: employee.sid, id: correction.id, outcome: "dismissed", status: null });
+      // A new safe drop there is not theirs to make any more: refused, so the app does not send it.
+      await expect(prepareSubmissionIntent(pool, command(`safe-drop-${randomUUID()}`))).rejects.toMatchObject({ code: "BM404" });
+      // A location they never worked at: refused for every form.
+      await expect(prepareSubmissionIntent(pool, { ...command(`correction-${randomUUID()}`), kind: "operations.correction", locationId: t.locations[1] })).rejects.toMatchObject({ code: "BM404" });
+    } finally {
+      await inspect.query("UPDATE bm.employee_location_assignments SET active_until=NULL WHERE tenant_id=$1 AND employee_membership_id=$2", [t.tenantId, employee.membership]);
+    }
+  });
 });

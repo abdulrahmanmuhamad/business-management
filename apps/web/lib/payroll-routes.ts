@@ -12,7 +12,7 @@ import { authenticatedContext, policyPool } from "./server-context";
 import {
   encodePayrollCursor, parseAdvanceCancellation, parseAdvanceCreate, parseAdvanceDecision,
   parseLimit, parseManagerAdvanceCreate, parsePayAllocation, parsePayrollCursor,
-  parseRepaymentCreate, parseRepaymentReversal, payrollCursorSecret, payrollDatabaseError,
+  parseRepaymentCreate, parseRepaymentReversal, payrollFieldProblems, payrollCursorSecret, payrollDatabaseError,
   payrollError, payrollExactTargetError, payrollIdempotencyKey, payrollJsonRequest, payrollRateLimitError,
   payrollSession, payrollSuccess, projectAdvance, projectReceipt, projectRepayment,
   readPayrollJson, uuidString, validCursorQuery, validRepaymentQuery,
@@ -51,9 +51,22 @@ function readLimit(value: Current, operation: BusinessReadOperation, locationId:
     supportGrantId: value.policy.supportGrantId ?? null, locationId, operation });
   return result.allowed ? null : payrollRateLimitError(result.retryAfterSeconds);
 }
+/** The last refused body's field problems, per request (FX-02). */
+const problemsOf = new WeakMap<Request, Record<string, string>>();
 async function body<T>(request: Request, parser: (value: unknown) => T | null): Promise<T | null> {
   if (!payrollJsonRequest(request)) return null;
-  return parser(await readPayrollJson(request).catch(() => null));
+  const raw = await readPayrollJson(request).catch(() => null);
+  const parsed = parser(raw);
+  if (parsed === null) problemsOf.set(request, payrollFieldProblems(parser, raw));
+  return parsed;
+}
+/** A refusal that names the fields when there are any (FX-02), otherwise the route's own message. */
+function refusedBody(request: Request, message: string) {
+  const problems = problemsOf.get(request) ?? {};
+  const names = Object.keys(problems);
+  return names.length > 0
+    ? payrollError("INVALID_REQUEST", 400, names.length === 1 ? problems[names[0] as string] as string : "Check the highlighted fields.", {}, problems)
+    : payrollError("INVALID_REQUEST", 400, message);
 }
 function key(request: Request): string | null { return payrollIdempotencyKey(request); }
 function pathId(value: string): string | null { return uuidString(value); }
@@ -123,7 +136,7 @@ export async function ownAdvancesPOST(request: Request) {
   const limited = mutationLimit(value, "payroll.advance.request"); if (limited) return limited;
   const idempotencyKey = key(request), parsed = await body(request, parseAdvanceCreate);
   if (idempotencyKey === null || parsed === null) {
-    return payrollError("INVALID_REQUEST", 400, "A valid idempotency key and advance body are required.");
+    return refusedBody(request, "A valid idempotency key and advance body are required.");
   }
   try {
     return payrollSuccess(projectAdvance(await requestOwnAdvance(policyPool(), {
@@ -137,7 +150,7 @@ export async function advanceDecisionPOST(request: Request, context: Params<{ ad
   const limited = mutationLimit(value, "payroll.advance.decide"); if (limited) return limited;
   const idempotencyKey = key(request), parsed = await body(request, parseAdvanceDecision);
   if (pathId(advanceId) === null) return payrollError("NOT_FOUND", 404, "The requested advance was not found.");
-  if (idempotencyKey === null || parsed === null) return payrollError("INVALID_REQUEST", 400, "A valid idempotency key and decision body are required.");
+  if (idempotencyKey === null || parsed === null) return refusedBody(request, "A valid idempotency key and decision body are required.");
   const input = { ...payrollSession(value), advanceId, expectedVersion: parsed.expectedVersion,
     decision: parsed.decision, idempotencyKey, ...(parsed.reason === undefined ? {} : { reason: parsed.reason }) };
   try { return payrollSuccess(projectAdvance(await decideEmployeeAdvance(policyPool(), input))); }
@@ -148,7 +161,7 @@ export async function managerAdvancesPOST(request: Request, context: Params<{ lo
   const limited = mutationLimit(value, "payroll.advance.manager_create"); if (limited) return limited;
   const idempotencyKey = key(request), parsed = await body(request, parseManagerAdvanceCreate);
   if (pathId(locationId) === null) return payrollError("NOT_FOUND", 404, "The requested location was not found.");
-  if (idempotencyKey === null || parsed === null) return payrollError("INVALID_REQUEST", 400, "A valid idempotency key and manager advance body are required.");
+  if (idempotencyKey === null || parsed === null) return refusedBody(request, "A valid idempotency key and manager advance body are required.");
   try { return payrollSuccess(projectAdvance(await createManagerAdvance(policyPool(), { ...payrollSession(value), locationId,
     employeeLocationId: parsed.employeeLocationId, amount: parsed.amount, idempotencyKey })), 201); }
   catch (error) { return payrollDatabaseError(error); }
@@ -158,7 +171,7 @@ export async function payAllocationsPOST(request: Request, context: Params<{ loc
   const limited = mutationLimit(value, "payroll.payment.allocate"); if (limited) return limited;
   const idempotencyKey = key(request), parsed = await body(request, parsePayAllocation);
   if (pathId(locationId) === null) return payrollError("NOT_FOUND", 404, "The requested location was not found.");
-  if (idempotencyKey === null || parsed === null) return payrollError("INVALID_REQUEST", 400, "A valid idempotency key and pay allocation body are required.");
+  if (idempotencyKey === null || parsed === null) return refusedBody(request, "A valid idempotency key and pay allocation body are required.");
   try { return payrollSuccess(projectReceipt(await allocateRecordedPayment(policyPool(), { ...payrollSession(value), locationId, ...parsed, idempotencyKey })), 201); }
   catch (error) { return payrollDatabaseError(error); }
 }
@@ -188,7 +201,7 @@ export async function ownAdvanceCancellationPOST(request: Request, context: Para
   const limited = mutationLimit(value, "payroll.advance.cancel"); if (limited) return limited;
   const idempotencyKey = key(request), parsed = await body(request, parseAdvanceCancellation);
   if (pathId(advanceId) === null) return payrollError("NOT_FOUND", 404, "The requested advance was not found.");
-  if (idempotencyKey === null || parsed === null) return payrollError("INVALID_REQUEST", 400, "A valid idempotency key and cancellation body are required.");
+  if (idempotencyKey === null || parsed === null) return refusedBody(request, "A valid idempotency key and cancellation body are required.");
   const input = { sessionId: value.session.session.id, advanceId, expectedVersion: parsed.expectedVersion,
     idempotencyKey, ...(parsed.reason === undefined ? {} : { reason: parsed.reason }) };
   try {
@@ -202,7 +215,7 @@ export async function advanceRepaymentsPOST(request: Request, context: Params<{ 
   const limited = mutationLimit(value, "payroll.repayment.record"); if (limited) return limited;
   const idempotencyKey = key(request), parsed = await body(request, parseRepaymentCreate);
   if (pathId(advanceId) === null) return payrollError("NOT_FOUND", 404, "The requested advance was not found.");
-  if (idempotencyKey === null || parsed === null) return payrollError("INVALID_REQUEST", 400, "A valid idempotency key and repayment body are required.");
+  if (idempotencyKey === null || parsed === null) return refusedBody(request, "A valid idempotency key and repayment body are required.");
   try { return payrollSuccess(projectReceipt(await recordAdvanceRepayment(policyPool(), { ...payrollSession(value), advanceId, ...parsed, idempotencyKey })), 201); }
   catch (error) { return payrollExactTargetError(error, "The requested advance was not found."); }
 }
@@ -227,7 +240,7 @@ export async function repaymentReversalPOST(request: Request, context: Params<{ 
   const limited = mutationLimit(value, "payroll.repayment.reverse"); if (limited) return limited;
   const idempotencyKey = key(request), parsed = await body(request, parseRepaymentReversal);
   if (pathId(repaymentId) === null) return payrollError("NOT_FOUND", 404, "The requested repayment was not found.");
-  if (idempotencyKey === null || parsed === null) return payrollError("INVALID_REQUEST", 400, "A valid idempotency key and reversal body are required.");
+  if (idempotencyKey === null || parsed === null) return refusedBody(request, "A valid idempotency key and reversal body are required.");
   try { return payrollSuccess(projectReceipt(await reverseAdvanceRepayment(policyPool(), { ...payrollSession(value), repaymentId, ...parsed, idempotencyKey }))); }
   catch (error) { return payrollExactTargetError(error, "The requested repayment was not found."); }
 }

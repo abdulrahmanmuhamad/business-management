@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useConfirm } from '../confirm-dialog';
 import { ApiRequestError, apiGet, apiSend, intentAt, idempotencyKey } from '../module-client-utils';
-import { KeptNotice, forgetKept, useFormSession } from '../form-session';
+import { KeptForm, KeptNotice, forgetKept, useFormSession } from '../form-session';
 import { EntryPhotoField, EntryPhotoGallery, useEntryPhoto } from '../operations/entry-photo-field';
 import {
   centsText, dayName, deadlineText, dollars, requestIdFor, sideName, toCents, when, zonedInstant, zonedNow, type CashKind, type CashMovement
@@ -211,12 +211,12 @@ export function MovementSheet({ movement, tz, owner, busy, onClose, onUndo }: {
     <dl className="cr-details">{rows.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
     {movement.photo && <div className="cr-photo"><span className="cr-label">Photo</span><EntryPhotoGallery evidenceIds={[movement.photo]} canView /></div>}
     {owner && movement.state === 'active' && !asking && <button type="button" className="dc-btn dc-btn--outline dc-btn--danger" onClick={() => setAsking(true)}>{transfer ? 'Cancel transfer' : 'Undo'}</button>}
-    {asking && <form className="cr-form" onSubmit={(event) => { event.preventDefault(); if (reason.trim()) onUndo(reason.trim()); }}>
+    {asking && <KeptForm kind="cash.undo-reason" locationId="" record={movement.id} label={transfer ? 'Transfer cancellation' : 'Undo reason'} className="cr-form" onSubmit={(event) => { event.preventDefault(); if (reason.trim()) onUndo(reason.trim()); }}>
       <label className="cr-field" htmlFor={field}>Reason (required)</label>
-      <input id={field} className="dc-input" value={reason} maxLength={500} placeholder={transfer ? 'e.g. Wrong amount' : 'e.g. Counted twice'} onChange={(event) => setReason(event.target.value)} />
+      <input id={field} name="reason" className="dc-input" value={reason} maxLength={500} placeholder={transfer ? 'e.g. Wrong amount' : 'e.g. Counted twice'} onChange={(event) => setReason(event.target.value)} />
       <p className="dc-sub">{transfer ? 'Both balances go back. It stays in the history, crossed out.' : 'The money goes back on hand. It stays in the history, crossed out.'}</p>
       <button type="submit" className="dc-btn" disabled={busy || reason.trim() === ''}>{transfer ? 'Cancel transfer' : 'Undo'}</button>
-    </form>}
+    </KeptForm>}
   </Sheet>;
 }
 

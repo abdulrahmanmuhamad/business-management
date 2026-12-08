@@ -231,3 +231,18 @@ Installing the helper is a root action on the host and stays with the owner.
   within 36 h after leaving a location. When preparation answers 404, 422, or route 400, the write is sent exactly as before
   and its own route decides; only the recovery list does not show it. A transport failure, 401, `intent_outstanding` and
   `intent_changed` still stop the send.
+
+## D-UX-30 (owner, 7 Dec 2026): no save without its recovery record (replaces the second point of D-UX-29)
+- The app no longer sends a save whose recovery record could not be kept. Any refusal from the preparation step (404, 422,
+  400, or an older server's `recorded: false`) stops the save with "Not sent: … Nothing was saved." It is reported to the
+  form as a refusal (409), not as lost access, so the form keeps its typing and its message.
+- The legitimate case behind D-UX-29 is solved on the server instead (migration 245). Corrections and cancellations of the
+  author's own entries (`operations.correction`, `operations.cancellation`, `hours.time-log`) may keep their record at a
+  location where the author has worked, and the author still sees them in "Saves to check". Every other form keeps the
+  current-authority rule, so nothing is listed once access ends.
+- The write's own route still decides on every send; the record only holds the author's own command.
+
+## D-UX-31 (7 Dec 2026): a support session keeps no typing
+- Forms kept in this app session (`KeptForm`, `useKeptForm`) keep nothing under a support session. A support administrator acts
+  for the business only on the screen in front of them, and a location switch discards what was typed. This is the existing R1
+  rule (`bm025b-support-expiry`), now held for every kept form, including the setup cards that were already kept.

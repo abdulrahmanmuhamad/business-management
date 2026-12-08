@@ -5,11 +5,18 @@ import { authenticatedContext, policyPool } from './server-context';
 import { requireSameOrigin, requireSameOriginRead, uuidString } from './api-security';
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from './business-rate-limit';
 import { posJsonRequest, readPosJson } from './pos-api';
+import { fieldMessage } from './field-checks';
 
 const headers = { 'cache-control': 'no-store, private', pragma: 'no-cache' };
 const response = (value: unknown, status = 200) => Response.json(value, { status, headers });
-const error = (code: string, status: number) =>
-  response({ code, request_id: randomUUID(), message: 'The cash settings are unavailable. Please retry.' }, status);
+const MESSAGES: Readonly<Record<string, string>> = {
+  NOT_FOUND: 'These settings are not available to you here.', FORBIDDEN: 'This request was refused.', UNAUTHENTICATED: 'Sign in again to continue.',
+  INVALID_REQUEST: 'Check the values and try again.', INVALID_FIELDS: 'Check the values and try again.',
+  STATE_CONFLICT: 'Someone else changed these settings. Reload to see the latest.', RATE_LIMITED: 'Too many requests. Wait a minute and try again.'
+};
+const error = (code: string, status: number, fields?: Readonly<Record<string, string>>) =>
+  response({ code, request_id: randomUUID(), message: fields !== undefined && Object.keys(fields).length > 0 ? fieldMessage(fields)
+    : MESSAGES[code] ?? 'The cash settings are unavailable. Please retry.', ...(fields !== undefined && Object.keys(fields).length > 0 ? { fields } : {}) }, status);
 function failure(e: unknown) {
   const monthClosed = monthClosedResponse(e); if (monthClosed) return monthClosed;
   const code = databaseErrorCode(e);
@@ -45,11 +52,16 @@ export async function cashSettingsRoute(request: Request, context: { params: Pro
     if (body === null || typeof body !== 'object' || Object.keys(body).sort().join(',') !== keys ||
         !Number.isSafeInteger(body.expected_version) || Number(body.expected_version) < 0) return error('INVALID_REQUEST', 400);
     const alert = body.alert_over_minor_units;
-    if (alert !== null && (typeof alert !== 'string' || !/^[1-9][0-9]{0,11}$/u.test(alert))) return error('INVALID_REQUEST', 400);
     const pnc = name(body.pnc_safe_label), reg = name(body.reg_safe_label), liquid = name(body.liquid_cash_label);
-    if (pnc === undefined || reg === undefined || liquid === undefined) return error('INVALID_REQUEST', 400);
+    // FX-02: name each field that is wrong.
+    const problems: Record<string, string> = {};
+    if (alert !== null && (typeof alert !== 'string' || !/^[1-9][0-9]{0,11}$/u.test(alert))) problems.alert_over_minor_units = 'Enter an amount above $0.00.';
+    if (pnc === undefined) problems.pnc_safe_label = 'Use 40 characters or fewer.';
+    if (reg === undefined) problems.reg_safe_label = 'Use 40 characters or fewer.';
+    if (liquid === undefined) problems.liquid_cash_label = 'Use 40 characters or fewer.';
+    if (Object.keys(problems).length > 0 || alert === undefined || pnc === undefined || reg === undefined || liquid === undefined) return error('INVALID_REQUEST', 400, problems);
     return response(await setCashSettings(policyPool(), {
-      sessionId: c.session.session.id, locationId, alertOverMinorUnits: alert, pncSafeLabel: pnc, regSafeLabel: reg,
+      sessionId: c.session.session.id, locationId, alertOverMinorUnits: alert as string | null, pncSafeLabel: pnc, regSafeLabel: reg,
       liquidCashLabel: liquid, expectedVersion: Number(body.expected_version)
     }));
   } catch (e) { return failure(e); }

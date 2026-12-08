@@ -282,7 +282,7 @@ export function intentFor(kind: string, path: string): SendOptions | undefined {
 const resolving = new Map<string, Promise<void>>();
 const scopeOf = (intent: NonNullable<SendOptions["intent"]>) => `${intent.locationId}\0${intent.kind}`;
 
-async function prepareIntent(intent: NonNullable<SendOptions["intent"]>, method: string, path: string, body: unknown, key: string, confirmLarge: boolean): Promise<string | null> {
+async function prepareIntent(intent: NonNullable<SendOptions["intent"]>, method: string, path: string, body: unknown, key: string, confirmLarge: boolean): Promise<string> {
   const earlier = resolving.get(scopeOf(intent));
   if (earlier !== undefined) await Promise.race([earlier, new Promise((resolve) => setTimeout(resolve, 5000))]);
   const requestId = attemptId();
@@ -294,14 +294,16 @@ async function prepareIntent(intent: NonNullable<SendOptions["intent"]>, method:
     throw new ApiRequestError("Not sent: the app could not reach the server, so nothing was saved. Check your connection and try again.", 0, { requestId, method: "GET", serverMessage: "Not sent." });
   }
   const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
-  // No recovery record can be kept for this write here (the author's draft/intent scope is narrower than the write's own
-  // rule: an own-entry correction after leaving a location, a form kind an older server does not list yet). The write
-  // is sent exactly as before and its own route decides; only the after-the-fact recovery list does not show it.
-  // Every other refusal (signed out, an earlier save still unresolved, a changed command under the same key) stops it.
-  if (response.ok && payload.recorded === false) return null;
-  if (response.status === 404 || response.status === 422 || (response.status === 400 && payload.code === "INVALID_REQUEST")) return null;
-  if (!response.ok) throw replyError(response, { ...payload, message: `Not sent: ${typeof payload.message === "string" ? payload.message : "the save could not be prepared."}` }, "GET", requestId);
-  return String(payload.id);
+  // FX-07 (7 Dec 2026): a save is never sent without its recovery record. Any refusal, or an answer without a record,
+  // stops it here with nothing sent, so a lost answer can always be finished from "Saves to check".
+  if (response.ok && typeof payload.id === "string" && payload.recorded !== false) return payload.id;
+  const reason = response.status === 404 ? "this save cannot be protected for you at this location"
+    : response.status === 400 || response.status === 422 || response.ok ? "this form could not be prepared. Reload the page and try again"
+    : typeof payload.message === "string" ? payload.message : "the save could not be prepared";
+  // Answered as a refusal of this save (409), never as lost access to the page: the form keeps its typing and its message.
+  const asRefusal = response.ok || [400, 404, 422].includes(response.status);
+  throw replyError(asRefusal ? new Response(null, { status: 409 }) : response,
+    { ...payload, code: asRefusal ? "NOT_PREPARED" : payload.code, message: `Not sent: ${reason}. Nothing was saved.` }, "GET", requestId);
 }
 
 /** Record the original command's answer on its intent. Best effort: an intent left open is checked again from the recovery panel. */

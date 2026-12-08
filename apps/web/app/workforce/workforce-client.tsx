@@ -23,6 +23,7 @@ import { TeamHours } from "./team-hours";
 import { useWorkClock } from "./use-work-clock";
 import { ModalDialog } from "../modal-dialog";
 import { useConfirm } from "../confirm-dialog";
+import { KeptForm } from "../form-session";
 import { Field, focusFirstInvalid } from "../form-field";
 import { readWorkTimes, type WorkTimeErrors } from "../../lib/work-times-form";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
@@ -333,7 +334,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     item.state === 'published' && item.location_id === ownTimeLocation.location_id) : assignments;
 
   const ownTimeForm = (
-        <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "own")}>
+        <KeptForm kind="hours.own-time" locationId={locationId} label="Time entry" className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "own")}>
           <h2>{personal ? 'Enter your time' : 'Own Time Log'}</h2>
           {personal && <p className="field-note">Choose your shift, then enter when you started and finished and any break.</p>}
           <Field label="Work location"><select name="employee_location_id" value={personal ? String(ownTimeLocation?.id ?? '') : undefined} onChange={event => { if (personal) setOwnTimeLocationSelection(event.target.value); }}>{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
@@ -344,10 +345,10 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["time-own"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["time-own"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label="Notes"><textarea name="notes" rows={3} /></Field>
           <button className="module-button" disabled={busy || personal && ownTimeAssignments.length === 0} type="submit">{personal ? 'Save my time' : 'Submit Own Time'}</button>
-        </form>
+        </KeptForm>
   );
   const managerTimeForm = (
-        <form id="manager-time-entry" className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "location")}>
+        <KeptForm kind="hours.manager-time" locationId={locationId} label="Manager time entry" id="manager-time-entry" className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "location")}>
           <h2>Manager Time Entry</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item, "payroll_state")}</option>)}</select></Field>
@@ -357,10 +358,10 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["time-location"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["time-location"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label="Notes"><textarea name="notes" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">Submit Selected Employee Time</button>
-        </form>
+        </KeptForm>
   );
   const ownExtraForm = (
-        <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "own")}>
+        <KeptForm kind="hours.own-extra" locationId={locationId} label="Extra hours" className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "own")}>
           <h2>{personal ? 'Record extra hours' : 'Own Unscheduled Work'}</h2>
           {personal && <p className="field-note">Add hours you worked outside your scheduled shift. They are sent for review.</p>}
           <Field label="Work location"><select name="employee_location_id">{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
@@ -369,7 +370,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["unscheduled-own"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["unscheduled-own"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label={personal ? 'What did you work on?' : 'Reason'}><textarea name="reason" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">{personal ? 'Send for review' : 'Submit For Review'}</button>
-        </form>
+        </KeptForm>
   );
 
   const teamWeek = teamOnly && tab === 'hours' && capabilities.canViewWeeklyManagement;
@@ -421,7 +422,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       <div className="module-grid module-grid--two" hidden={!on('requests')}>
         {!teamOnly && !personal && ownExtraForm}
 
-        {capabilities.canCreateManagerUnscheduled ? <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "location")}>
+        {capabilities.canCreateManagerUnscheduled ? <KeptForm kind="hours.manager-extra" locationId={locationId} label="Manager unscheduled entry" className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "location")}>
           <h2>Manager Unscheduled Entry</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeOptions.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")||`Own work location ${index+1}`}</option>)}</select></Field>
@@ -430,7 +431,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["unscheduled-location"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["unscheduled-location"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label="Reason"><textarea name="reason" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">Submit Manager Entry</button>
-        </form> : null}
+        </KeptForm> : null}
       </div>
 
       <div className="module-grid module-grid--two">
@@ -454,7 +455,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         {on('requests') && !teamOnly && <WorkList title={personal ? 'Your extra-hours requests' : 'Own Unscheduled Work'} items={ownExceptions} kind="own-exception" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} />}
         {on('requests') && capabilities.canReviewUnscheduled ? <WorkList title="Review Queue" items={reviewExceptions} kind="review-exception" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} /> : null}
       </div>
-      {selected === null ? null : <section className="module-card record-detail"><div className="section-heading-row"><div><p className="module-eyebrow">Workforce record</p><h2>{selected.kind.includes("exception") ? "Unscheduled Work" : "Time Log"}</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => { detailEpoch.current++; setSelected(null); }}>Close</button></div><dl className="detail-grid"><div><dt>Start</dt><dd>{displayDateTime(selected.record.starts_at)}</dd></div><div><dt>End</dt><dd>{displayDateTime(selected.record.ends_at)}</dd></div><div><dt>Status</dt><dd>{valueOf(selected.record, "state") || "Recorded"}</dd></div><div><dt>Worked seconds</dt><dd>{valueOf(selected.record, "worked_seconds") || "Pending review"}</dd></div><div className="detail-grid__wide"><dt>Reason or notes</dt><dd>{valueOf(selected.record, "reason") || valueOf(selected.record, "notes") || "None"}</dd></div></dl><div className="module-grid module-grid--two detail-actions">{(selected.kind.startsWith("own-") || (selected.kind === "review-exception" ? capabilities.canCorrectUnscheduled : capabilities.canCorrectLocationRecords)) ? <form className="module-form" onSubmit={(event) => void correctSelected(event)}><h3>Correct Record</h3><WorkCorrectionFields key={String(selected.record.id) + ':' + String(selected.record.version)} record={selected.record} timezone={recordTimezone(selected.record)} busy={busy} /></form> : <p className="field-note">This record is read-only under the current server policy.</p>}<div>{selected.kind === "review-exception" && capabilities.canReviewUnscheduled ? <form className="module-form" onSubmit={(event) => void decideSelected(event)}><h3>Review Decision</h3><Field label="Decision"><select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></Field><Field label="Notes"><textarea name="notes" rows={3} /></Field><button className="module-button" disabled={busy}>Save Decision</button></form> : null}{selected.kind === "own-exception" ? <form className="module-form consequential-action" onSubmit={(event) => void cancelSelected(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Request</button></form> : null}</div></div></section>}
+      {selected === null ? null : <section className="module-card record-detail"><div className="section-heading-row"><div><p className="module-eyebrow">Workforce record</p><h2>{selected.kind.includes("exception") ? "Unscheduled Work" : "Time Log"}</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => { detailEpoch.current++; setSelected(null); }}>Close</button></div><dl className="detail-grid"><div><dt>Start</dt><dd>{displayDateTime(selected.record.starts_at)}</dd></div><div><dt>End</dt><dd>{displayDateTime(selected.record.ends_at)}</dd></div><div><dt>Status</dt><dd>{valueOf(selected.record, "state") || "Recorded"}</dd></div><div><dt>Worked seconds</dt><dd>{valueOf(selected.record, "worked_seconds") || "Pending review"}</dd></div><div className="detail-grid__wide"><dt>Reason or notes</dt><dd>{valueOf(selected.record, "reason") || valueOf(selected.record, "notes") || "None"}</dd></div></dl><div className="module-grid module-grid--two detail-actions">{(selected.kind.startsWith("own-") || (selected.kind === "review-exception" ? capabilities.canCorrectUnscheduled : capabilities.canCorrectLocationRecords)) ? <KeptForm kind="hours.correction" locationId={locationId} record={String(selected.record.id)} label="Time correction" className="module-form" onSubmit={(event) => void correctSelected(event)}><h3>Correct Record</h3><WorkCorrectionFields key={String(selected.record.id) + ':' + String(selected.record.version)} record={selected.record} timezone={recordTimezone(selected.record)} busy={busy} /></KeptForm> : <p className="field-note">This record is read-only under the current server policy.</p>}<div>{selected.kind === "review-exception" && capabilities.canReviewUnscheduled ? <KeptForm kind="hours.decision" locationId={locationId} record={String(selected.record.id)} label="Review decision" className="module-form" onSubmit={(event) => void decideSelected(event)}><h3>Review Decision</h3><Field label="Decision"><select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></Field><Field label="Notes"><textarea name="notes" rows={3} /></Field><button className="module-button" disabled={busy}>Save Decision</button></KeptForm> : null}{selected.kind === "own-exception" ? <KeptForm kind="hours.cancel" locationId={locationId} record={String(selected.record.id)} label="Request cancellation" className="module-form consequential-action" onSubmit={(event) => void cancelSelected(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Request</button></KeptForm> : null}</div></div></section>}
     </div>
   );
 }

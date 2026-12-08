@@ -73,6 +73,10 @@ function SettingsForm({ locations, initial, onClose, onSaved }: { readonly locat
   const [chosen, setChosen] = useState(editable.some((item) => item.id === initial) ? initial : editable[0]?.id ?? "");
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
   const current = editable.find((item) => item.id === chosen);
+  // FX-06: unsent minutes are kept per location in this app session: closing the dialog keeps them (reopening brings them
+  // back, with a Discard choice) and leaving the page asks first.
+  const formRef = useRef<HTMLFormElement>(null);
+  const kept = useKeptForm(formRef, { kind: "hours.settings", path: `/api/v1/locations/${chosen}`, label: "Hours settings" });
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (current === undefined) return;
@@ -82,12 +86,14 @@ function SettingsForm({ locations, initial, onClose, onSaved }: { readonly locat
       await apiSend(`/api/v1/locations/${current.id}/hours-settings`, "POST", { on_time_minutes: number("on_time"), clock_in_reminder_minutes: number("in"),
         clock_out_reminder_minutes: number("out"), expected_version: current.version }, idempotencyKey("hours-settings"));
       toast.success(`Hours settings saved for ${current.name}.`);
+      kept.saved();
       onSaved();
     } catch (error) { setProblem(error instanceof Error ? error.message : "The settings were not saved."); }
     finally { setBusy(false); }
   };
   return <ModalDialog title="Hours settings" sub="On-time minutes and clock reminders, per location." onClose={onClose}>
-    {current === undefined ? <p>You can&apos;t change Hours settings at these locations.</p> : <form key={current.id} className="module-stack" onSubmit={(event) => void save(event)}>
+    {current === undefined ? <p>You can&apos;t change Hours settings at these locations.</p> : <form ref={formRef} key={current.id} className="module-stack" onSubmit={(event) => void save(event)}>
+      <KeptNotice session={kept.session} />
       {editable.length > 1 && <label className="form-field"><span>Location</span><select value={chosen} onChange={(event) => setChosen(event.target.value)}>{editable.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
       <label className="form-field"><span>Counts as on time within (minutes)</span><input name="on_time" type="number" inputMode="numeric" min={0} max={60} required defaultValue={current.on_time_minutes} /></label>
       <p className="field-note">A change applies to pay from today on; days already worked keep the minutes they had.</p>

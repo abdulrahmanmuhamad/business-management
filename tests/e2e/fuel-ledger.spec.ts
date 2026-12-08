@@ -99,6 +99,13 @@ test('An employee enters sales with the Mid grade split; the table is view only;
     const twentyDaysAgo = new Date(Date.parse(`${today}T00:00:00Z`) - 20 * 86_400_000).toISOString().slice(0, 10);
     await start.getByLabel('New start date').fill(twentyDaysAgo);
     await start.getByLabel('Regular opening (gal)').fill('6000');
+    // FX-06: another module and back reopens the change with the typing kept.
+    const modules = ownerPage.getByRole('navigation', { name: 'Daily modules' });
+    await modules.getByRole('link', { name: 'POS reports' }).click();
+    await expect(start).toHaveCount(0);
+    await modules.getByRole('link', { name: /Fuel/u }).click();
+    await expect(start.getByLabel('Regular opening (gal)')).toHaveValue('6000');
+    await expect(start.getByLabel('New start date')).toHaveValue(twentyDaysAgo);
     await start.getByRole('button', { name: 'Save new start' }).click();
     await expect(start.getByText('Start date changed.')).toBeVisible();
     await expect(start).toContainText('Regular 6,000 gal');

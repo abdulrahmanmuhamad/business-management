@@ -19,7 +19,7 @@ Updated 2026-12-07 (remaining-fixes PR; FX-07/02/06 closing PR). Rows follow `in
 | Payouts (vendor, owner expense, **payroll path** `pay-employee`) | Done | Done | Done | Done (both endpoints, kind `operations.payout`) | Payroll fields are drafted only for the author; the recovery list is author-only |
 | Corrections / cancellations (Operations dialog, My Entries) | Done | Done (per record) | N/A (kept in app session; online drafts stay limited to new entries) | Done (`operations.correction`, `operations.cancellation`) | Cancellation is a one-line reason (N/A) |
 | Lottery day (day totals, scratch table, packs/cells, contributions) | Done (day totals) | Done (day totals, per day) | N/A (number grids tied to the day's version) | Done (`lottery.day`) | Scratch table closings save per row as typed (N/A) |
-| Fuel ledger (start, day, deliveries, table, explanation, invoice cost) | Done (day, delivery dialog) | Done (per day; delivery Cancel discards) | N/A (grid values tied to versions) | Done (`fuel.ledger`) | Start, table and explanation are short one-off forms (Open, low risk); photo attach/remove are references (N/A) |
+| Fuel ledger (start, day, deliveries, table, explanation, invoice cost) | Done (start, start change, day, delivery dialog, table edits, month explanation) | Done (per day; start change; table and explanation per product and month; delivery Cancel discards) | N/A (grid values tied to versions) | Done (`fuel.ledger`) | Photo attach/remove are references (N/A) |
 | EBT shift amounts | Done | Done (per shift and entry; Cancel discards) | N/A (one amount per shift) | Done (`ebt.entry`) | Server names the amount field on refusal (FX-02) |
 | POS report capture / review / fix | Done (fix form; capture has no typing, review is buttons with an optional one-line note) | Done (fix form, per report) | N/A (files cannot be restored; the document id is the reference) | Done (`pos.report`) | Capture already keeps its key in a ref (`key.current`); `pos-reports` e2e passes |
 | PNC receipt capture (receipt, typed total, send, reason) | Done (typed total dialog) | Done (per receipt; Cancel discards) | N/A (photo is the source; evidence intake is a separate upload) | Done (`pnc.receipt`) | |
@@ -57,4 +57,7 @@ cancellations of one's own entries keep their record at a location the author ha
 **Hours:** time entry (own and manager), extra hours, corrections, review decisions and cancellations are kept in this app session
 (`KeptForm`) and the leave guard asks first.
 
-**What is still open:** short, low-risk one-off forms with no money typed: fuel start date, fuel table, month explanations, lottery settings, hours settings. Every money writer has recovery and is never sent without it, and every money form protects unsent typing.
+**What is still open:** nothing in code. Fuel start date and start change, the fuel table edits and the month explanation (per product
+and month), and Hours settings (per location) keep unsent typing in this app session, and the leave guard asks first. The lottery settings
+are two switches saved the moment they change: nothing is ever unsent (N/A). Every money writer has recovery and is never sent without it,
+and every form with typing protects it.

@@ -1,6 +1,6 @@
 "use client";
 
-import { KeptNotice, useKeptForm } from "../form-session";
+import { KeptForm, KeptNotice, forgetKept, formScopeKey, keptValues, unsavedForms, useKeptForm } from "../form-session";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, apiGet, apiSend, intentFor, idempotencyKey } from "../module-client-utils";
 import { useToast } from "../toast";
@@ -195,19 +195,25 @@ function StartingInventory({ root, products, canManage, today, onSaved }: {
   return <section className="module-card" aria-labelledby="fuel-start-h">
     <h2 id="fuel-start-h">Starting inventory</h2>
     <p className="field-note">Asked once. Enter the gallons in each tank at the start of the first day you want in the table. After that every day&apos;s opening comes from the day before&apos;s closing. To include earlier days of this month, start on the 1st and fill those days with Edit table.</p>
-    <form className="fuel-ledger__start" onSubmit={(event) => void save(event)}>
+    <KeptForm kind="fuel.start" locationId={locationOf(root)} label="Fuel starting inventory" className="fuel-ledger__start" onSubmit={(event) => void save(event)}>
       <label className="form-field"><span>Start date</span><input name="start_date" type="date" max={today} defaultValue={`${today.slice(0, 7)}-01`} required /></label>
       {products.map((product) => <label key={product} className="form-field"><span>{PRODUCT_LABEL[product]} opening (gal)</span>
         <input name={product} inputMode="numeric" autoComplete="off" required /></label>)}
       <button type="submit" className="module-button" disabled={busy}>Save starting inventory</button>
-    </form>
+    </KeptForm>
     {message && <p className="module-message module-message--error" role="alert">{message}</p>}
   </section>;
 }
 
+/** The location id in a module path (`/api/v1/locations/<id>/...`). */
+const locationOf = (path: string) => /\/api\/v1\/locations\/([0-9a-f-]{36})(?:\/|$)/iu.exec(path)?.[1] ?? "";
+
 /** Owner (15 Nov 2026): move the start of the fuel table and give the gallons in each tank on the new start day. */
 function ChangeStart({ root, data, onSaved }: { readonly root: string; readonly data: LedgerData; readonly onSaved: () => Promise<void> }) {
-  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const changeKey = formScopeKey("fuel.start-change:new", { locationId: locationOf(root) });
+  // FX-06: unsent typing reopens the form when the person comes back.
+  const [open, setOpen] = useState(() => keptValues(changeKey) !== undefined && unsavedForms().some((item) => item.key === changeKey));
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const tanks = data.starts.filter((start) => data.tank_products.includes(start.product));
   const current = tanks.map((start) => start.start_date).sort()[0] ?? data.today;
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -226,14 +232,14 @@ function ChangeStart({ root, data, onSaved }: { readonly root: string; readonly 
     <div className="fuel-ledger__section-head"><h2 id="fuel-start-change-h">Start of the table</h2>
       {!open && <button type="button" className="module-button module-button--secondary" onClick={() => { setOpen(true); setMessage(null); }}>Change start date</button>}</div>
     <p className="field-note">The table starts on {longDate(current)}: {tanks.map((start) => `${PRODUCT_LABEL[start.product]} ${start.opening.toLocaleString("en-US")} gal`).join(" · ")}.</p>
-    {open && <form className="fuel-ledger__start" onSubmit={(event) => void save(event)} aria-label="Change start date">
+    {open && <KeptForm kind="fuel.start-change" locationId={locationOf(root)} label="Fuel start date change" className="fuel-ledger__start" onSubmit={(event) => void save(event)} aria-label="Change start date">
       <p className="field-note">Pick the new first day of the table and the gallons in each tank at the start of that day. Every later opening comes from the day before&apos;s closing. Days entered before a later start are kept, just outside the table; moving the start back shows them again.</p>
       <label className="form-field"><span>New start date</span><input name="start_date" type="date" max={data.today} defaultValue={current} required /></label>
       {tanks.map((start) => <label key={start.product} className="form-field"><span>{PRODUCT_LABEL[start.product]} opening (gal)</span>
         <input name={start.product} inputMode="numeric" autoComplete="off" defaultValue={String(start.opening)} required /></label>)}
       <button type="submit" className="module-button" disabled={busy}>Save new start</button>
-      <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
-    </form>}
+      <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => { forgetKept("fuel.start-change:new", { locationId: locationOf(root) }, false); setOpen(false); }}>Cancel</button>
+    </KeptForm>}
     {message && <p className={`module-message module-message--${message.ok ? "success" : "error"}`} role={message.ok ? "status" : "alert"}>{message.text}</p>}
   </section>;
 }
@@ -544,8 +550,12 @@ function Reconciliation({ root, data, month, tab, tabs, onMonth, onTab, onSaved,
 }) {
   const toast = useToast();
   const result = useMemo(() => ledgerMonth(data, tab, month), [data, tab, month]);
-  const [editing, setEditing] = useState(false);
+  // FX-06: table edits are kept in this app session per product and month; coming back reopens editing.
+  const tableKey = formScopeKey(`fuel.table:${tab}-${month}`, { locationId: locationOf(root) });
+  const [editing, setEditing] = useState(() => data.can_manage && unsavedForms().some((item) => item.key === tableKey));
   const [edits, setEdits] = useState<Readonly<Record<string, string>>>({});
+  const tableForm = useRef<HTMLFormElement>(null);
+  const tableKept = useKeptForm(tableForm, { kind: "fuel.table", path: root, record: `${tab}-${month}`, label: `Fuel table (${PRODUCT_LABEL[tab]})` });
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
   const savedExplanation = data.months.find((item) => item.month.startsWith(month) && item.product === tab)?.explanation ?? "";
   const failed = result.varianceFailed || result.shortageRun;
@@ -562,9 +572,9 @@ function Reconciliation({ root, data, month, tab, tabs, onMonth, onTab, onSaved,
       return value === before ? [] : [{ business_date: date, field, value }];
     });
     if (changes.some((change) => change.value === -1)) { setMessage("Use whole gallons, for example 6,502."); return; }
-    if (changes.length === 0) { setEditing(false); setEdits({}); return; }
+    if (changes.length === 0) { tableKept.cancel(); setEditing(false); setEdits({}); return; }
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/table`, "POST", { product: tab, changes }, idempotencyKey("fuel-table"), undefined, undefined, intentFor("fuel.ledger", root)); await onSaved(); setEditing(false); setEdits({}); toast.success("Table saved. Later days were recalculated."); }
+    try { await apiSend(`${root}/table`, "POST", { product: tab, changes }, idempotencyKey("fuel-table"), undefined, undefined, intentFor("fuel.ledger", root)); tableKept.saved(); await onSaved(); setEditing(false); setEdits({}); toast.success("Table saved. Later days were recalculated."); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
@@ -584,7 +594,7 @@ function Reconciliation({ root, data, month, tab, tabs, onMonth, onTab, onSaved,
       return <td className={mark ? "fuel-ledger__overridden" : undefined} title={mark ? hint : undefined}>{mark ? <><span className="visually-hidden">Edited: </span>{text}</> : text}</td>;
     }
     const key = `${row.date}|${field}`;
-    return <td><input className="fuel-ledger__cell" inputMode="numeric" aria-label={`${shortDate(row.date)} ${field}`}
+    return <td><input className="fuel-ledger__cell" name={key} inputMode="numeric" aria-label={`${shortDate(row.date)} ${field}`}
       value={edits[key] ?? gallons(value)} onChange={(event) => setEdits((current) => ({ ...current, [key]: event.target.value }))} /></td>;
   };
   return <section className="module-card" aria-labelledby="fuel-rec-h">
@@ -602,10 +612,12 @@ function Reconciliation({ root, data, month, tab, tabs, onMonth, onTab, onSaved,
     </div>
     <div role="tablist" aria-label="Fuel type" className="fuel-ledger__tabs">
       {tabs.map((product) => <button key={product} type="button" role="tab" aria-selected={product === tab} className="fuel-ledger__tab"
-        onClick={() => { onTab(product); setEditing(false); setEdits({}); }}>{PRODUCT_LABEL[product]}</button>)}
+        onClick={() => { if (product !== tab) { setEditing(false); setEdits({}); } onTab(product); }}>{PRODUCT_LABEL[product]}</button>)}
     </div>
     <p className="field-note">Underlined numbers in column B are deliveries; press one to see its invoice photos. <strong className="fuel-ledger__legend-red">Red ✎</strong> = changed by hand by the owner or a manager; the original entry and the invoice stay on file.</p>
     {editing && <p className="module-message" role="status">Editing {PRODUCT_LABEL[tab]}: change Opening, Delivered, Sold, Closing or Water. Book, Daily and Cumulative follow the formulas. Empty a cell to go back to the calculated value.</p>}
+    <form ref={tableForm} aria-label="Fuel table" onSubmit={(event) => { event.preventDefault(); void saveEdits(); }}>
+    {editing && <KeptNotice session={tableKept.session} />}
     <div className="fuel-ledger__table-wrap">
       <table className="fuel-ledger__table">
         <thead><tr><th scope="col">Date</th><th scope="col">A · Opening</th><th scope="col">B · Delivered (net)</th><th scope="col">C · Gallons sold</th>
@@ -624,8 +636,9 @@ function Reconciliation({ root, data, month, tab, tabs, onMonth, onTab, onSaved,
           <td>K = {signed(result.k)}</td><td /><td /></tr></tfoot>
       </table>
     </div>
+    </form>
     {editing && <div className="fuel-ledger__actions">
-      <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => { setEditing(false); setEdits({}); }}>Cancel</button>
+      <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => { tableKept.cancel(); setEditing(false); setEdits({}); }}>Cancel</button>
       <button type="button" className="module-button" disabled={busy} onClick={() => void saveEdits()}>Save table changes</button></div>}
     <div className="fuel-ledger__totals">
       <div className="fuel-ledger__total"><span className="field-note">J · Total gallons sold</span><strong>{gallons(result.j)}</strong></div>
@@ -648,18 +661,21 @@ function Explanation({ root, month, product, saved, canManage, onSaved }: {
 }) {
   const toast = useToast();
   const [text, setText] = useState(saved), [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
+  const explanationForm = useRef<HTMLFormElement>(null);
+  const explanationKept = useKeptForm(explanationForm, { kind: "fuel.explanation", path: root, record: `${product}-${month}`, label: "Fuel month explanation" });
   async function save() {
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/explanation`, "POST", { month, product, explanation: text }, idempotencyKey("fuel-explanation"), undefined, undefined, intentFor("fuel.ledger", root)); await onSaved(); toast.success("Explanation saved."); }
+    try { await apiSend(`${root}/explanation`, "POST", { month, product, explanation: text }, idempotencyKey("fuel-explanation"), undefined, undefined, intentFor("fuel.ledger", root)); explanationKept.saved(); await onSaved(); toast.success("Explanation saved."); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
   if (!canManage) return saved === "" ? null : <div className="fuel-ledger__explanation"><strong>Explanation</strong><p>{saved}</p></div>;
-  return <>
+  return <form ref={explanationForm} aria-label="Month explanation" onSubmit={(event) => { event.preventDefault(); if (text !== saved) void save(); }}>
+    <KeptNotice session={explanationKept.session} />
     <label className="form-field fuel-ledger__explanation"><span>Explanation (needed when the check fails; owner/manager)</span>
-      <textarea rows={3} maxLength={4000} value={text} onChange={(event) => setText(event.target.value)}
+      <textarea name="explanation" rows={3} maxLength={4000} value={text} onChange={(event) => setText(event.target.value)}
         placeholder="If K is over L, or there are 7 days of shortages in a row: double-check the numbers, call your TM and IPT, and explain here." /></label>
     {text !== saved && <div className="fuel-ledger__actions"><button type="button" className="module-button" disabled={busy} onClick={() => void save()}>Save explanation</button></div>}
     {message && <p className="module-message module-message--error" role="alert">{message}</p>}
-  </>;
+  </form>;
 }

@@ -25,9 +25,15 @@ rotate it and explicitly repin its public key.
 
 The Node entry point has a four-minute abort deadline. Plaintext requires Linux
 tmpfs. Each encrypted artifact is bounded at 256 MiB; the signed set at 768 MiB;
-there are at most 100,000 referenced objects, each at most 20 MiB. These are refusal
-limits, not measured capacity promises. A larger dataset needs a tested capacity
-change.
+there are at most 100,000 referenced objects. Original evidence retains its20MiB
+database limit; document originals permit50MiB. Ready customer exports are a
+distinct `customer_export` reference with immutable tenant/export/token key,
+attempt version and exact bytes/SHA256, captured under the same database snapshot.
+Their producer permits2GiB; the smaller current archive/set/tmpfs limits mean an
+oversize bundle refuses the entire capture and preserves the last accepted set.
+The accepted-export/backup-capacity mismatch remains engineering work; see
+[selective recovery](tenant-selective-recovery.md). These bounds are not measured
+capacity or RPO promises.
 
 The database clock is read before BEGIN. A repeatable-read read-only exported
 snapshot stays open across pg_dump --snapshot and every referenced immutable
@@ -52,8 +58,9 @@ by itself prove age authentication, off-host custody or working-service recovery
 ## Explicit source installation
 
 1. Review the final commit and required hosted CI; select the running release.
-2. Create an explicitly approved private publication directory, UID/GID 10001,
-   mode 0700. Set BM_ONLINE_PUBLICATION_ROOT.
+2. For the Spaces-only path, create the private publication directory, UID 10001,
+   mode 0700. For a separate read-only SSH account, use the persistent reader-group
+   model below instead. Set BM_ONLINE_PUBLICATION_ROOT.
 3. Generate the online Ed25519 signing key with an approved host tool. Install the
    private file root-owned, group 10001, mode 0640; set BM_ONLINE_SIGNING_KEY_FILE.
    Independently pin the public key and record its fingerprint on the receiver.
@@ -63,8 +70,11 @@ by itself prove age authentication, off-host custody or working-service recovery
 5. Run one online capture and independently verify it before installing/enabling
    the optional source service/timer definitions in infra/staging/systemd.
 
-The source timer is every ten minutes. Measure capture duration, transfer delay
-and clock uncertainty before asserting a fifteen-minute recovery point.
+The source timer is every five minutes. With four-minute capture and transfer
+deadlines plus one-minute publication polling and five seconds of clock
+uncertainty, the scheduling budget is 845 seconds. Lock delays, real I/O,
+provider throughput and service load must still be measured before asserting a
+fifteen-minute recovery point.
 Keep the existing daily coordinated backup throughout qualification. No automatic
 retention deletes online sets or the last verified recoverable set.
 
@@ -92,6 +102,27 @@ profile contains:
 | clockUncertaintyMs | Independently measured upper bound, 0–5000 ms |
 | failureDomainEvidenceReference | Protected operator evidence of a separate failure domain |
 
+For SSH retrieval, install a dedicated non-owner account whose UID differs from
+10001 and a dedicated reader group whose GID differs from the signing/config
+group 10001. Set BM_BACKUP_READER_GID to that reader GID. The publication root is
+UID 10001, dedicated reader GID, mode 2750 (setgid); every new capture directory
+and ciphertext file inherits the group. Before atomic publication, the publisher
+verifies inheritance, makes the completed directory 0750 and every one of its
+eleven encrypted/signed files 0640. The reader has read/traverse access without
+write access to old or future sets. The signing private key remains separate,
+root:10001 mode 0640; curated runtime configuration is not exposed to this group.
+The wrapper refuses mismatched root owner/group/mode or group 10001.
+
+Review the full parent traversal chain without granting read access to secrets.
+Install only the fixed forced SSH reader command, with restrict/no forwarding,
+and confirm under the actual account that list works and a named ciphertext hash
+matches. Verify that this account cannot read the signing key or private runtime
+file and cannot create/replace a published object. That actual OS-account/SSH
+proof is an operational gate; unit permission-bit tests and same-process stream
+fixtures do not prove the live account was installed correctly. A mode-0700
+private source without BM_BACKUP_READER_GID deliberately supports no separate
+SSH reader and is suitable for the root-operated Spaces publisher.
+
 Run node infra/staging/ops/run-online-receiver.mjs followed by the private profile
 path. Signed metadata is authenticated before ciphertext download. Every file is
 fsynced and destination bytes verified again before atomic completed publication.
@@ -110,10 +141,10 @@ The receiver service/timer definitions assume an explicitly installed bm-recover
 account, pinned Node, private profile under /etc/laila26 and private destination
 /var/lib/laila26/recovery. No account or live transfer was created in this work.
 
-The executable transport in this change is restricted SSH. The historically
-approved DigitalOcean Spaces route still needs its separate versioned S3 transport
-implementation and provider verification; missing transport code must not be
-mislabelled as only a missing owner credential.
+The executable transports are restricted SSH and the separately documented
+version-pinned Spaces/S3 path in spaces-backup-transport.md. Both require real
+provider/account permission and recovery evidence; synthetic fixtures do not
+establish off-host protection.
 
 ## Monitoring and held alerts
 
@@ -157,14 +188,19 @@ optimizer-statistics checks with evidence references. RPO uses incident time
 minus the original boundary plus clock uncertainty. Synthetic/same-host/incomplete
 observations cannot pass its live target flag.
 
-The read-only selective-repair guard fingerprints every tenant_id table, tenant
-row, shared identity/control table and migration history, returning counts and
-hashes only. After an explicitly reviewed one-customer repair, every other tenant,
-shared row and schema inventory must remain unchanged. It does not perform a repair
-or replace target-customer financial/evidence reconciliation.
+The selective-repair guard fingerprints every tenant_id table, tenant row, shared
+identity/control table and migration history, returning counts/hashes only.
+[The bounded restore-forward engine](tenant-selective-recovery.md) now performs
+actual owner-approved missing-history-row/original-file repair, with existing
+value conflicts refused and shared/security/control state preserved. It appends
+an immutable operator-attributed request receipt and verifies the guard within
+the transaction. Its real synthetic probe recovers a missing canonical Safe Drop
+and original-command receipt plus corrupt evidence, with unrelated customer and
+shared identity/security data unchanged. It remains a limited maintenance tool,
+not automatic reconciliation of arbitrary changed/corrupt financial history.
 
-A separate-server working-service restore, actual selective repair, delivered
-alert, live source clock and off-host transfer/freshness measurements remain open
+A separate-server working-service restore, live selective-repair acceptance,
+delivered alert, live source clock and off-host transfer/freshness measurements remain open
 until observed. Completion of pg_restore alone closes none of those gates.
 
 ## Repeatable evidence
@@ -180,8 +216,8 @@ database with a synthetic _admin user. Supply exact 18.6 pg_dump/pg_restore and
 age 1.2.1 through PATH, then run the script. Do not print the URL or private keys.
 
 Executed 8 December 2026: a concurrent write committed while the snapshot was
-open; original evidence and document bytes both recovered, newer reference/file
-excluded; all nine age artifacts authenticated; real restricted-protocol copy,
+open; original evidence, document bytes and a distinct ready export bundle all
+recovered, newer original/export reference/files excluded; all nine age artifacts authenticated; real restricted-protocol copy,
 pg_restore and ANALYZE passed; target-only fingerprint change passed and unrelated
 customer change refused. Real filesystem canary and technical collector SQL also
 ran. The probe removed only its random databases and plaintext scratch. All data

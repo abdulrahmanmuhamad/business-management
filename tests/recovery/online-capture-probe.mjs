@@ -31,8 +31,9 @@ try {
   await client.query(`CREATE SCHEMA bm; CREATE SCHEMA bm_migrations;
     CREATE TABLE bm.tenants(id uuid PRIMARY KEY,name text);
     CREATE TABLE bm.canary(tenant_id uuid PRIMARY KEY,value integer);
-    CREATE TABLE bm.evidence_object_versions(tenant_id uuid,storage_provider text,storage_key text,byte_size bigint,checksum_sha256 text);
+    CREATE TABLE bm.evidence_object_versions(tenant_id uuid,object_version integer DEFAULT 1,storage_provider text,storage_key text,byte_size bigint,checksum_sha256 text);
     CREATE TABLE bm.document_objects(tenant_id uuid,storage_key text,byte_size bigint,checksum_sha256 text);
+    CREATE TABLE bm.customer_export_requests(tenant_id uuid,id uuid,lease_token uuid,state text,attempts integer,artifact_bytes bigint,artifact_sha256 text);
     CREATE TABLE bm.durable_jobs(status text,available_at timestamptz,lease_expires_at timestamptz);
     CREATE TABLE bm.notification_dispatches(status text);
     CREATE TABLE bm.request_traces(recorded_at timestamptz,route text,status integer);
@@ -57,20 +58,33 @@ try {
     return key;
   };
   const evidenceKey = await addObject(client, "evidence_object_versions", tenants[0], "synthetic original evidence"), documentKey = await addObject(client, "document_objects", tenants[1], "synthetic document original");
+  const addExport = async content => {
+    const id = randomUUID(), token = randomUUID(), key = `customer-exports/${tenants[0]}/${id}/${token}/bundle.tar.gz`, data = Buffer.from(content);
+    await mkdir(dirname(join(dirs.evidenceRoot, key)), { recursive: true }); await writeFile(join(dirs.evidenceRoot, key), data);
+    await writer.query("INSERT INTO bm.customer_export_requests VALUES($1,$2,$3,'ready',1,$4,$5)", [tenants[0], id, token, data.length, createHash("sha256").update(data).digest("hex")]);
+    return key;
+  };
+  const exportKey = await addExport("synthetic checksum-bound derived export bundle");
   const monitored = await collectOperationalFacts({ client, evidenceRoot: dirs.evidenceRoot, fetcher: async () => new Response(null, { status: 200 }) });
   assert.equal(monitored.storageWritable, true); assert.equal(monitored.notificationFailures, 0); assert.equal(monitored.queueLagSeconds, 0);
   const pgpass = join(root, "pgpass"), escape = value => decodeURIComponent(value).replaceAll("\\", "\\\\").replaceAll(":", "\\:");
   await writeFile(pgpass, [url.hostname, url.port || "5432", "*", escape(url.username), escape(url.password)].join(":") + "\n", { mode: 0o600 });
   const env = { PATH: process.env.PATH, PGHOST: url.hostname, PGPORT: url.port || "5432", PGUSER: decodeURIComponent(url.username), PGDATABASE: sourceDb, PGPASSFILE: pgpass };
-  let concurrentKey;
+  let concurrentKey, concurrentExportKey;
   const capture = await captureEncryptedOnlineSet({ ...dirs, runtimeIdentityFile, source, recipient, signingKey: keys.privateKey, client, env,
     signal: AbortSignal.timeout(240_000), encrypt: async args => {
-      if (args.command === "pg_dump") concurrentKey = await addObject(writer, "evidence_object_versions", tenants[0], "newer write committed while exported snapshot remains open");
+      if (args.command === "pg_dump") {
+        concurrentKey = await addObject(writer, "evidence_object_versions", tenants[0], "newer write committed while exported snapshot remains open");
+        concurrentExportKey = await addExport("newer ready export committed after captured snapshot");
+      }
       return encryptedProducer(args);
     } });
   const boundary = JSON.parse(execFileSync("age", ["--decrypt", "--identity", identity, join(dirs.publicationRoot, capture.id, "boundary-facts.json.age")], { encoding: "utf8" }));
-  assert.equal(boundary.files.length, 2); assert.deepEqual(boundary.files.map(file => file.key).sort(), [evidenceKey, documentKey].sort());
+  assert.equal(boundary.files.length, 3); assert.deepEqual(boundary.files.map(file => file.key).sort(), [evidenceKey, documentKey, exportKey].sort());
   assert.equal(boundary.files.some(file => file.key === concurrentKey), false);
+  assert.equal(boundary.files.some(file => file.key === concurrentExportKey), false);
+  assert.equal(boundary.files.find(file => file.key === exportKey).kind, "customer_export");
+  assert.equal(boundary.files.find(file => file.key === exportKey).version, "1");
   // Every ciphertext authenticates with the separately held recovery identity.
   for (const file of (await readdir(join(dirs.publicationRoot, capture.id))).filter(name => name.endsWith(".age"))) execFileSync("age", ["--decrypt", "--identity", identity, join(dirs.publicationRoot, capture.id, file)], { maxBuffer: 16_777_216 });
   const readRemote = async command => { const [, id, name] = command.split(" "); return { stream: createReadStream(join(dirs.publicationRoot, id, name)), completed: Promise.resolve() }; };
@@ -82,11 +96,13 @@ try {
   await restored.query("ANALYZE");
   assert.equal((await restored.query("SELECT count(*)::integer AS n FROM bm.evidence_object_versions")).rows[0].n, 1);
   assert.equal((await writer.query("SELECT count(*)::integer AS n FROM bm.evidence_object_versions")).rows[0].n, 2);
+  assert.equal((await restored.query("SELECT count(*)::integer AS n FROM bm.customer_export_requests")).rows[0].n, 1);
   const tar = join(root, "evidence.tar.gz");
   await writeFile(tar, execFileSync("age", ["--decrypt", "--identity", identity, join(dirs.receiver, capture.id, "private-evidence.tar.gz.age")], { maxBuffer: 16_777_216 }), { mode: 0o600 });
   execFileSync("tar", ["--extract", "--gzip", "--no-same-owner", "--no-same-permissions", "--file", tar, "--directory", dirs.restoreEvidence]);
   assert.equal((await readFile(join(dirs.restoreEvidence, evidenceKey), "utf8")), "synthetic original evidence");
   assert.equal((await readFile(join(dirs.restoreEvidence, documentKey), "utf8")), "synthetic document original");
+  assert.equal((await readFile(join(dirs.restoreEvidence, exportKey), "utf8")), "synthetic checksum-bound derived export bundle");
   const before = await captureTenantRecoveryFingerprints(restored);
   await restored.query("UPDATE bm.canary SET value=11 WHERE tenant_id=$1", [tenants[0]]);
   const after = await captureTenantRecoveryFingerprints(restored);
@@ -94,7 +110,7 @@ try {
   await restored.query("UPDATE bm.canary SET value=12 WHERE tenant_id=$1", [tenants[1]]);
   const invalid = await captureTenantRecoveryFingerprints(restored);
   assert.throws(() => verifySelectiveRecovery({ before, after: invalid, tenantId: tenants[0] }), /CHANGED_OTHER_CUSTOMER/u);
-  console.log("REAL SYNTHETIC PROBE PASSED: PostgreSQL18.6 snapshot with concurrent commit; age authentication9/9; evidence+document originals2/2; restricted-protocol receive; pg_restore+ANALYZE; selective-repair other-tenant guard. Same host only; no live service/off-host/RPO/RTO claim.");
+  console.log("REAL SYNTHETIC PROBE PASSED: PostgreSQL18.6 snapshot with concurrent original+ready-export commits excluded; age authentication9/9; evidence+document originals2/2 and derived ready export1/1; restricted-protocol receive; pg_restore+ANALYZE; selective-repair other-tenant guard. Same host only; no live service/off-host/RPO/RTO claim.");
 } finally {
   for (const client of clients) await client.end();
   for (const database of created.reverse()) await admin.query(`DROP DATABASE ${database} WITH(FORCE)`);

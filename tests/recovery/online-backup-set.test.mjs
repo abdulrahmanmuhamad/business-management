@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtemp, mkdir, writeFile, readFile, rename } from "node:fs/promises";
+import { chmod, lstat, mkdtemp, mkdir, writeFile, readFile, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encryptedArtifactNames, publishSealedSet, verifyPublishedSet, copyVerifiedSet } from "../../infra/staging/ops/online-backup-set.mjs";
@@ -51,4 +51,20 @@ test("writer-paused or incomplete captures cannot be signed as online complete",
   for (const field of ["writersPaused", "producersComplete", "controlPlaneStable"]) {
     const f = await fixture(); f.metadata[field] = !f.metadata[field]; await assert.rejects(publish(f), /INCOMPLETE_CAPTURE/u);
   }
+});
+test("explicit Linux reader group persists read-only access for every newly published artifact", { skip: process.platform === "win32" ? "POSIX publication ACL is a Linux deployment boundary" : false }, async () => {
+  const f = await fixture(), gid = process.getgid();
+  await chmod(f.published, 0o2750);
+  await publishSealedSet({ sealedDirectory: f.sealed, finalRoot: f.published, metadata: f.metadata, signingKey: f.privateKey, readOnlyGroupId: gid });
+  assert.equal((await lstat(join(f.published, id))).mode & 0o777, 0o750);
+  for (const name of [...encryptedArtifactNames, "publication.json", "publication.sig"]) {
+    const info = await lstat(join(f.published, id, name));
+    assert.equal(info.gid, gid); assert.equal(info.mode & 0o777, 0o640);
+    assert.equal(info.mode & 0o022, 0);
+  }
+});
+test("reader group configuration refuses missing setgid boundary and the signing-key group", async () => {
+  const f = await fixture();
+  await assert.rejects(publishSealedSet({ sealedDirectory: f.sealed, finalRoot: f.published, metadata: f.metadata, signingKey: f.privateKey, readOnlyGroupId: 10001 }), /READ_ONLY_PUBLICATION_GROUP_INVALID/u);
+  if (process.platform !== "win32") await assert.rejects(publishSealedSet({ sealedDirectory: f.sealed, finalRoot: f.published, metadata: f.metadata, signingKey: f.privateKey, readOnlyGroupId: process.getgid() }), /READ_ONLY_PUBLICATION_GROUP_INVALID/u);
 });

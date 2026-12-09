@@ -71,10 +71,14 @@ test('FX-06 Operations corrections: values stay per record, failures keep them, 
     await page.unroute(pattern);
     const gate = hold(page, pattern); await gate.install();
     const saved = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/safe-drops/${a}/corrections`));
+    const refreshedList=page.waitForResponse(async r=>r.request().method()==='GET'&&new URL(r.url()).pathname===`/api/v1/locations/${location}/safe-drops`&&r.status()===200&&(await r.json() as {items:{id:string;amount:{minor_units:string}}[]}).items.some(item=>item.id===a&&item.amount.minor_units==='1234'));
+    const refreshedDetail=page.waitForResponse(async r=>r.request().method()==='GET'&&new URL(r.url()).pathname===`/api/v1/locations/${location}/safe-drops/${a}`&&r.status()===200&&(await r.json() as {version:number}).version===2);
     await form.getByRole('button', { name: 'Save Correction', exact: true }).click(); await gate.seen;
     await form.getByLabel('Amount', { exact: true }).fill('45.67'); await form.locator('textarea[name=notes]').fill('Newer typing');
-    gate.release(); expect((await saved).status()).toBe(200); await gate.remove();
+    gate.release(); expect((await saved).status()).toBe(200);expect((await saved).request().postDataJSON()).toMatchObject({expected_version:1,amount:{minor_units:'1234'},notes:'Submitted correction'});
+    expect((await refreshedList).status()).toBe(200);expect(await(await refreshedDetail).json()).toMatchObject({id:a,version:2,amount:{minor_units:'1234'},notes:'Submitted correction',capabilities:{can_correct:true}});
     await expect(page.getByText('Safe Drop correction saved and prior revisions retained.', { exact: true }).first()).toBeVisible();
+    await gate.remove();
     const actual = await context.request.get(`/api/v1/locations/${location}/safe-drops/${a}`, { headers: reads });
     expect((await actual.json() as { amount: unknown; notes: string })).toMatchObject({ amount: { minor_units: '1234' }, notes: 'Submitted correction' });
     await detail.getByRole('button', { name: 'Close', exact: true }).click();

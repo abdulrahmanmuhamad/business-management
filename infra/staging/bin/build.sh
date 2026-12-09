@@ -7,6 +7,8 @@ archive_verify=""
 if git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   sha="$(git -C "$REPO_ROOT" rev-parse HEAD)"
   test -z "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=no)" || { echo "Tracked checkout must be clean before an image build." >&2; exit 1; }
+  test -z "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=normal -- packages/database/migrations)" || { echo "Migration inventory must match the approved source, including untracked files." >&2; exit 1; }
+  node "$STAGING_DIR/ops/source-migration-head.mjs" verify-git "$REPO_ROOT"
 else
   archive="${BM_SOURCE_ARCHIVE:-}"; expected_archive_sha="${BM_SOURCE_ARCHIVE_SHA256:-}"; sha="${BM_SOURCE_COMMIT:-}"
   test -f "$archive" && [[ "$expected_archive_sha" =~ ^[0-9a-f]{64}$ ]] && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Archive-mode build requires exact source archive, SHA-256 and commit identity." >&2; exit 1; }
@@ -18,7 +20,7 @@ else
 fi
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
 migration_head="$(find "$REPO_ROOT/packages/database/migrations" -maxdepth 1 -type f -name '[0-9][0-9][0-9]_*.sql' -printf '%f\n' | sort | tail -n 1)"
-test "$migration_head" = "245_intent_where_author_worked.sql" || { echo "Migration head is invalid." >&2; exit 1; }
+test "$migration_head" = "$(node "$STAGING_DIR/ops/source-migration-head.mjs" head)" || { echo "Migration head is invalid." >&2; exit 1; }
 work="$(mktemp -d)"
 cleanup() { rm -rf -- "$work"; test -z "$archive_verify" || rm -rf -- "$archive_verify"; }
 trap cleanup EXIT INT TERM

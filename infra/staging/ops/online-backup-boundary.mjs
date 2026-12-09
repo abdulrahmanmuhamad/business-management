@@ -4,6 +4,7 @@ import { mkdir, open, realpath, lstat } from "node:fs/promises";
 import { resolve, dirname, relative, sep } from "node:path";
 
 const keyPattern = /^tenants\/[0-9a-f-]{36}\/evidence\/[0-9a-f-]{36}\/versions\/[1-9][0-9]*\/original$/u;
+const exportKeyPattern = /^customer-exports\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/bundle\.tar\.gz$/u;
 const beneath = (root, path) => { const child = relative(root, path); return child !== "" && child !== ".." && !child.startsWith(`..${sep}`) && !child.startsWith(sep); };
 
 /** Capture primitive only: no timer, production credentials, stop-writer or deletion operation.
@@ -27,16 +28,26 @@ export async function captureOnlineBoundary({ client, dumpSnapshot, copyObject, 
     // Documents (migration 148) share the private store but have independent
     // authoritative object rows. Omitting them yields an incomplete recovery set.
     const documentsPresent = (await client.query("SELECT to_regclass('bm.document_objects') IS NOT NULL AS present")).rows[0]?.present === true;
-    const result = await client.query(`SELECT provider,key,bytes,sha256 FROM (
-      SELECT storage_provider AS provider, storage_key AS key, byte_size::text AS bytes, checksum_sha256 AS sha256
+    const exportsPresent = (await client.query("SELECT to_regclass('bm.customer_export_requests') IS NOT NULL AS present")).rows[0]?.present === true;
+    const result = await client.query(`SELECT provider,key,bytes,sha256,kind,version FROM (
+      SELECT storage_provider AS provider, storage_key AS key, byte_size::text AS bytes, checksum_sha256 AS sha256,
+        'evidence_original' AS kind,object_version::text AS version
       FROM bm.evidence_object_versions
-      ${documentsPresent ? "UNION SELECT 'local-private' AS provider, storage_key AS key, byte_size::text AS bytes, checksum_sha256 AS sha256 FROM bm.document_objects" : ""}
+      ${documentsPresent ? "UNION SELECT 'local-private' AS provider, storage_key AS key, byte_size::text AS bytes, checksum_sha256 AS sha256,'document_original' AS kind,'1' AS version FROM bm.document_objects" : ""}
+      ${exportsPresent ? `UNION SELECT 'local-private' AS provider,'customer-exports/'||tenant_id::text||'/'||id::text||'/'||lease_token::text||'/bundle.tar.gz' AS key,
+        artifact_bytes::text AS bytes,artifact_sha256 AS sha256,'customer_export' AS kind,attempts::text AS version
+        FROM bm.customer_export_requests WHERE state='ready'` : ""}
       ) objects ORDER BY provider,key LIMIT $1`, [maximumReferences + 1]);
     if (result.rows.length > maximumReferences) throw new Error("REFERENCE_LIMIT_EXCEEDED");
-    const keys = new Set();
+    const keys = new Map();
     for (const item of result.rows) {
-      validateReference(item);
-      if (keys.has(item.key)) throw new Error("DUPLICATE_REFERENCE"); keys.add(item.key);
+      validateSnapshotReference(item);
+      if (keys.has(item.key)) {
+        const prior = keys.get(item.key);
+        if (["provider", "bytes", "sha256", "version"].some(field => prior[field] !== item[field]) ||
+            ![prior.kind,item.kind].every(kind => ["evidence_original","document_original"].includes(kind)) || prior.kind === item.kind) throw new Error("DUPLICATE_REFERENCE");
+        prior.kind = "shared_original";
+      } else keys.set(item.key, { ...item });
     }
     // The exported snapshot remains alive until BOTH dump and all referenced files finish.
     // Sequential execution also avoids orphan child jobs on an early reference-copy failure.
@@ -45,7 +56,7 @@ export async function captureOnlineBoundary({ client, dumpSnapshot, copyObject, 
     checkDeadline();
     if (!Number.isSafeInteger(database?.bytes) || database.bytes < 1 || !/^[a-f0-9]{64}$/u.test(database.sha256)) throw new Error("DUMP_RECEIPT_INVALID");
     const files = [];
-    for (const item of result.rows) {
+    for (const item of keys.values()) {
       checkDeadline();
       const copied = await copyObject(item);
       checkDeadline();
@@ -61,9 +72,16 @@ export async function captureOnlineBoundary({ client, dumpSnapshot, copyObject, 
   }
 }
 
-function validateReference(item) {
-  if (item.provider !== "local-private" || !keyPattern.test(item.key) ||
-      !/^[1-9][0-9]*$/u.test(item.bytes) || BigInt(item.bytes) > 20_971_520n ||
+export function validateSnapshotReference(item) {
+  const derived = item.kind === "customer_export";
+  if (item.provider !== "local-private" || !(derived ? exportKeyPattern : keyPattern).test(item.key) ||
+      item.kind !== undefined && !["evidence_original", "document_original", "shared_original", "customer_export"].includes(item.kind) ||
+      item.version !== undefined && !/^[1-9][0-9]*$/u.test(item.version) ||
+      // Document originals share this store and permit 50 MiB (migration 148).
+      // Evidence metadata retains its separate 20 MiB database constraint.
+      // Derived exports have their independent 2 GiB producer limit; the smaller
+      // whole encrypted archive/set/scratch limits still fail closed upstream.
+      !/^[1-9][0-9]*$/u.test(item.bytes) || BigInt(item.bytes) > (derived ? 2_147_483_648n : 52_428_800n) ||
       !/^[a-f0-9]{64}$/u.test(item.sha256)) throw new Error("UNSUPPORTED_OR_INVALID_REFERENCE");
 }
 
@@ -74,7 +92,7 @@ function validateReference(item) {
 export async function copySnapshotObject(sourceRoot, destinationRoot, item, { signal } = {}) {
   const checkDeadline = () => { if (signal?.aborted) throw new Error("CAPTURE_DEADLINE_EXCEEDED"); };
   checkDeadline();
-  validateReference(item);
+  validateSnapshotReference(item);
   const source = await realpath(sourceRoot), destination = await realpath(destinationRoot);
   const input = resolve(source, item.key), output = resolve(destination, item.key);
   if (!beneath(source, input) || !beneath(destination, output)) throw new Error("PATH_OUTSIDE_ROOT");

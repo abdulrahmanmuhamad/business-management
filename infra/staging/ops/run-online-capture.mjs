@@ -21,7 +21,8 @@ try {
   await client.connect();
   const result = await captureEncryptedOnlineSet({ client, source: process.env.BM_RELEASE_SHA, recipient: process.env.BACKUP_AGE_RECIPIENT,
     signingKey: await readFile("/run/secrets/online-signing-key", "utf8"), configurationRoot: "/recovery-config",
-    runtimeIdentityFile: "/runtime/runtime-identities.json", evidenceRoot: "/evidence", publicationRoot: "/online", scratchRoot, env, signal: deadline.signal });
+    runtimeIdentityFile: "/runtime/runtime-identities.json", evidenceRoot: "/evidence", publicationRoot: "/online", scratchRoot, env, signal: deadline.signal,
+    readOnlyGroupId: process.env.BM_BACKUP_READER_GID ? Number(process.env.BM_BACKUP_READER_GID) : undefined });
   console.log(JSON.stringify(result));
 } catch {
   console.error("ONLINE_CAPTURE_FAILED: no new recovery point was accepted; inspect protected operator diagnostics."); process.exitCode = 1;

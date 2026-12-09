@@ -3,12 +3,13 @@ import { resolve } from "node:path";
 import pg from "pg";
 import { migrationChecksums } from "../../../packages/database/scripts/migration-checksum.mjs";
 import { auditRuntimeRoles } from "./audit-runtime-roles.mjs";
+import { sourceMigrationInventory } from "./source-migration-head.mjs";
 
 const url = process.env.OBSERVABILITY_DATABASE_URL ?? process.env.MIGRATION_DATABASE_URL;
 if (!url) throw new Error("OBSERVABILITY_DATABASE_URL is required.");
 const directory = resolve("/opt/bm/packages/database/migrations");
 const files = (await readdir(directory)).filter((name) => /^\d{3}_[a-z0-9_]+\.sql$/u.test(name)).sort();
-const declaredHead = process.env.BM_MIGRATION_HEAD ?? "245_intent_where_author_worked.sql";
+const declaredHead = process.env.BM_MIGRATION_HEAD ?? sourceMigrationInventory().head;
 if (files.at(-1) !== declaredHead) throw new Error("Declared migration head is not present.");
 const expected = new Map();
 for (const file of files) expected.set(file, migrationChecksums(await readFile(resolve(directory, file))));

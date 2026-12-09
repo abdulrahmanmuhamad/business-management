@@ -4,13 +4,13 @@
   "issue": 310,
   "scope": "Finish PR309, then PR301, then verify exact staging. Stop before SMS.",
   "owner": {
-    "status": "active",
+    "status": "surrendered",
     "token": "gas-station-310-foreground-20261209T0753Z-90fea9107891",
     "session": "foreground:20261209T0753Z;workspace:/workspace/scratch/90fea9107891",
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
-  "active_task": "PR309",
-  "phase": "PR309_merged_main_gate",
+  "active_task": "PR309 merged-main gate, then PR301",
+  "phase": "waiting_PR309_merged_main_CI",
   "source": {
     "main": "641f15ad82536066029068bc23a31b73aadd4683",
     "pr309": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
@@ -66,8 +66,9 @@
     ],
     "pr309_merged_main": {
       "run": 48255506220,
+      "status": "in_progress",
       "conclusion": null,
-      "status": "in_progress"
+      "head": "641f15ad82536066029068bc23a31b73aadd4683"
     }
   },
   "queue": [
@@ -172,6 +173,24 @@
       "token": "gas-station-310-foreground-20261209T0753Z-90fea9107891",
       "observed_parent": "50ed83a7e69e15be46a26e1a4a4cb2db9bf8aa29",
       "evidence": "User confirmed starting PR309 merge and authorized continuing. GitHub confirms PR309 merged at641f15ad; merged-main full validation in progress. Saved continuation paused and last invocation completed."
+    },
+    {
+      "event": "owner_merge_verified",
+      "pr": 309,
+      "merge": "641f15ad82536066029068bc23a31b73aadd4683",
+      "merged_at": "2026-12-09T07:50:57Z",
+      "main_gate": 48255506220
+    },
+    {
+      "event": "same_finite_continuation_resumed",
+      "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d",
+      "evidence": "User authorized continue after PR309 merges; exact saved task updated and confirmed active. Scope remains301 and staging, then stop before SMS."
+    },
+    {
+      "event": "foreground_positive_surrender",
+      "token": "gas-station-310-foreground-20261209T0753Z-90fea9107891",
+      "parent": "918e37cec9a387220964bc2247511c1780126188",
+      "evidence": "All reads/admin calls complete, no source write/merge/deploy/test process in flight. Merged-main gate in progress; saved continuation owns no source until it claims exact surrendered state. No engineering after surrender."
     }
   ],
   "next_dependency_gate": "PR309 merged-main full gate48255506220 must succeed before PR301 writes; then compose existing PR301 with accepted main and complete required independent review/full current-head CI before merge and exact staging. Stop before SMS.",
@@ -186,13 +205,13 @@
     ],
     "local_checks": "Scoped ESLint, maintained repair-test TypeScript, diff checks passed. No full local app/browser pass claimed.",
     "review": "Only stored Lead review6254832967 anchors2e9c4ca8. Both later Pay and PNC repairs require applicable independent acceptance. Review packet prepared in issue310 comment7543814696; exact four-file compare, source/tree, green check IDs and boundary recorded.",
-    "external_effects": "Issue310 comment7543814696 created. Saved automation Automation_e0761c3dbc348191a8c4a4e96fb29b8d update returned is_enabled=false/schedule_status=paused. PR309 remains open at2161e98b, no merge attempted. No source or deploy mutation this run, no local test process. No uncertain external effect.",
+    "external_effects": "Owner merged PR309 at641f15ad. Foreground verified merged-main gate48255506220 in progress. Existing finite continuation resumed with refreshed checkpoint; no new automation, source write, merge or deployment by foreground. No local test/source process or uncertain mutation in flight.",
     "artifact": {
       "id": 16255458845,
       "sha256": "bc1f8d9646977ddc4f199f64da204628121506e29a536bcf5ad1e0ec03211955",
       "failure": "PNC reason PUT200 followed by interceptor removal569664.400–569669.207ms overlapping unstarted month GET569665.451ms. Added default-deadline dialog-close assertion before removing interceptor; all prior assertions retained."
     },
-    "automation_status": "paused",
-    "pause_reason": "Both current-head event families green; no independent acceptance of final repairs, no authorized independent reviewer launch under no-subagents rule. Implementing continuation cannot self-certify independence by new invocation."
+    "automation_status": "active",
+    "pause_reason": null
   }
 }

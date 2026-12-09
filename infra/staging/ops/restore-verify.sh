@@ -33,6 +33,9 @@ read -r expected_migration_head expected_migration_count < <(node -e 'const m=JS
 age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/database.dump.age" >"$dump_file"
 createdb -- "$restore_db"; created=true
 pg_restore --exit-on-error --no-owner --no-privileges --dbname="$restore_db" "$dump_file"
+# PostgreSQL dumps omit optimizer statistics. Recovery includes preparing them,
+# before any working-service or timing claim; never ANALYZE the live database.
+PGDATABASE="$restore_db" psql --no-password --set=ON_ERROR_STOP=1 --command='ANALYZE' >/dev/null
 restored_migration_identity="$(
   PGDATABASE="$restore_db" psql \
     --no-password \

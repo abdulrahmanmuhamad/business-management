@@ -49,4 +49,14 @@ free_kb="$(df -Pk "$(env_value "$RELEASE_FILE" BM_BACKUP_HOST_PATH)" | awk 'NR==
 test "$free_kb" -ge 20971520 || { echo "At least 20 GiB free disk is required." >&2; exit 1; }
 compose config --quiet
 validate_release_images "$RELEASE_FILE"
+if [[ "$(compose ps --status running --services postgres)" = "postgres" ]]; then
+  initialized="$(compose exec -T postgres psql --username=postgres --dbname="$(env_value "$SECRETS_FILE" POSTGRES_DATABASE)" --no-password --tuples-only --no-align --set=ON_ERROR_STOP=1 --command="SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='bm')")"
+  case "$initialized" in
+    t) compose --profile operations run --rm --no-deps runtime-role-audit >/dev/null ;;
+    f) echo "Empty database: role safety will be checked transactionally during provisioning and again after migrations." ;;
+    *) echo "Unable to establish database initialization state." >&2; exit 1 ;;
+  esac
+else
+  echo "Database role audit deferred to initial provisioning and finalized migration grants."
+fi
 echo "Staging preflight passed for exact release $release_sha."

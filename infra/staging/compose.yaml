@@ -118,6 +118,22 @@ services:
     restart: "no"
     logging: *logging
 
+  runtime-role-audit:
+    image: ${BM_OPS_IMAGE:?set BM_OPS_IMAGE}
+    profiles: ["operations"]
+    environment:
+      OBSERVABILITY_DATABASE_URL: ${OBSERVABILITY_DATABASE_URL:?set OBSERVABILITY_DATABASE_URL}
+    entrypoint: ["node"]
+    command: ["/opt/bm/infra/staging/ops/run-runtime-role-audit.mjs"]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    networks: ["data"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    restart: "no"
+    logging: *logging
+
   web:
     <<: *app-security
     image: ${BM_WEB_IMAGE:?set BM_WEB_IMAGE}

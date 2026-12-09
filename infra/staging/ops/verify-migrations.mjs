@@ -2,6 +2,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import pg from "pg";
 import { migrationChecksums } from "../../../packages/database/scripts/migration-checksum.mjs";
+import { auditRuntimeRoles } from "./audit-runtime-roles.mjs";
 
 const url = process.env.OBSERVABILITY_DATABASE_URL ?? process.env.MIGRATION_DATABASE_URL;
 if (!url) throw new Error("OBSERVABILITY_DATABASE_URL is required.");
@@ -23,7 +24,9 @@ try {
   }
   const privileges = await pool.query("SELECT has_table_privilege(current_user, 'bm_migrations.applied', 'SELECT') AS can_read, has_table_privilege(current_user, 'bm_migrations.applied', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') AS can_write");
   if (process.env.OBSERVABILITY_DATABASE_URL && (privileges.rows[0]?.can_read !== true || privileges.rows[0]?.can_write !== false)) throw new Error("Migration observer role is not read-only.");
+  const audit = await auditRuntimeRoles(pool);
   console.log(`Migration history verified read-only through ${files.at(-1)} (${files.length} migrations).`);
+  console.log(`Runtime role safety and FORCE RLS verified read-only (${audit.tenantTablesChecked} tenant tables).`);
 } finally {
   await pool.end();
 }

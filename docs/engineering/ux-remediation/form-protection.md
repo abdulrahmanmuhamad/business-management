@@ -107,7 +107,7 @@ back with no request sent.
 | Subform | Scope | Retained | Close / leave | Discard / Cancel | Cleared by | Never kept | Browser proof |
 |---|---|---|---|---|---|---|---|
 | Safe Drop, Payout (new) | location + day | allowlisted fields; online draft | kept; guard asks | Discard (online draft removed in order) | confirmed save of that form | photos | `form-sessions` › unsent entries…; `draft-recovery` (3); `fx06-drafts` (all 7); sweep · Operations · cash |
-| Corrections (Operations) | location + record | named fields | kept | Discard | own save | photos | **No dedicated browser proof yet** (same shared form as the cancellation reason in `fx06-forms` › Operations and My entries) |
+| Corrections (Operations) | location + record | named fields | kept | Discard | own save | photos | `fx06-remaining-core` › Operations corrections (per-record restore, Close, Discard/no request, recoverable refusal, submitted effect and newer typing) |
 | Cancellation reason (Operations, My entries) | location + record | reason | Close keeps | Discard | own confirmed cancellation | — | `fx06-forms` › Operations and My entries: a cancellation reason is kept per record… |
 | Cash: pickup | location | amount, part/full, note; online draft | Escape keeps | Discard | saved pickup | — | `cash-recovery` › an unsent pickup is kept… |
 | Cash: starting balance | location | date, amounts, reason | kept; guard | Discard | save | — | `cash-recovery` › a controlled form…; sweep · Cash |
@@ -120,7 +120,8 @@ back with no request sent.
 | Fuel table edits | location + product + month | edit mode, cells | kept; guard | Discard / Cancel | save of that scope; cells typed during the save or its refresh stay | — | `fx06-closure` › A/B…, C/D…; `fx06-final` › fuel table: typing during a pending save… |
 | Fuel month explanation | location + product + month | text | kept | Discard | save, unless newer typing | — | `fx06-closure` › A/B, C/D, a save clears only its own form… |
 | Fuel invoice cost | location + delivery | supplier, number, due date, all lines incl. added tax rows, note | Later and links ask (another page load: Stay keeps) | Discard and leave | save | photos | `fx06-forms` › Fuel invoice cost: Later and menu links ask first… |
-| EBT shift amounts, PNC typed total | location + shift / receipt | amount | kept | Cancel | save | photos | **No browser proof yet** (needs a shift with an EBT entry / a read receipt) |
+| EBT shift amounts, PNC typed total | location + shift / receipt | amount, date and note as applicable | Close/Escape keep | Cancel | own save | photos | `fx06-remaining-core` › EBT / PNC: real pattern and receipt fixtures; scoped restore, explicit Cancel, recoverable refusal and confirmed API/database effects; EBT newer typing during save |
+| PNC difference reason | location + PNC day | reason | Close/Escape keep | Discard | own confirmed save | — | `fx06-remaining-core` › PNC: previously unnamed/unprotected reason now restores and submits its exact text |
 | POS fix | location + report | every number, short/over choice, grade lines, note | kept per report | Discard (read values back, selects included) | save | — | `fx06-forms` › POS fix form: numbers, grade lines and note are kept… |
 | POS setup, fuel names | location | till, registers, alert; name→fuel matches | kept | Discard | the matching Save | — | `fx06-forms` › POS setup and PNC safe setup…; POS fix test (fuel names part) |
 | PNC safe setup | location | site, serial, links, added name | kept | Discard | save | — | `fx06-forms` › POS setup and PNC safe setup… |
@@ -173,7 +174,11 @@ back with no request sent.
 
 ### What remains
 - **FX-06 is not closed.** Rows marked "No browser proof yet" above have the same shared protection but no dedicated
-  browser test: EBT shift amounts, PNC typed total, Hours time entries / own extra hours / corrections / decisions /
-  cancellations / force clock-out, Operations corrections, schedule template and shift removal, Pay dialogs and tabs. Each
+  browser test: Hours time entries / own extra hours / corrections / decisions /
+  cancellations / force clock-out, schedule template and shift removal, Pay dialogs and tabs. Each
   needs a fixture with the record on screen; that is the next task.
 - Real-device acceptance, usability, rollout and backup/restore are separate (traceability.md).
+
+### Additional verification on 8 Dec 2026
+
+`fx06-remaining-core.spec.ts` adds dedicated, isolated PostgreSQL/browser fixtures for Operations corrections, EBT shift amounts and PNC totals/reasons. The first focused run passed these three scenarios on Node 24.21.0/PostgreSQL 18.6 with local Chromium 158; the pinned Playwright Chromium 153 download was unavailable in this executor. Hosted CI remains required. FX-06 remains open for the Hours, Schedule and Pay rows and for completion of the per-row lifecycle evidence matrix.

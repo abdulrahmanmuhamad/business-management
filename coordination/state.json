@@ -4,9 +4,9 @@
   "issue": 310,
   "scope": "Finish PR309, then PR301, then verify exact staging. Stop before SMS.",
   "owner": {
-    "status": "surrendered",
-    "token": "gas-station-310-continuation-20261209T062934Z-7d6c5198",
-    "session": "continuation:20261209T062934Z;workspace:/workspace/scratch/90fea9107891",
+    "status": "active",
+    "token": "gas-station-310-continuation-20261209T072935Z-c21874ab",
+    "session": "continuation:20261209T072935Z;workspace:/workspace/scratch/90fea9107891",
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
   "active_task": "PR309",
@@ -100,6 +100,11 @@
         48244866896
       ],
       "evidence": "Source publication and comment reconciled. All local commands finished; no local test/source process or mutation in flight. Only CI continues, which owns no source writer. No engineering after surrender."
+    },
+    {
+      "event": "continuation_claim",
+      "token": "gas-station-310-continuation-20261209T072935Z-c21874ab",
+      "observed_parent": "aab707b786680053d7fb282008ea49ea2b737f43"
     }
   ],
   "next_dependency_gate": "Both current-head push/PR full required jobs/gates green AND applicable independent Lead/QA acceptance of final2161e98b repair; guarded normal merge PR309, then merged-main full gate before PR301 writes.",

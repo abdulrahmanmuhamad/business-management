@@ -1,6 +1,6 @@
 "use client";
 
-import { KeptNotice, useKeptForm } from "../form-session";
+import { KeptNotice, useKeptForm, usePendingFinalization, finalizationUnconfirmed } from "../form-session";
 import type { HoursDay, HoursLocation, HoursPerson, HoursRecordRef, HoursRequest, HoursWeek } from "@bm/database";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ModalDialog } from "../modal-dialog";
@@ -245,6 +245,8 @@ function ForceClockOut({ person, onClose, onDone }: { readonly person: HoursPers
   // FX-06: the typed end time and reason are kept when leaving with the dialog open; Cancel discards them.
   const formRef = useRef<HTMLFormElement>(null);
   const kept = useKeptForm(formRef, { kind: "hours.clock-out", path: `/api/v1/locations/${person.location_id}`, record: clock?.id ?? "none", label: `Clock out ${person.name}` });
+  const finalization = usePendingFinalization("hours.clock-out", person.location_id, clock?.id ?? "none");
+  const blocked = busy || finalization.pending;
   if (clock === null || !clock.id) return null;
   const clockId = clock.id;
   const min = localInput(clock.started_at, tz), max = localInput(clock.shift_ends_at, tz);
@@ -252,22 +254,24 @@ function ForceClockOut({ person, onClose, onDone }: { readonly person: HoursPers
     event.preventDefault();
     const instant = zonedInstant(end, tz);
     if (instant === null || end <= min || end > max) { setProblem("Pick a time after the clock-in and no later than the end of the shift."); return; }
+    const pendingToken = finalization.begin(); if (pendingToken === null) return;
     setBusy(true); setProblem(null);
     try {
       await apiSend(`/api/v1/locations/${person.location_id}/clocked-in/${clockId}/force`, "POST", { end_at: instant, reason: reason.trim() || null }, idempotencyKey("clock-force"), undefined, undefined, intentAt('hours.clock-out', person.location_id));
       kept.saved(); toast.success(`${person.name} was clocked out.`); onDone();
-    } catch (error) { setProblem(error instanceof Error ? error.message : "The clock could not be closed."); }
-    finally { setBusy(false); }
+    } catch (error) { finalization.fail(pendingToken); setProblem(error instanceof Error ? error.message : "The clock could not be closed."); }
+    finally { finalization.end(pendingToken); setBusy(false); }
   }
-  return <ModalDialog title={`Force clock out · ${person.name}`} sub={`Clocked in ${clockTime(clock.started_at, tz)} · shift ends ${clockTime(clock.shift_ends_at, tz)}`} onClose={() => { kept.cancel(); onClose(); }}>
+  return <ModalDialog title={`Force clock out · ${person.name}`} sub={`Clocked in ${clockTime(clock.started_at, tz)} · shift ends ${clockTime(clock.shift_ends_at, tz)}`} onClose={onClose}>
     <form ref={formRef} className="module-form" onSubmit={(event) => void submit(event)}>
       <KeptNotice session={kept.session} discardable={false} />
-      <label className="form-field">End time<input name="end_at" type="datetime-local" required value={end} min={min} max={max} onChange={(event) => setEnd(event.target.value)} /></label>
+      <label className="form-field">End time<input name="end_at" readOnly={blocked} type="datetime-local" required value={end} min={min} max={max} onChange={(event) => setEnd(event.target.value)} /></label>
       <p className="field-note">Choose a time after the clock-in and no later than the end of the shift. The end of the shift is filled in for you. If {person.name} stayed longer, they can ask for the extra time and you approve it.</p>
-      <label className="form-field">Reason (optional)<input name="reason" maxLength={400} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+      <label className="form-field">Reason (optional)<input name="reason" readOnly={blocked} maxLength={400} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+      {finalization.failed && !problem && <p role="alert" className="module-message module-message--error">{finalizationUnconfirmed}</p>}
       {problem && <p role="alert" className="module-message module-message--error">{problem}</p>}
-      <div className="module-toolbar"><button type="submit" className="module-button" disabled={busy}>Clock out</button>
-        <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => { kept.cancel(); onClose(); }}>Cancel</button></div>
+      <div className="module-toolbar"><button type="submit" className="module-button" disabled={blocked}>Clock out</button>
+        <button type="button" className="module-button module-button--secondary" disabled={blocked} onClick={() => { kept.cancel(); onClose(); }}>Cancel</button></div>
     </form>
   </ModalDialog>;
 }

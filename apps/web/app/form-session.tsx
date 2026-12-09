@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { useSupportAuthority } from "./support-context";
 
 /**
@@ -85,6 +85,14 @@ export function readFields(form: HTMLFormElement, allow: readonly string[] | "na
   return values;
 }
 
+/** Native date/time controls normalize their default text even before anyone types. */
+function defaultFieldValue(element: HTMLInputElement | HTMLTextAreaElement): string {
+  if (element instanceof HTMLTextAreaElement) return element.defaultValue;
+  const baseline = element.cloneNode(false) as HTMLInputElement;
+  baseline.value = element.defaultValue;
+  return baseline.value;
+}
+
 /** Whether a named text field already differs from what the page rendered (typed before listening started). */
 function typedBeforeListening(form: HTMLFormElement, allow: readonly string[] | "named"): boolean {
   return Array.from(form.elements).some((element) => {
@@ -92,7 +100,7 @@ function typedBeforeListening(form: HTMLFormElement, allow: readonly string[] | 
     if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) return false;
     if (element.name === "" || (allow !== "named" && !allow.includes(element.name))) return false;
     if (element instanceof HTMLInputElement && (fieldTypesNeverKept.has(element.type) || element.type === "checkbox" || element.type === "radio")) return false;
-    return element.value !== element.defaultValue;
+    return element.value !== defaultFieldValue(element);
   });
 }
 
@@ -223,7 +231,8 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
   const timer = useRef<number | undefined>(undefined), restoring = useRef(false), stopped = useRef(false), started = useRef(false);
   useEffect(() => { fields.current = options.fields; label.current = options.label; });
   useEffect(() => {
-    if (element === null || off) return;
+    // A ref can detach before its element-state microtask follows; old DOM must never register under a new scope.
+    if (element === null || element !== form.current || off) return;
     // A marker for audits and browser tests: this form keeps its typing (absent under a support session).
     element.setAttribute("data-kept-form", options.kind);
     let live = true;
@@ -250,6 +259,7 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
     observer.observe(element, { childList: true, subtree: true, attributes: true });
     const settle = window.setTimeout(() => { observer.disconnect(); pending = null; }, 5000);
     if (previous !== undefined) previous.mounted = true;
+    if (previous === undefined || !previous.dirty) queueMicrotask(() => { if (current()) setState({ restored: false, dirty: false }); });
     if (previous !== undefined && previous.dirty) {
       restoring.current = true;
       writeFields(element, previous.values);
@@ -338,9 +348,22 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
       setState({ restored: false, dirty: false }); notify();
     };
     // A submit remembers exactly which typing was sent, so a confirmed save forgets only that (never newer typing).
-    const submitting = () => { submitted.current = kept.get(key)?.values ?? null; };
+    const submitting = () => { capture(); submitted.current = kept.get(key)?.values ?? null; };
+    // Buttons such as Half/All due and bulk choices update React state without emitting input/change for each field.
+    // Capture the allowlisted controls after React commits, while still respecting Cancel/Discard/save generations.
+    const captureAfterReact = () => {
+      if (restoring.current) return;
+      const eventGeneration = generationOf(key);
+      window.setTimeout(() => {
+        if (!live || restoring.current || generationOf(key) !== eventGeneration) return;
+        const values = readFields(element, fields.current), prior = kept.get(key)?.values ?? baseline.current;
+        if (JSON.stringify(values) !== JSON.stringify(prior)) capture();
+      }, 0);
+    };
     element.addEventListener("input", capture);
     element.addEventListener("change", capture);
+    element.addEventListener("change", captureAfterReact);
+    element.addEventListener("click", captureAfterReact);
     element.addEventListener("reset", cleared);
     element.addEventListener("submit", submitting, true);
     // The first values are taken again the moment the person starts on the form (pointer, key or focus come before the change), so values
@@ -348,7 +371,12 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
     // Taken once per start (until the form is clean again): a second event of the same gesture can come after the value
     // already changed.
     started.current = false;
-    const starting = () => { if (!started.current && !touched && kept.get(key)?.dirty !== true) { started.current = true; baseline.current = readFields(element, fields.current); firstValues.set(key, baseline.current); } };
+    const starting = (event: Event) => {
+      if (!started.current && !touched && kept.get(key)?.dirty !== true) { started.current = true; baseline.current = readFields(element, fields.current); firstValues.set(key, baseline.current); }
+      // A real gesture begins the next edit before React renders any conditional fields. Do not let an older restore
+      // replay a checkbox/select during that render, before the browser dispatches its input/change events.
+      if (event.type !== "focusin" && !restoring.current) { touched = true; pending = null; }
+    };
     element.addEventListener("focusin", starting);
     element.addEventListener("pointerdown", starting, true);
     element.addEventListener("keydown", starting, true);
@@ -358,12 +386,12 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
       // What the page rendered is the first value of those fields, not what was already typed into them.
       const first = { ...baseline.current };
       for (const control of Array.from(element.elements)) {
-        if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && control.name in first && typeof first[control.name] === "string") first[control.name] = control.defaultValue;
+        if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && control.name in first && typeof first[control.name] === "string") first[control.name] = defaultFieldValue(control);
       }
       baseline.current = first; firstValues.set(key, first);
       capture();
     }
-    return () => { live = false; observer.disconnect(); window.clearTimeout(settle); window.clearTimeout(timer.current); const entry = kept.get(key); if (entry !== undefined) entry.mounted = false; window.clearTimeout(second); element.removeEventListener("input", capture); element.removeEventListener("change", capture); element.removeEventListener("reset", cleared); element.removeEventListener("submit", submitting, true); element.removeEventListener("focusin", starting); element.removeEventListener("pointerdown", starting, true); element.removeEventListener("keydown", starting, true); };
+    return () => { live = false; observer.disconnect(); window.clearTimeout(settle); window.clearTimeout(timer.current); const entry = kept.get(key); if (entry !== undefined) entry.mounted = false; window.clearTimeout(second); element.removeEventListener("input", capture); element.removeEventListener("change", capture); element.removeEventListener("change", captureAfterReact); element.removeEventListener("click", captureAfterReact); element.removeEventListener("reset", cleared); element.removeEventListener("submit", submitting, true); element.removeEventListener("focusin", starting); element.removeEventListener("pointerdown", starting, true); element.removeEventListener("keydown", starting, true); };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the scope is in `key`; options are read through refs
   }, [element, key, persist, url, off]);
   /**
@@ -399,7 +427,7 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
   const confirmSaved = () => {
     const entry = kept.get(key), sent = submitted.current;
     submitted.current = undefined;
-    if (entry !== undefined && sent !== undefined && sent !== null && entry.values !== sent) return;
+    if (entry !== undefined && sent !== undefined && sent !== null && JSON.stringify(entry.values) !== JSON.stringify(sent)) { firstValues.delete(key); return; }
     kept.delete(key); bump(key); started.current = false;
     if (persist) dropOnlineDraft(url);
     setState({ restored: false, dirty: false }); notify();
@@ -419,7 +447,7 @@ export function KeptNotice({ session, onDiscard, discardable = true }: { readonl
   if (session.restoredFrom === "server") return <p className="kept-notice" role="status">Your draft from {time} is back. It is not posted until you save it. {discard}</p>;
   if (session.draft === "saved" && session.dirty) return <p className="kept-notice kept-notice--quiet" role="status">Draft saved {time} (not posted). {discard}</p>;
   if (session.draft === "error") return <p className="kept-notice" role="status">The draft could not be saved online; it is kept in this app session only. {discard}</p>;
-  if (!session.restored) return null;
+  if (!session.restored) return session.dirty && discardable ? <p className="kept-notice kept-notice--quiet">Unsent changes. {discard}</p> : null;
   return <p className="kept-notice" role="status">Your unsent entry was kept while you were away (in this app session only; it is not saved). {discard}</p>;
 }
 
@@ -510,6 +538,36 @@ export function LeaveGuardProvider({ children }: { readonly children: ReactNode 
   </LeaveContext.Provider>;
 }
 
+// One-use finalizations keep their pending identity across Close/Escape and location remounts. Values stay in the
+// existing form session; the server's original-command receipt remains the only financial authority.
+const pendingFinalizations = new Map<string, { token: object; pending: boolean; failed: boolean }>();
+export const finalizationUnconfirmed = "The previous save could not be confirmed. Check Saves to check before trying again.";
+const pendingListeners = new Set<() => void>();
+const subscribePending = (listener: () => void) => { pendingListeners.add(listener); return () => { pendingListeners.delete(listener); }; };
+const notifyPending = () => { for (const listener of pendingListeners) listener(); };
+export function usePendingFinalization(kind: string, locationId: string, record: string) {
+  const key = formScopeKey(`${kind}:${record}`, { locationId });
+  const state = useSyncExternalStore(subscribePending, () => pendingFinalizations.get(key) ?? null, () => null);
+  return {
+    pending: state?.pending ?? false, failed: state?.failed ?? false,
+    begin: (): object | null => { if (pendingFinalizations.get(key)?.pending) return null; const token = {}; pendingFinalizations.set(key, { token, pending: true, failed: false }); notifyPending(); return token; },
+    fail: (token: object) => { if (pendingFinalizations.get(key)?.token === token) { pendingFinalizations.set(key, { token, pending: false, failed: true }); notifyPending(); } },
+    end: (token: object) => { const current = pendingFinalizations.get(key); if (current?.token === token && current.pending) { pendingFinalizations.delete(key); notifyPending(); } }
+  };
+}
+
+/** Reset only the acknowledged submission; typing entered while it was pending belongs to the next entry. */
+export function resetSubmittedForm(form: HTMLFormElement, submitted: FormData): boolean {
+  const before = [...submitted.entries()], now = [...new FormData(form).entries()];
+  if (before.length !== now.length || now.some(([name, value], index) => {
+    const prior = before[index];
+    return prior === undefined || name !== prior[0] || (typeof value === "string" || typeof prior[1] === "string"
+      ? value !== prior[1] : value.name !== prior[1].name || value.size !== prior[1].size || value.lastModified !== prior[1].lastModified);
+  })) return false;
+  form.reset();
+  return true;
+}
+
 /**
  * FX-06: keep a form's unsent typing in this app session (every named field), for a form whose location is in its
  * module's API path (`/api/v1/locations/<id>/...`). `record` separates one record's form from another's. Returns the
@@ -534,6 +592,8 @@ export function KeptForm({ kind, locationId, record, label, children, ...form }:
   const ref = useRef<HTMLFormElement>(null);
   const kept = useKeptForm(ref, { kind, path: `/api/v1/locations/${locationId}`, record, label });
   const submission = useRef<object | null>(null);
+  const pendingKey = formScopeKey(`${kind}:${record ?? "new"}`, { locationId });
+  const finalizing = useSyncExternalStore(subscribePending, () => pendingFinalizations.get(pendingKey)?.pending ?? false, () => false);
   const { saved } = kept;
   useEffect(() => {
     // Only a confirmed save started by THIS form's submission forgets its typing: a failed or invalid submit keeps it, and
@@ -546,8 +606,8 @@ export function KeptForm({ kind, locationId, record, label, children, ...form }:
     return () => window.removeEventListener("bm:saved-change", confirmed);
   }, [saved]);
   const onSubmit = form.onSubmit;
-  return <form {...form} ref={ref} onSubmit={(event) => { const token = {}; submission.current = token; activeSubmission = token; onSubmit?.(event); }}>
-    <KeptNotice session={kept.session} />
+  return <form {...form} ref={ref} onSubmit={(event) => { const token = {}; submission.current = token; activeSubmission = token; event.currentTarget.dispatchEvent(new CustomEvent("bm:kept-submit", { detail: { submission: token } })); onSubmit?.(event); }}>
+    <KeptNotice session={kept.session} discardable={!finalizing} />
     {children}
   </form>;
 }

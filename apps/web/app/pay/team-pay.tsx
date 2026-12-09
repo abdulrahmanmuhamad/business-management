@@ -39,7 +39,7 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
   const [advances, setAdvances] = useState<readonly PayAdvance[]>([]);
   const [takeBack, setTakeBack] = useState<{ id: string; amount: string } | null>(null);
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
-  // FX-06: unsent typing is kept in this app session only (private pay values are never drafted online). Closing discards.
+  // FX-06: unsent typing is kept in this app session only (private pay values are never drafted online). Close keeps it; Cancel discards.
   const formRef = useRef<HTMLFormElement>(null);
   const kept = useKeptForm(formRef, { kind: "pay.record", path: `/api/v1/locations/${row.location_id}`, date: row.period_end, record: row.employee_location_id, label: `Pay ${row.name}` });
   useEffect(() => {
@@ -70,7 +70,7 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
     } catch (error) { setProblem(problemText(error, "The payment was not saved.")); }
     finally { setBusy(false); }
   };
-  return <ModalDialog title={`Pay ${row.name}`} sub={`${row.location_name} · ${periodText(row.period_start, row.period_end)} · pay day ${shortDate(row.period_end, true)}`} onClose={() => { kept.cancel(); onClose(); }}>
+  return <ModalDialog title={`Pay ${row.name}`} sub={`${row.location_name} · ${periodText(row.period_start, row.period_end)} · pay day ${shortDate(row.period_end, true)}`} onClose={onClose}>
     <form ref={formRef} className="module-stack" onSubmit={(event) => void send(event)}>
       <KeptNotice session={kept.session} discardable={false} />
       <div className="pay-sum"><span>{hoursText(row.paid_seconds)} × {rateText(row.rate)}{Number(row.overtime_seconds) > 0 ? ` + overtime` : ""}</span><span>{dollars(row.earned_minor)}</span>
@@ -79,10 +79,10 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
       <div className="pay-chips"><button type="button" className="pay-chip" onClick={() => setAmount(plainAmount(row.due_minor))}>All due · {dollars(row.due_minor)}</button>
         <button type="button" className="pay-chip" onClick={() => setAmount(plainAmount(String(BigInt(row.due_minor) / 2n)))}>Half · {dollars(String(BigInt(row.due_minor) / 2n))}</button></div>
       {owner && advances.map((advance) => <label key={advance.id} className="pay-advance-take">
-        <input type="checkbox" checked={takeBack?.id === advance.id} onChange={(event) => setTakeBack(event.target.checked ? { id: advance.id, amount: plainAmount(advance.left_minor) } : null)} />
+        <input type="checkbox" name="advance" value={advance.id} checked={takeBack?.id === advance.id} onChange={(event) => setTakeBack(event.target.checked ? { id: advance.id, amount: plainAmount(advance.left_minor) } : null)} />
         <span>Take money back for the advance from {advance.decided_at ? shortDate(advance.decided_at.slice(0, 10)) : shortDate(advance.requested_date)}<small>Advance {dollars(advance.given_minor)} · {dollars(advance.left_minor)} left to pay back · owner only</small></span>
       </label>)}
-      {takeBack && <label className="form-field"><span>Take back for the advance</span><input inputMode="decimal" value={takeBack.amount} onChange={(event) => setTakeBack({ ...takeBack, amount: event.target.value })} /></label>}
+      {takeBack && <label className="form-field"><span>Take back for the advance</span><input name="advance_amount" inputMode="decimal" value={takeBack.amount} onChange={(event) => setTakeBack({ ...takeBack, amount: event.target.value })} /></label>}
       <div className="pay-two">
         <label className="form-field"><span>Method</span><select name="method" value={method} onChange={(event) => setMethod(event.target.value as "Cash" | "Check")}><option>Cash</option><option>Check</option></select></label>
         {method === "Check" && <label className="form-field"><span>Check number</span><input name="check_number" value={check} maxLength={40} onChange={(event) => setCheck(event.target.value)} /></label>}
@@ -90,6 +90,7 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
       <EntryPhotoField label="Photo of the signed slip or check" required photo={photo.photo} onChoose={(file) => void photo.choose(file)} onClear={photo.clear} />
       {after !== null && !over && <p className="pay-after">After this: <strong>{dollars(after.toString())} paid of {dollars(row.earned_minor)}</strong>, {dollars((BigInt(row.earned_minor) - after).toString())} still due · <strong>{after >= BigInt(row.earned_minor) ? "Paid" : "Part paid"}</strong></p>}
       {problem && <p role="alert" className="module-message module-message--error">{problem}</p>}
+      <button type="button" className="module-button module-button--secondary" onClick={() => { kept.cancel(); onClose(); }}>Cancel</button>
       <button type="submit" className="module-button" disabled={busy || (cash !== "0" && !photo.ready)}>Pay {cash === null ? "" : dollars(cash)}</button>
       <p className="field-note">This records one {method.toLowerCase()} payout at {row.location_name} today. On Operations everyone sees “Employee payment”; only the owner and the managers of {row.location_name} see the amount, the name and the photo.</p>
     </form>
@@ -100,6 +101,8 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
 function SetupForm({ row, detail, onSaved }: { readonly row: PayRow; readonly detail: PayPerson; readonly onSaved: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const kept = useKeptForm(formRef, { kind: "pay.person-setup", path: `/api/v1/locations/${row.location_id}`, record: row.employee_location_id, label: `Pay setup for ${row.name}` });
   const [own, setOwn] = useState(detail.own_schedule !== null);
   const [frequency, setFrequency] = useState<PayFrequency>(detail.own_schedule?.frequency ?? "weekly");
   const save = async (event: FormEvent<HTMLFormElement>) => {
@@ -114,22 +117,24 @@ function SetupForm({ row, detail, onSaved }: { readonly row: PayRow; readonly de
       const weekday = Number(form.get("weekday") ?? 0) || null, anchor = String(form.get("anchor") ?? "") || null;
       await apiSend("/api/v1/pay/schedule", "POST", { employee_location_ids: [row.employee_location_id], frequency: own ? frequency : null,
         pay_weekday: own && (frequency === "weekly" || frequency === "biweekly") ? weekday : null, anchor: own && frequency === "biweekly" ? anchor : null }, idempotencyKey("pay-schedule"));
+      kept.saved();
       toast.success(`Pay setup saved for ${row.name}.`);
       onSaved();
     } catch (error) { setProblem(problemText(error, "The pay setup was not saved.")); }
     finally { setBusy(false); }
   };
-  return <form className="module-stack pay-setup" onSubmit={(event) => void save(event)} aria-label="Pay setup">
+  return <form ref={formRef} className="module-stack pay-setup" onSubmit={(event) => void save(event)} aria-label="Pay setup">
+    <KeptNotice session={kept.session} />
     <div className="pay-two">
       <label className="form-field"><span>Hourly rate</span><input name="rate" data-request-field="hourly_rate" inputMode="decimal" defaultValue={detail.rates?.[0]?.rate ? Number(detail.rates[0].rate).toString() : ""} placeholder="14.50" /></label>
       <label className="form-field"><span>Starting</span><input name="from" data-request-field="effective_from" type="date" required defaultValue={detail.rates?.[0]?.effective_from ?? row.period_start} /></label>
     </div>
     <p className="field-note">A new rate starts on a date; earlier days keep the old rate. {row.name} sees their own rate on My pay.</p>
     <fieldset className="vendors-locations"><legend>Pay schedule</legend>
-      <label className="vendors-locations__row"><input type="radio" checked={!own} onChange={() => setOwn(false)} /> The location&apos;s usual schedule</label>
-      <label className="vendors-locations__row"><input type="radio" checked={own} onChange={() => setOwn(true)} /> Their own schedule</label>
+      <label className="vendors-locations__row"><input type="radio" name="schedule_type" value="usual" checked={!own} onChange={() => setOwn(false)} /> The location&apos;s usual schedule</label>
+      <label className="vendors-locations__row"><input type="radio" name="schedule_type" value="own" checked={own} onChange={() => setOwn(true)} /> Their own schedule</label>
       {own && <div className="pay-two">
-        <label className="form-field"><span>How often</span><select value={frequency} onChange={(event) => setFrequency(event.target.value as PayFrequency)}>
+        <label className="form-field"><span>How often</span><select name="frequency" value={frequency} onChange={(event) => setFrequency(event.target.value as PayFrequency)}>
           <option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="semimonthly">Twice a month</option><option value="monthly">Monthly</option></select></label>
         {(frequency === "weekly" || frequency === "biweekly") && <label className="form-field"><span>Pay day</span><select name="weekday" data-request-field="pay_weekday" defaultValue={detail.own_schedule?.pay_weekday ?? 4}>
           {weekdays.map((day, index) => <option key={day} value={index + 1}>{day}</option>)}</select></label>}
@@ -180,51 +185,73 @@ function PersonDialog({ row, onClose, onPay, onChanged }: { readonly row: PayRow
   </ModalDialog>;
 }
 
-/** A location's pay settings: overtime, usual schedule, managers who may set rates (owner), and applying the usual schedule. */
+/** Location selection never renders an editor using another location's reply. */
 function SettingsPanel({ locations, rows, initial, onChanged }: { readonly locations: readonly PayLocation[]; readonly rows: readonly PayRow[]; readonly initial: string; readonly onChanged: () => void }) {
-  const toast = useToast();
   const usable = locations.filter((item) => item.can_settings || item.can_rate);
   const [location, setLocation] = useState(usable.some((item) => item.id === initial) ? initial : usable[0]?.id ?? "");
-  const [settings, setSettings] = useState<PaySettings | null>(null), [problem, setProblem] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState<{ location: string; settings: PaySettings } | null>(null), [problem, setProblem] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   useEffect(() => {
     if (location === "") return;
     let live = true;
-    apiGet<PaySettings>(`/api/v1/locations/${location}/pay-settings`).then((value) => { if (live) { setSettings(value); setProblem(null); } })
+    apiGet<PaySettings>(`/api/v1/locations/${location}/pay-settings`).then((settings) => { if (live) { setLoaded({ location, settings }); setProblem(null); } })
       .catch((error: unknown) => { if (live) setProblem(problemText(error, "Settings could not be loaded.")); });
     return () => { live = false; };
   }, [location, reload]);
-  const [frequency, setFrequency] = useState<PayFrequency | "">("");
-  useEffect(() => { const handle = window.setTimeout(() => setFrequency(settings?.default_frequency ?? ""), 0); return () => window.clearTimeout(handle); }, [settings]);
   const people = useMemo(() => [...new Map(rows.filter((row) => row.location_id === location).map((row) => [row.employee_location_id, row])).values()], [rows, location]);
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const place = usable.find((item) => item.id === location);
-  const save = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (settings === null) return;
-    const form = new FormData(event.currentTarget);
-    setBusy(true); setProblem(null);
-    try {
-      const weekday = Number(form.get("weekday") ?? 0) || null, anchor = String(form.get("anchor") ?? "") || null;
-      await apiSend(`/api/v1/locations/${location}/pay-settings`, "POST", { overtime_enabled: form.get("overtime") === "on",
-        overtime_after_hours: String(form.get("after") ?? "40"), overtime_multiplier: String(form.get("multiplier") ?? "1.5"),
-        default_frequency: frequency === "" ? null : frequency, default_pay_weekday: frequency === "weekly" || frequency === "biweekly" ? weekday : null,
-        default_anchor: frequency === "biweekly" ? anchor : null,
-        rate_managers: settings.owner && settings.managers ? form.getAll("rate_manager").map(String) : null, expected_version: settings.version }, idempotencyKey("pay-settings"));
-      if (chosen.size > 0) await apiSend("/api/v1/pay/schedule", "POST", { employee_location_ids: [...chosen], frequency: null, pay_weekday: null, anchor: null }, idempotencyKey("pay-schedule-all"));
-      toast.success(chosen.size > 0 ? `Saved, and applied to ${chosen.size} ${chosen.size === 1 ? "person" : "people"}.` : "Pay settings saved.");
-      setChosen(new Set()); setReload((value) => value + 1); onChanged();
-    } catch (error) { setProblem(problemText(error, "The settings were not saved.")); }
-    finally { setBusy(false); }
-  };
   if (usable.length === 0) return <p className="field-note">Only the owner, or a manager allowed to change settings, can change pay settings.</p>;
   return <section className="module-stack pay-settings" aria-label="Pay setup">
     {usable.length > 1 && <label className="form-field"><span>Location</span><select value={location} onChange={(event) => setLocation(event.target.value)}>{usable.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
     {problem && <p role="alert" className="module-message module-message--error">{problem}</p>}
-    {settings && <form key={`${location}:${settings.version}`} className="module-stack" onSubmit={(event) => void save(event)}>
+    {loaded?.location === location && place ? <SettingsEditor key={`${location}:${loaded.settings.version}`} location={location} place={place} people={people} settings={loaded.settings}
+      onSaved={() => { setReload((value) => value + 1); onChanged(); }} /> : !problem && <p role="status">Loading pay settings…</p>}
+  </section>;
+}
+
+/** All editor state belongs to the loaded location; the shared hook keeps unsent choices across tabs and locations. */
+function SettingsEditor({ location, place, people, settings, onSaved }: { readonly location: string; readonly place: PayLocation; readonly people: readonly PayRow[]; readonly settings: PaySettings; readonly onSaved: () => void }) {
+  const toast = useToast();
+  const settingsForm = useRef<HTMLFormElement>(null);
+  const keptSettings = useKeptForm(settingsForm, { kind: "pay.settings", path: `/api/v1/locations/${location}`, label: "Pay settings" });
+  const [problem, setProblem] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const [frequency, setFrequency] = useState<PayFrequency | "">(settings.default_frequency ?? "");
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const expectedVersion = useRef(settings.version);
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true); setProblem(null);
+    let configurationSaved = false;
+    try {
+      const weekday = Number(form.get("weekday") ?? 0) || null, anchor = String(form.get("anchor") ?? "") || null;
+      if (settings.can_change) {
+        const saved = await apiSend<PaySettings>(`/api/v1/locations/${location}/pay-settings`, "POST", { overtime_enabled: form.get("overtime") === "on",
+          overtime_after_hours: String(form.get("after") ?? "40"), overtime_multiplier: String(form.get("multiplier") ?? "1.5"),
+          default_frequency: frequency === "" ? null : frequency, default_pay_weekday: frequency === "weekly" || frequency === "biweekly" ? weekday : null,
+          default_anchor: frequency === "biweekly" ? anchor : null,
+          rate_managers: settings.owner && settings.managers ? form.getAll("rate_manager").map(String) : null, expected_version: expectedVersion.current }, idempotencyKey("pay-settings"));
+        // Applying schedules is a separate acknowledged command. A refusal there must not strand a retry on the old settings version.
+        expectedVersion.current = saved.version;
+        configurationSaved = true;
+      }
+      if (chosen.size > 0) await apiSend("/api/v1/pay/schedule", "POST", { employee_location_ids: [...chosen], frequency: null, pay_weekday: null, anchor: null }, idempotencyKey("pay-schedule-all"));
+      keptSettings.saved();
+      toast.success(chosen.size > 0 ? `Saved, and applied to ${chosen.size} ${chosen.size === 1 ? "person" : "people"}.` : "Pay settings saved.");
+      setChosen(new Set()); onSaved();
+    } catch (error) {
+      const message = problemText(error, "The changes could not be confirmed.");
+      setProblem(configurationSaved ? `Pay settings saved. ${message}` : message);
+    }
+    finally { setBusy(false); }
+  };
+  return (
+    <form ref={settingsForm} key={`${location}:${settings.version}`} className="module-stack" onSubmit={(event) => void save(event)}>
+      {problem && <p role="alert" className="module-message module-message--error">{problem}</p>}
+      <KeptNotice session={keptSettings.session} />
       <fieldset className="vendors-locations" disabled={!settings.can_change}><legend>Usual pay schedule at {place?.name}</legend>
         <div className="pay-two">
-          <label className="form-field"><span>How often</span><select value={frequency} onChange={(event) => setFrequency(event.target.value as PayFrequency | "")}>
+          <label className="form-field"><span>How often</span><select name="frequency" value={frequency} onChange={(event) => setFrequency(event.target.value as PayFrequency | "")}>
             <option value="">Not set</option><option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="semimonthly">Twice a month</option><option value="monthly">Monthly</option></select></label>
           {(frequency === "weekly" || frequency === "biweekly") && <label className="form-field"><span>Pay day</span><select name="weekday" data-request-field="default_pay_weekday" defaultValue={settings.default_pay_weekday ?? 4}>
             {weekdays.map((day, index) => <option key={day} value={index + 1}>{day}</option>)}</select></label>}
@@ -234,8 +261,8 @@ function SettingsPanel({ locations, rows, initial, onChanged }: { readonly locat
       </fieldset>
       {people.length > 0 && place?.can_rate && <fieldset className="vendors-locations"><legend>Use the usual schedule for</legend>
         <label className="vendors-locations__row"><input type="checkbox" checked={chosen.size === people.length} onChange={(event) => setChosen(new Set(event.target.checked ? people.map((row) => row.employee_location_id) : []))} /> <strong>Everyone at {place.name}</strong></label>
-        {people.map((row) => <label key={row.employee_location_id} className="vendors-locations__row"><input type="checkbox" checked={chosen.has(row.employee_location_id)}
-          onChange={() => setChosen((current) => { const next = new Set(current); if (next.has(row.employee_location_id)) next.delete(row.employee_location_id); else next.add(row.employee_location_id); return next; })} />
+        {people.map((row) => <label key={row.employee_location_id} className="vendors-locations__row"><input type="checkbox" name="apply_to" value={row.employee_location_id} checked={chosen.has(row.employee_location_id)}
+          onChange={(event) => { const checked = event.target.checked; setChosen((current) => { const next = new Set(current); if (checked) next.add(row.employee_location_id); else next.delete(row.employee_location_id); return next; }); }} />
           {row.name}<small className="field-note">{row.schedule?.source === "own" ? ` · own: ${scheduleText(row.schedule)}` : ""}</small></label>)}
         <p className="field-note">Someone with their own schedule keeps it unless ticked here. Payments already made stay with their pay period.</p>
       </fieldset>}
@@ -252,8 +279,8 @@ function SettingsPanel({ locations, rows, initial, onChanged }: { readonly locat
           <label key={manager.membership_id} className="vendors-locations__row"><input type="checkbox" name="rate_manager" value={manager.membership_id} defaultChecked={manager.can_set_rates} /> {manager.name}</label>)}
         <p className="field-note">Only you see this. A manager who is not ticked does not see rates.</p></fieldset>}
       <button type="submit" className="module-button" disabled={busy || (!settings.can_change && chosen.size === 0)}>{chosen.size > 0 ? `Save and apply to ${chosen.size} ${chosen.size === 1 ? "person" : "people"}` : "Save pay settings"}</button>
-    </form>}
-  </section>;
+    </form>
+  );
 }
 
 /** Advances (owner only): approve or decline requests, and record money paid back with its date. */
@@ -281,10 +308,12 @@ function AdvancesPanel({ onChanged }: { readonly onChanged: () => void }) {
     try {
       await apiSend("/api/v1/pay/advances/paid-back", "POST", { advance_id: back.id, amount_minor: amount, paid_on: String(form.get("paid_on")),
         how: String(form.get("how")) === "pay" ? "pay" : "cash", note: String(form.get("note") ?? "").trim() || null }, idempotencyKey("advance-back"), undefined, undefined, intentAt('pay.advance', back.location_id));
-      toast.success(`Saved ${dollars(amount)} paid back.`); setBack(null); setReload((value) => value + 1); onChanged();
+      keptRepayment.saved(); toast.success(`Saved ${dollars(amount)} paid back.`); setBack(null); setReload((value) => value + 1); onChanged();
     } catch (problem) { setProblem(problemText(problem, "Not saved.")); }
     finally { setBusy(false); }
   };
+  const repaymentForm = useRef<HTMLFormElement>(null);
+  const keptRepayment = useKeptForm(repaymentForm, { kind: "pay.advance-back", path: `/api/v1/locations/${back?.location_id ?? ""}`, record: back?.id ?? "none", label: "Advance repayment" });
   const line = (advance: PayAdvance) => `${advance.name} · ${advance.location_name}`;
   return <section className="module-stack" aria-label="Advances">
     {error && <p role="alert">{error}</p>}
@@ -307,7 +336,8 @@ function AdvancesPanel({ onChanged }: { readonly onChanged: () => void }) {
       {data.closed.length > 0 && <section className="pnc-section" aria-label="Paid back"><h2>Paid back</h2>{data.closed.map((advance) => <p key={advance.id} className="pay-total-line"><span>{line(advance)} · {dollars(advance.given_minor)}</span><span>Paid back</span></p>)}</section>}
     </>}
     {back && <ModalDialog title={`Money paid back · ${back.name}`} sub={`Advance ${dollars(back.given_minor)} · ${dollars(back.left_minor)} left`} onClose={() => setBack(null)}>
-      <form className="module-stack" onSubmit={(event) => void saveBack(event)}>
+      <form ref={repaymentForm} className="module-stack" onSubmit={(event) => void saveBack(event)}>
+        <KeptNotice session={keptRepayment.session} />
         <div className="pay-two"><label className="form-field"><span>Amount</span><input name="amount" data-request-field="amount_minor" inputMode="decimal" defaultValue={plainAmount(back.left_minor)} required /></label>
           <label className="form-field"><span>Paid back on</span><input name="paid_on" type="date" required max={localToday()} defaultValue={localToday()} /></label></div>
         <fieldset className="vendors-locations"><legend>How</legend>

@@ -12,6 +12,12 @@ describe("route context on location switch", () => {
     expect(switched("/operations", "location=A&date=2026-02-30&module=hack&record=123")).toBe("location=B");
     expect(switched("/pos", "location=A&date=2026-12-03&tab=tills&doc=5f0c2a9e-1b2c-4d3e-8f40-1234567890ab")).toBe("location=B&date=2026-12-03&tab=tills");
   });
+  it("preserves only an already-explicit legacy Schedule builder preference", () => {
+    expect(switched("/schedule", "location=A&date=2026-12-03&builder=legacy&record=old&search=person&unknown=value")).toBe("location=B&date=2026-12-03&builder=legacy");
+    expect(switched("/schedule", "location=A&date=2026-12-03&builder=anything-else")).toBe("location=B&date=2026-12-03");
+    expect(switched("/schedule", "location=A&date=2026-12-03")).toBe("location=B&date=2026-12-03");
+    expect(switched("/operations", "location=A&builder=legacy")).toBe("location=B");
+  });
   it("keeps the administration view and the pattern screen, not a cursor", () => {
     expect(switched("/administration", "location=A&view=modules&screen=pattern&cursor=abc")).toBe("location=B&view=modules&screen=pattern");
   });

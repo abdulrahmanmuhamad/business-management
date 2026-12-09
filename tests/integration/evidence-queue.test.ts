@@ -709,6 +709,7 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "OR procedure.proname IN ('customer_export_chunk','customer_export_claim','customer_export_fail','customer_export_file_page','customer_export_finish','customer_export_heartbeat','customer_export_snapshot') " +
       "OR procedure.proname IN ('accountant_cash','accountant_fuel','accountant_lottery','accountant_pay','accountant_payouts','accountant_sales','accountant_summary','month_copy_claim','month_copy_derive','month_copy_save','accountant_mail_claim','accountant_mail_final','accountant_mail_recheck','accountant_mail_settle','calendar_autocopy','cash_weekend_autoconvert','delivery_channels_report','doc_fuel_due','doc_fuel_save','fuel_invoice_read_claim','fuel_invoice_read_fail','fuel_invoice_read_settle','guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job','pos_read_claim','pos_read_fail','pos_read_settle','qb_entry_saved','qb_send_end','qb_tokens_saved','qb_worker_due','qb_worker_month','qb_worker_send_plan'," +
       "'notification_dispatch_claim','notification_dispatch_healthy','notification_dispatch_settle','notification_process_event','notification_schedule_pos_reminders','notification_schedule_void'," +
+      "'license_delivery_authorize','license_delivery_claim','license_delivery_healthy','license_delivery_settle','license_read_authorize','license_read_claim','license_read_settle','license_reminders_schedule'," +
       "'reporting_claim','reporting_schedule','reporting_settle','work_clock_autostop','worker_unresolved_failures')) ORDER BY procedure.proname, pg_get_function_identity_arguments(procedure.oid)"
     );
     expect(routines.rows.map((row) => row.proname)).toEqual([
@@ -731,6 +732,9 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "fuel_invoice_read_claim", "fuel_invoice_read_fail", "fuel_invoice_read_settle",
       // Guest employees whose end time has passed lose their access (owner, 15 Nov 2026).
       "guest_end_due",
+      // Closed-purpose license reader and reminder delivery commands (LIC-01).
+      "license_delivery_authorize", "license_delivery_claim", "license_delivery_healthy", "license_delivery_settle",
+      "license_read_authorize", "license_read_claim", "license_read_settle", "license_reminders_schedule",
       // Earlier closed versions for an accountant view added later (post-#240 audit CP15, migration 226).
       "month_copy_claim", "month_copy_derive", "month_copy_save",
       "notification_dispatch_claim", "notification_dispatch_healthy", "notification_dispatch_settle", "notification_process_event", "notification_schedule_pos_reminders", "notification_schedule_void",

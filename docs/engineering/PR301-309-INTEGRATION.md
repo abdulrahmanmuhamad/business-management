@@ -190,3 +190,52 @@ This source inspection is the implementing coordinator's review, not independent
 QA. Fresh full hosted checks and applicable independent Lead/QA acceptance of
 the final repair remain required before merge, followed by merged-main checks.
 No full local application/browser pass is claimed for this repair.
+
+## PR301 composition after the owner merge of PR309 — 9 December 2026
+
+The owner merged PR309 at `641f15ad82536066029068bc23a31b73aadd4683`
+on 9 December 2026 at 07:50:57 UTC. Its merged-main full quality run
+[48255506220](https://github.com/abdulrahmanmuhamad/business-management/actions/runs/48255506220)
+completed successfully: Full repository validation job148136102911 and
+BM required quality gate job148151107786 both passed. This records the actual
+owner merge and CI; it does not create retrospective independent review.
+
+This composition merges that exact accepted main into existing license head
+`af88d9bec602d7d356dd74343ac178ea742cb46c`, preserving both parent ancestries.
+The isolated source worktree is `/workspace/scratch/90fea9107891/pr301-compose`,
+local branch `codex/pr301-compose-20261209`; remote publication continues the
+existing PR301 branch. Only this coordinator writes. No local application server,
+database or browser has been launched for this composition. Hosted full quality
+owns its isolated synthetic database and pinned browser; no shared test namespace
+or local port is reused.
+
+Git merged without conflicts. Before this evidence update, all seven incoming
+files exactly matched accepted main: the three owner/workforce/pay application
+files, three existing browser files and this integration record. No license
+implementation was rebuilt. All258 main migration files compare byte-for-byte
+with accepted main. License259 compares byte-for-byte with original PR301;
+its SHA256 is `ca4d2492b49972acbd5dceb985d143b95bc2f038c476bed88fe282ebe1c7be5f`.
+Canonical/generated OpenAPI bytes agree and the accepted lockfile is unchanged.
+These structural checks do not establish full runtime acceptance.
+
+Required independent composition review must cover the exact published candidate
+and its main-relative license delta: all six archive tables, exact-column
+classification and redaction, tenant-filtered reader policies, immutable originals
+and history, license contracts/recipient authority, location-before-inbox lock
+ordering with PNC, and source-bound migration/backup/recovery identities. Preserve
+the accepted main form/browser behavior and every privacy/financial assertion.
+Existing historical database/source review is not current composition approval.
+At preflight, PR301's GitHub reviews list was empty and its only conversation
+comment concerned historical migration numbering; no independent current
+composition acceptance was found. No new reviewer/subagent is authorized.
+
+Fresh full current-head push and PR checks must both succeed; record their exact
+run/job results in issue310 and coordinator state. The historical license full
+run48219921666 remains failed (both license browsers passed; six other browser
+failures). All earlier failed gates remain failed evidence. Do not merge until
+independent applicable Lead/QA composition acceptance and all current checks are
+available. Then verify actual merged-main CI before the exact staging workflow.
+Staging receive/build/preflight/deploy/health, source/image/migration identity,
+runtime role/worker health and authenticated license/form/PNC/export smoke remain
+unperformed for this composition. No live provider delivery is claimed. The
+inactive SMS source is preserved unchanged; stop before all further SMS work.

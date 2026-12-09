@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("bebff89572b98e209655e7a0728306aa5c60ed30b6acb3db1f663c840d1c2b7e");
+      .toBe("829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -223,6 +223,44 @@ describe("controlled enrollment OpenAPI contract", () => {
       Reflect.deleteProperty(field.properties,'cancellation_notes');field.required=field.required.filter(name=>name!=='cancellation_notes');
       expect(after).toEqual(before);
     }
+    // LIC-01 is exactly five operations/five schemas plus one notification
+    // kind in two DTOs, layered on the already-reviewed workforce contract.
+    const licenseDeltaBytes=readFileSync('docs/m0/contracts/license-contract-delta.json');
+    expect(createHash('sha256').update(licenseDeltaBytes).digest('hex')).toBe('199075d7c467d09343e8545033a5951cdd46692c7e7b5938da6004771363c628');
+    const licenseDelta=JSON.parse(licenseDeltaBytes.toString('utf8')) as {
+      parent_blob:string;parent_file_sha256:string;license_operations:Record<string,string>;license_schemas:Record<string,string>;
+      notification_schemas:Record<string,{before:string;after:string}>;
+    };
+    const licenseParentBytes=execFileSync('git',['show',licenseDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(licenseParentBytes).digest('hex')).toBe('bebff89572b98e209655e7a0728306aa5c60ed30b6acb3db1f663c840d1c2b7e');
+    expect(licenseDelta.parent_file_sha256).toBe('bebff89572b98e209655e7a0728306aa5c60ed30b6acb3db1f663c840d1c2b7e');
+    const licenseParent=JSON.parse(licenseParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreLicenseBaseline(current:CommercialDocument):void{
+      expect(Object.keys(licenseDelta.license_operations).sort()).toEqual(["get /locations/{locationId}/licenses","get /locations/{locationId}/licenses/{licenseId}","get /locations/{locationId}/licenses/{licenseId}/documents/{documentId}/content","patch /locations/{locationId}/licenses/{licenseId}","post /locations/{locationId}/licenses"]);
+      for(const[key,hash]of Object.entries(licenseDelta.license_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(licenseParent.paths[path],key).toBeUndefined();
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing reviewed license operation');
+        expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(item,method);
+        if(Object.keys(item).length===0)Reflect.deleteProperty(current.paths,path);
+      }
+      expect(Object.keys(licenseDelta.license_schemas).sort()).toEqual(["CodeLicenseFields","CodeLicenseList","CodeLicenseRecipient","CodeLicenseRecord","CodeLicenseReminder"]);
+      for(const[name,hash]of Object.entries(licenseDelta.license_schemas)){
+        expect(licenseParent.components.schemas[name],name).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(Object.keys(licenseDelta.notification_schemas).sort()).toEqual(['CodeNotificationDetail','CodePersonalNotification']);
+      for(const[name,patch]of Object.entries(licenseDelta.notification_schemas)){
+        type NotificationSchema={properties:{kind:{enum:string[]}}};
+        const before=licenseParent.components.schemas[name] as NotificationSchema,after=current.components.schemas[name] as NotificationSchema;
+        expect(operationHash(before),name).toBe(patch.before);expect(operationHash(after),name).toBe(patch.after);
+        expect(before.properties.kind.enum).not.toContain('license_expiry');
+        expect(after.properties.kind.enum).toEqual([...before.properties.kind.enum,'license_expiry'].sort());
+        const restored=structuredClone(after);restored.properties.kind.enum=structuredClone(before.properties.kind.enum);
+        expect(restored,name).toEqual(before);current.components.schemas[name]=structuredClone(before);
+      }
+      expect(current).toEqual(licenseParent);
+    }
     // SV-03 adds four exact operations/two public schemas. The query-reader fix
     // adds only actual previously omitted query parameters to 41 existing
     // operations. Pin the whole delta and prove its structure before restoring
@@ -289,6 +327,7 @@ describe("controlled enrollment OpenAPI contract", () => {
       type Document={paths:Record<string,Record<string,unknown>>;components:{schemas:Record<string,unknown>}};
       const current=JSON.parse(canonical.toString('utf8')) as Document;
       const parent=JSON.parse(sv01Parent.toString('utf8')) as Document;
+      restoreLicenseBaseline(current);
       restoreWorkforceBaseline(current);
       restoreCommercialBaseline(current);
       restoreExportBaseline(current);
@@ -311,6 +350,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     {
       type Operation={'x-bm-contract-level'?:string;'x-bm-adopted-from-design'?:boolean;operationId?:string};
       const current=JSON.parse(canonical.toString('utf8')) as {paths:Record<string,Record<string,Operation>>;components:{schemas:Record<string,unknown>}};
+      restoreLicenseBaseline(current);
       restoreWorkforceBaseline(current);
       restoreCommercialBaseline(current);
       restoreExportBaseline(current);

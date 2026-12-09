@@ -3,6 +3,8 @@ import { localPncImageAdapter } from './pnc-local-ocr.js';
 import { claudePncImageAdapter } from './pnc-ai-reader.js';
 import { claudePosReader } from './pos-ai-reader.js';
 import { processOnePosReading } from './pos-reading.js';
+import { claudeLicenseReader } from './license-reader.js';
+import { processOneLicenseReading, processOneLicenseReminderDelivery } from './license-work.js';
 import { claudeInvoiceReader, processOneFuelInvoiceReading } from './fuel-invoice-reader.js';
 import { createServer } from "node:http";
 import {
@@ -15,6 +17,8 @@ import {
   processOneNotificationEvent,
   scheduleOneVoidSummary,
   scheduleOnePosReportReminder,
+  scheduleDueLicenseReminders,
+  licenseReminderDeliveryHealthy,
   endDueGuests,
   convertDueWeekendCash,
   runCalendarAutocopy,
@@ -41,6 +45,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   // it failed was retried and settled, or superseded by newer work of the same kind); another consumer's success
   // does not. /ready reports the oldest retained failure.
   let notificationFailure: string | undefined;
+  let licenseDeliveryFailure: string | undefined;
   let databaseFailure: string | undefined;
   let failureRevision = 0;
   let consecutiveFailures = 0;
@@ -54,6 +59,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let nextClockStopCheck = 0;
   let nextMonthCopyCheck = 0;
   let nextChannelReport = 0;
+  let nextLicenseReminderCheck = 0;
   // Quiet ticks in a row. A worker with nothing to do slows to one check a second so it does not keep the
   // database busy (owner, 17 Nov 2026: the app felt slow); any work brings it straight back to full speed.
   let quietTicks = 0;
@@ -99,6 +105,9 @@ export function createWorkerRuntime(config: WorkerConfig) {
   // Fuel delivery invoices (migration 169) are read the same way, with the same key.
   const invoiceReader=config.enabled&&config.pncClaudeApiKey?claudeInvoiceReader({apiKey:config.pncClaudeApiKey}):undefined;
   let invoiceReading:Promise<unknown>|undefined;
+  const licenseReader=config.enabled&&config.pncClaudeApiKey?claudeLicenseReader({apiKey:config.pncClaudeApiKey}):undefined;
+  let licenseReading:Promise<unknown>|undefined;
+  let licenseDelivery:Promise<unknown>|undefined;
   let fuelSaving:Promise<unknown>|undefined;
   let customerExporting: Promise<unknown> | undefined;
   const customerExportStorage = config.enabled
@@ -148,6 +157,20 @@ export function createWorkerRuntime(config: WorkerConfig) {
       const notification = await isolated("notification", () => processOneNotificationEvent(pool), idle);
       await isolated("void_summary", () => scheduleOneVoidSummary(pool), idle);
       await isolated("pos_reminders", () => scheduleOnePosReportReminder(pool), idle);
+      // License schedules use the location's local calendar and insert each occasion once. They run without any
+      // external channel configured so in-app reminders still arrive while every user is signed out.
+      if (Date.now() >= nextLicenseReminderCheck) {
+        const started = performance.now(); let processed = 0;
+        // Most licenses share a 9 AM reminder. Drain a bounded batch and revisit backlog after one second,
+        // yielding between batches to operational work instead of delaying the hundredth license for an hour.
+        for (let count = 0; count < 20 && !stopped; count++) {
+          const result = await isolated<Awaited<ReturnType<typeof scheduleDueLicenseReminders>>>("license_reminders", () => scheduleDueLicenseReminders(pool), idle);
+          if (result.status !== 'processed') break;
+          processed++;
+          if (performance.now() - started >= 500) break;
+        }
+        nextLicenseReminderCheck = Date.now() + (processed > 0 ? 1000 : 30_000);
+      }
       // Guest employees whose end time has passed lose their access.
       await isolated("guests", () => endDueGuests(pool), undefined);
       // Documents: last month's fuel table, saved once and again when it changes (checked every 10 minutes).
@@ -201,9 +224,17 @@ export function createWorkerRuntime(config: WorkerConfig) {
         }).catch((error: unknown) => console.error("BM worker channel report failed", { code: databaseErrorCode(error) }));
       }
       const deliveryEnabled=config.enabled&&(config.notificationCapture!==undefined||config.notificationEmail!==undefined||config.notificationPush!==undefined);
+      // Network sends run beside the loop. An unavailable email/push provider cannot delay operational jobs.
+      if (deliveryEnabled && licenseDelivery === undefined && !stopped) {
+        licenseDelivery = isolated("license_delivery", () => processOneLicenseReminderDelivery(pool, notificationTransport, process.env.APP_ORIGIN ?? ''), idle)
+          .catch((error: unknown) => { failDatabase("license_delivery_failed", error); return idle; })
+          .finally(() => { licenseDelivery = undefined; });
+      }
       const dispatch = deliveryEnabled?await isolated("notification_dispatch", () => processOneNotificationDispatch(pool,notificationTransport), {status:'idle'} as Awaited<ReturnType<typeof processOneNotificationDispatch>>):{status:'idle'};
       if(deliveryEnabled||config.accountantMail!==undefined)await isolated("accountant_mail", () => processOneAccountantMail(pool,accountantMailTransport,accountantMailOrigin), {status:'idle'} as Awaited<ReturnType<typeof processOneAccountantMail>>);
       const notificationHealthy=!deliveryEnabled||await notificationDispatchHealthy(pool);
+      const licenseHealthy=!deliveryEnabled||await licenseReminderDeliveryHealthy(pool);
+      licenseDeliveryFailure = licenseHealthy ? undefined : 'license_delivery_unavailable';
       const enqueue = await isolated("evidence_enqueue", () => processOneEvidenceJobEnqueue(pool), idle as Awaited<ReturnType<typeof processOneEvidenceJobEnqueue>>);
       const verificationEnqueue = await isolated("verification_enqueue", () => processOneEvidenceVerificationJobEnqueue(pool), idle as Awaited<ReturnType<typeof processOneEvidenceVerificationJobEnqueue>>);
       const verification = evidenceStorage === undefined
@@ -236,6 +267,10 @@ export function createWorkerRuntime(config: WorkerConfig) {
         // instead of escaping as an unhandled rejection (the reading's own lease lets it be claimed again).
         posReading=isolated("pos_reports",()=>processOnePosReading(pool,posReader,evidenceStorage),idle)
           .catch((error:unknown)=>{failDatabase("pos_reading_failed",error);return idle;}).finally(()=>{posReading=undefined;});
+      }
+      if(licenseReader!==undefined&&evidenceStorage!==undefined&&licenseReading===undefined&&!stopped){
+        licenseReading=isolated("licenses",()=>processOneLicenseReading(pool,licenseReader,evidenceStorage),idle)
+          .catch((error:unknown)=>{failDatabase("license_reading_failed",error);return idle;}).finally(()=>{licenseReading=undefined;});
       }
       if(quickbooksSecret!==undefined&&quickbooksUrls!==undefined&&quickbooksSending===undefined&&!stopped&&Date.now()>=nextQuickbooksCheck){
         nextQuickbooksCheck=Date.now()+10*60_000;
@@ -310,14 +345,14 @@ export function createWorkerRuntime(config: WorkerConfig) {
           lastFailure = unresolved.length === 0 ? undefined : `unresolved_jobs:${unresolved.map(([consumer, n]) => `${consumer}=${n}`).join(",")}`;
         } catch (error) { failDatabase("readiness_failed", error); databaseReady = false; }
       }
-      const ready = config.enabled && !stopped && databaseReady && databaseFailure === undefined && lastFailure === undefined && notificationFailure === undefined && stepFailure === undefined;
+      const ready = config.enabled && !stopped && databaseReady && databaseFailure === undefined && lastFailure === undefined && notificationFailure === undefined && licenseDeliveryFailure === undefined && stepFailure === undefined;
       response.statusCode = ready ? 200 : 503;
       response.end(JSON.stringify({
         service: "worker",
         status: !config.enabled ? "disabled" : ready ? "ready" : "unavailable",
         processing: !config.enabled ? "disabled" : ready ? "ready" : "unavailable",
         database: !config.enabled ? "not_checked" : databaseReady ? "ready" : "unavailable",
-        lastFailure: databaseFailure ?? lastFailure ?? notificationFailure ?? (stepFailure ? `step_failed:${stepFailure}` : null)
+        lastFailure: databaseFailure ?? lastFailure ?? notificationFailure ?? licenseDeliveryFailure ?? (stepFailure ? `step_failed:${stepFailure}` : null)
       }));
       return;
     }
@@ -331,6 +366,8 @@ export function createWorkerRuntime(config: WorkerConfig) {
     await polling;
     await posReading;
     await invoiceReading;
+    await licenseReading;
+    await licenseDelivery;
     await fuelSaving;
     await quickbooksSending;
     await customerExporting;

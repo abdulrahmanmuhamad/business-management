@@ -1,5 +1,7 @@
 # Permission contract
 
+LIC-01 owner amendment (8 December 2026): location licenses are available only to current owners/partners and assigned location managers, intersected with visibility of every preserved source document. Employees and platform support receive no automatic license records, counts, controls, originals or expiry notices. Selected reminder recipients must currently meet the same record/source authority; selection does not create access. Verify this again at scheduling, dispatch, inbox/count/detail reads and original streaming. License email selection is an explicit per-license channel choice independent of operational email fallback; web push additionally requires current recipient opt-in/device binding. Original retention does not weaken source visibility. AI extraction cannot set user-entered renewal instructions or confirm a license.
+
 BM-027A operational JSON reports require the legacy `financial_reports` feature's
 view action with `reports.*`, plus independent Operations view/operations.* at
 every exact location. The name does not authorize financial statements. Employees

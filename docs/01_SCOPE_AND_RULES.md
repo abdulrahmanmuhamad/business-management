@@ -55,6 +55,8 @@ Full support access is time-bound business access, not a platform-admin bypass. 
 Published schedule versions and changes are auditable. Scheduling is not geolocation or proof of presence. Never rewrite a submitted work log just to match the schedule.
 
 ## Phase-two roadmap: older accepted features, not forgotten
+
+Owner amendment, 8 December 2026 (LIC-01): the location license register, Haiku-assisted review, retained originals and renewal history, user-entered Renewal approach (instructions, website and office address), and up to three configurable email/app reminder occasions are approved for implementation now. These extend the existing Documents area for authorized owners, partners and managers. The remaining environmental-library/inspection workflows below remain separate. SMS follows the reviewed email/app stage; provider setup and live activation are separate gates.
 - Proper accounting ledger mappings, approved opening balances, P&L, cash flow, true balance sheets, LLC/location/type/group rollups, consolidation treatment, bank and card settlement reconciliation. Drawer float carried once, not added as daily income; safe drops are movements; vendor payments and invoices are linked.
 - Full bills/partial payments/recurring expenses/vendor credits/refunds/reimbursements and owner-only potential tax-review classifications. More report formats/categories configured by owner.
 - Fuel supplier-email/portal matching, delivered unit/landed costs, selling prices/history and margin valuation. Authorized price-control integration only after an explicit separate decision and real access.

@@ -1,0 +1,28 @@
+{
+  "parent_blob": "2eae4106209dca428a2a4a9c1a22ed97c71dcaef:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "bebff89572b98e209655e7a0728306aa5c60ed30b6acb3db1f663c840d1c2b7e",
+  "license_operations": {
+    "get /locations/{locationId}/licenses": "ae336f26fca913b0537b121cd790616930094f456868fa898144dc9d0fba803c",
+    "post /locations/{locationId}/licenses": "04bd19b60c3adb8c2fd41aff6f931d4c945230658f67bd0353a1aa84719eab64",
+    "get /locations/{locationId}/licenses/{licenseId}": "f845810b8654990b7dde43388e883b89044663c0c4ce64b87abb0edba0284969",
+    "patch /locations/{locationId}/licenses/{licenseId}": "e18100ea0207cf7e44fb100ff60dca8189a6bea96de81f328ff7583047efacb1",
+    "get /locations/{locationId}/licenses/{licenseId}/documents/{documentId}/content": "9bdbc2d1d297384c74f38a8e45125e95df00c2300967035a57f25f3617323031"
+  },
+  "license_schemas": {
+    "CodeLicenseFields": "6b1a14164ada0d2c109bec35fadd35ac5ffc55deeadc5e868352c8bd0943558c",
+    "CodeLicenseList": "e66d21d882f0339793d491bda2663736d96792c9ec17d6f0b19614cd2e8e9410",
+    "CodeLicenseRecipient": "354e8408e22432d60cd300b61d4f15d445bd8294ac4a7a49b84de7c62a982c5b",
+    "CodeLicenseRecord": "833a1862d4c04427fdcde801f7fa7d76a9f8e96562f1d7256bb825cd3bde46ee",
+    "CodeLicenseReminder": "97b8bac8bf467ece221f4913db53b0f6627c1b02e4888f3d407e3fd482d290ec"
+  },
+  "notification_schemas": {
+    "CodeNotificationDetail": {
+      "before": "42fa2387f73c5644fad1bd5161219976f0411b7337822955ae2a55eb55495c58",
+      "after": "31b020fe6a607be6dd7143f5cb0693ea67244d9f4658df5101174eceb8c18c9d"
+    },
+    "CodePersonalNotification": {
+      "before": "316c10b055adc41b89ee2c9bff08be4b01b435adead52a64f4d5c495579b2b75",
+      "after": "a61fa04bc800429da33b100a83e3a42c402327f0cc88eaf65e7da7abccad7566"
+    }
+  }
+}

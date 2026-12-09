@@ -204,6 +204,7 @@ export function DocumentsPage({ locations, initialLocation }: { readonly locatio
         : <button type="button" aria-pressed={!company} onClick={() => switchArea(false)}>{locationName}</button>}
       <button type="button" aria-pressed={company} onClick={() => switchArea(true)}>Company</button>
     </div>
+    {manage && !company && <a className="dc-btn dc-btn--outline" href={`/documents/licenses?location=${location}`}>Licenses &amp; permits →</a>}
     {place.kind === 'docs' && !archived && data?.can_add && <div className="dc-row2">
       <button type="button" className="dc-btn" onClick={() => setSheet({ kind: 'upload' })}>+ Upload</button>
       <button type="button" className="dc-btn dc-btn--outline" onClick={() => setSheet({ kind: 'folder' })}>+ New folder</button>

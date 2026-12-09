@@ -299,6 +299,14 @@ describe("V1 staging deployment package", () => {
       });
       expect(wrongSha.status).not.toBe(0);
       expect(wrongSha.stderr).toContain("Backup release does not match the expected release.");
+      // The unmerged license246 filename was never a historical release head.
+      // Only the actual tracked onboarding246 and final license259 are valid.
+      writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "246_location_licenses.sql" }));
+      const unappliedLicenseHead = run();
+      expect(unappliedLicenseHead.status).not.toBe(0);
+      expect(unappliedLicenseHead.stderr).toContain("Backup release identity is invalid.");
+      writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "246_customer_onboarding_and_lifecycle.sql" }));
+      expect(run("246_customer_onboarding_and_lifecycle.sql").status).toBe(0);
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "073_pnc_genuine_image_adapter.sql" }));
       const unsupported = run();
       expect(unsupported.status).not.toBe(0);

@@ -233,7 +233,7 @@ export const documentViewable = (mediaType: string) => VIEWABLE.has(mediaType.to
  * visibility, photo rule) before every chunk and before a thumbnail is returned; when access is gone, or the stored
  * object changed, the stream stops and storage is closed.
  */
-async function serve(request: Request, file: StoredDocumentFile, recheck: () => Promise<StoredDocumentFile>): Promise<Response> {
+export async function serveDocument(request: Request, file: StoredDocumentFile, recheck: () => Promise<StoredDocumentFile>): Promise<Response> {
   const still = async () => {
     const latest = await recheck();
     if (latest.object_id !== file.object_id || latest.object_version !== file.object_version || latest.sha256 !== file.sha256) {
@@ -301,7 +301,7 @@ export async function documentContentGET(request: Request, { params }: ItemParam
   const itemId = uuidString((await params).itemId);
   if (itemId === null) return invalid();
   const read = () => readDocumentFile(policyPool(), { sessionId: ctx.sessionId, itemId });
-  try { return await serve(request, await read(), read); } catch (e) { return refused(e); }
+  try { return await serveDocument(request, await read(), read); } catch (e) { return refused(e); }
 }
 
 /** GET ?scope=<location>&path=lottery/2026/11/14 : Operations photos by section, year, month and day. */
@@ -316,5 +316,5 @@ export async function operationsPhotoContentGET(request: Request, { params }: { 
   const evidenceId = uuidString((await params).evidenceId), area = scope(new URL(request.url).searchParams.get("scope"));
   if (evidenceId === null || typeof area !== "string") return invalid();
   const read = () => readOperationsPhoto(policyPool(), { sessionId: ctx.sessionId, locationId: area, evidenceId });
-  try { return await serve(request, await read(), read); } catch (e) { return refused(e); }
+  try { return await serveDocument(request, await read(), read); } catch (e) { return refused(e); }
 }

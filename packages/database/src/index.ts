@@ -79,3 +79,4 @@ export * from "./register.js";
 export * from "./customers.js";
 export * from "./customer-budgets.js";
 export * from "./customer-exports.js";
+export * from "./licenses.js";

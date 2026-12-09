@@ -70,6 +70,8 @@
     "tests/e2e/fx06-remaining.spec.ts",
     "tests/unit/route-context.test.ts",
     "tests/integration/resource-context-after-wait.test.ts",
-    "tests/integration/unscheduled-cancellation-notes.test.ts"
+    "tests/integration/unscheduled-cancellation-notes.test.ts",
+    "tests/integration/licenses.test.ts",
+    "tests/integration/license-export-lock-order.test.ts"
   ]
 }

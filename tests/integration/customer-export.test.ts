@@ -47,6 +47,26 @@ async function executor(tenant: string, sql: string, values: readonly unknown[] 
     const result = await client.query(sql,[...values]); await client.query("COMMIT"); return result;
   } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
 }
+async function capturedState(claim:CustomerExportClaim) {
+  const client=await inspect.connect();
+  try {
+    await client.query("BEGIN;SET LOCAL ROLE bm_bootstrap_owner");
+    const row=(await client.query<{rows:number;files:number;snapshot_at:Date|null;maximum_bytes:string|null}>(`SELECT
+      (SELECT count(*)::int FROM bm.customer_export_snapshot_rows x WHERE x.tenant_id=$1 AND x.export_id=$2 AND x.token=$3) AS "rows",
+      (SELECT count(*)::int FROM bm.customer_export_snapshot_files x WHERE x.tenant_id=$1 AND x.export_id=$2 AND x.token=$3) AS files,
+      a.snapshot_at,a.maximum_bytes::text maximum_bytes FROM bm.customer_export_attempts a
+      WHERE a.tenant_id=$1 AND a.export_id=$2 AND a.token=$3`,[claim.tenant_id,claim.id,claim.token])).rows[0];
+    await client.query("COMMIT");if(row===undefined)throw new Error("Expected this fixture's private capture metadata.");return row;
+  }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
+}
+async function makeLoggedOutFixtureDue(claim:CustomerExportClaim) {
+  const client=await inspect.connect();
+  try {
+    await client.query("BEGIN;SET LOCAL ROLE bm_bootstrap_owner");
+    const result=await client.query("UPDATE bm.customer_export_requests SET available_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND lease_token=$3 AND state='queued'",[claim.tenant_id,claim.id,claim.token]);
+    expect(result.rowCount).toBe(1);await client.query("COMMIT");
+  }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
+}
 async function customer(label: string): Promise<Customer> {
   const email = `export-owner-${label}-${suffix}@example.test`;
   const owner = await provisionIdentity(pool,{ email,name:`Synthetic export owner ${label}`,emailVerified:true }), sid = await session(owner);
@@ -154,7 +174,7 @@ describe("complete authorized asynchronous customer export", () => {
     expect(claim.id).toBe(requested.id);
     try {
       const snapshot=await captureCustomerExportSnapshot(worker,claim);
-      expect(snapshot).toMatchObject({tenant_id:a.tenant,export_id:requested.id});
+      expect(snapshot).toMatchObject({tenant_id:a.tenant,export_id:requested.id,maximum_bytes:"2147483648"});
       expect(await heartbeatCustomerExport(worker,claim)).toBe(true);
       const chunks:Buffer[]=[];let ordinal="1",offset="0";
       for (;;) {
@@ -170,6 +190,23 @@ describe("complete authorized asynchronous customer export", () => {
       await failCustomerExport(worker,claim,"AUTHORIZATION_LOST");
     }
   });
+  it("keeps the two-argument worker RPC compatible with its recorded default cap",async()=>{
+    const fresh=await session(b.owner,b.tenant),requested=await requestCustomerExport(pool,{sessionId:fresh,tenantId:b.tenant,idempotencyKey:randomUUID(),formatVersion:1});
+    const claim=await claimCustomerExport(worker);if(claim.status!=="claimed")throw new Error("Expected the legacy worker capture claim");
+    expect(claim.id).toBe(requested.id);
+    const connection=await worker.connect();
+    try {
+      await connection.query("BEGIN ISOLATION LEVEL REPEATABLE READ;SET LOCAL ROLE bm_worker");
+      const legacy=(await connection.query<{snapshot:{tenant_id:string;maximum_bytes:string}}>("SELECT bm.customer_export_snapshot($1,$2) snapshot",[claim.id,claim.token])).rows[0]?.snapshot;
+      expect(legacy).toMatchObject({tenant_id:b.tenant,maximum_bytes:"2147483648"});
+      await connection.query("COMMIT");
+      expect((await capturedState(claim)).maximum_bytes).toBe("2147483648");
+    }finally{
+      await connection.query("ROLLBACK");connection.release();
+      await inspect.query("DELETE FROM bm_auth.sessions WHERE id=$1",[fresh]);await failCustomerExport(worker,claim,"AUTHORIZATION_LOST");
+    }
+  });
+
   it("idempotently exports two unrelated provisioned customers with exact history and original file versions",async () => {
     const before=(await readCustomerUsage(pool,a.session)).items.find(row=>row.resource==="exports")?.used_units??"0";
     const key=randomUUID(), receipts=await Promise.all(Array.from({length:8},()=>request(a,key)));
@@ -184,7 +221,7 @@ describe("complete authorized asynchronous customer export", () => {
     firstA=await readCustomerExport(pool,a.session,a.tenant,firstA.id);firstB=await readCustomerExport(pool,b.session,b.tenant,firstB.id);
     for (const [target,record,foreign] of [[a,firstA,b],[b,firstB,a]] as const) {
       const archive=await unpack(target,record), manifest=archive.manifest;
-      expect(manifest).toMatchObject({format:"bm-customer-export-v1",tenant_id:target.tenant,numeric_encoding:"exact_decimal_strings_recursively",files_count:String(target.originals.size)});
+      expect(manifest).toMatchObject({format:"bm-customer-export-v1",tenant_id:target.tenant,numeric_encoding:"exact_decimal_strings_recursively",files_count:String(target.originals.size),maximum_payload_bytes:"2147483648"});
       const actualRelations=(await inspect.query<{ relation:string }>(`SELECT n.nspname||'.'||c.relname AS relation FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname IN ('bm','bm_auth') AND c.relkind IN ('r','p') ORDER BY relation`)).rows.map(row=>row.relation);
       expect(manifest.coverage.map(row=>row.relation).sort()).toEqual(actualRelations);
@@ -236,6 +273,70 @@ describe("complete authorized asynchronous customer export", () => {
     } finally {await rename(retained,artifact);}
     expect(await customerExportAvailability(pool,a.session,a.tenant,firstA,true)).toMatchObject({id:firstA.id,state:"ready",sha256:firstA.sha256,download_path:firstA.download_path});
     expect((await readCustomerUsage(pool,a.session)).items.find(row=>row.resource==="exports")?.used_units).toBe(before);
+  });
+
+  it("bounds materialized rows before insert and rolls back the whole over-cap capture",async()=>{
+    const fresh=await session(a.owner,a.tenant),requested=await requestCustomerExport(pool,{sessionId:fresh,tenantId:a.tenant,idempotencyKey:randomUUID(),formatVersion:1});
+    const claim=await claimCustomerExport(worker);if(claim.status!=="claimed")throw new Error("Expected the owner's bounded capture claim");
+    expect(claim.id).toBe(requested.id);
+    const originalBytes=[...a.originals.values()].reduce((sum,value)=>sum+BigInt(value.byteLength),0n),rowBudget=8192n;
+    const financial=async()=> (await executor(a.tenant,"SELECT operation_revision_id,amount_minor_units::text amount FROM bm.safe_drop_revisions WHERE tenant_id=$1 ORDER BY operation_revision_id",[a.tenant])).rows;
+    const before=await financial();
+    try {
+      // Nontransactional, fixture-only byte counter observes actual staging
+      // before a rollback. It neither reads nor changes business history.
+      await inspect.query(`CREATE SEQUENCE bm.test_export_staged_bytes;
+        CREATE FUNCTION bm.test_export_staged_bytes() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+        DECLARE prior bigint;BEGIN
+          IF NEW.export_id=TG_ARGV[0]::uuid THEN
+            SELECT CASE WHEN is_called THEN last_value ELSE 0 END INTO prior FROM bm.test_export_staged_bytes;
+            PERFORM setval('bm.test_export_staged_bytes'::regclass,prior+octet_length(NEW.data_text)+1,true);
+          END IF;RETURN NEW;END $$;
+        CREATE TRIGGER test_export_staged_bytes AFTER INSERT ON bm.customer_export_snapshot_rows
+          FOR EACH ROW EXECUTE FUNCTION bm.test_export_staged_bytes('${requested.id}')`);
+      await expect(captureCustomerExportSnapshot(worker,claim,originalBytes+rowBudget)).rejects.toMatchObject({code:"BM413"});
+      const observed=(await inspect.query<{bytes:string}>("SELECT CASE WHEN is_called THEN last_value ELSE 0 END::text bytes FROM bm.test_export_staged_bytes")).rows[0]?.bytes;
+      expect(BigInt(observed??"0")).toBeGreaterThan(0n);expect(BigInt(observed??"0")).toBeLessThanOrEqual(rowBudget);
+      expect(await capturedState(claim)).toEqual({rows:0,files:0,snapshot_at:null,maximum_bytes:null});
+      expect(await financial()).toEqual(before);
+    }finally{
+      await inspect.query("DROP TRIGGER IF EXISTS test_export_staged_bytes ON bm.customer_export_snapshot_rows;DROP FUNCTION IF EXISTS bm.test_export_staged_bytes();DROP SEQUENCE IF EXISTS bm.test_export_staged_bytes");
+      await inspect.query("DELETE FROM bm_auth.sessions WHERE id=$1",[fresh]);await failCustomerExport(worker,claim,"AUTHORIZATION_LOST");
+    }
+  });
+
+  it("uses the worker's configured byte cap before files or rows are staged",async()=>{
+    const fresh=await session(a.owner,a.tenant),requested=await requestCustomerExport(pool,{sessionId:fresh,tenantId:a.tenant,idempotencyKey:randomUUID(),formatVersion:1});
+    const claim=await claimCustomerExport(worker);if(claim.status!=="claimed")throw new Error("Expected the configured worker claim");
+    expect(claim.id).toBe(requested.id);
+    expect(await processClaimedCustomerExport(worker,claim,storage,root,{maximumBytes:1n,minimumFreeBytes:0n})).toMatchObject({status:"queued",exportId:requested.id,error:"CAPACITY_UNAVAILABLE"});
+    expect(await capturedState(claim)).toEqual({rows:0,files:0,snapshot_at:null,maximum_bytes:null});
+    await expect(readFile(customerExportArtifactPath(root,{tenantId:a.tenant,exportId:requested.id,token:claim.token}))).rejects.toMatchObject({code:"ENOENT"});
+    expect(await readCustomerExport(pool,a.session,a.tenant,requested.id)).toMatchObject({state:"queued",error_code:"CAPACITY_UNAVAILABLE"});
+    // End this synthetic originating session, then advance only its technical
+    // polling timestamp so the canonical claim performs ordinary logout cleanup.
+    await inspect.query("DELETE FROM bm_auth.sessions WHERE id=$1",[fresh]);
+    await makeLoggedOutFixtureDue(claim);
+    expect(await claimCustomerExport(worker)).toEqual({status:"idle"});
+    expect(await readCustomerExport(pool,a.session,a.tenant,requested.id)).toMatchObject({state:"authorization_lost"});
+  });
+
+  it("keeps the pending queue bound during original-receipt recovery without charging again",async()=>{
+    const key=randomUUID(),failed=await request(a,key),claim=await claimCustomerExport(worker);
+    if(claim.status!=="claimed")throw new Error("Expected the original recoverable receipt claim");
+    expect(claim.id).toBe(failed.id);expect(await failCustomerExport(worker,claim,"INTEGRITY_FAILURE")).toBe("failed");
+    const original=await readCustomerExport(pool,a.session,a.tenant,failed.id);
+    const pending=await Promise.all([request(a),request(a),request(a)]);
+    const before=(await readCustomerUsage(pool,a.session)).items.find(row=>row.resource==="exports")?.used_units;
+    await expect(request(a,key)).rejects.toMatchObject({code:"BM429"});
+    expect(await readCustomerExport(pool,a.session,a.tenant,failed.id)).toEqual(original);
+    expect((await readCustomerUsage(pool,a.session)).items.find(row=>row.resource==="exports")?.used_units).toBe(before);
+    expect((await processExport()).status).toBe("ready");
+    expect(await request(a,key)).toMatchObject({id:failed.id,state:"queued"});
+    expect((await readCustomerUsage(pool,a.session)).items.find(row=>row.resource==="exports")?.used_units).toBe(before);
+    expect((await executor(a.tenant,"SELECT count(*)::int n FROM bm.customer_export_requests WHERE tenant_id=$1 AND state IN ('queued','preparing')",[a.tenant])).rows[0]?.n).toBe(3);
+    for(let ordinal=0;ordinal<3;ordinal++)expect((await processExport()).status).toBe("ready");
+    for(const record of [...pending,failed])expect(await readCustomerExport(pool,a.session,a.tenant,record.id)).toMatchObject({state:"ready"});
   });
 
   it("uses the configured export budget once and keeps confirmed receipts available at the limit",async()=>{

@@ -39,6 +39,7 @@ function failureCode(error: unknown): CustomerExportFailure {
   const code = databaseErrorCode(error);
   if (code === "BM404") return "AUTHORIZATION_LOST";
   if (code === "BM503") return "SCHEMA_COVERAGE";
+  if (code === "BM413") return "CAPACITY_UNAVAILABLE";
   if (error instanceof CustomerExportCapacityError) return "CAPACITY_UNAVAILABLE";
   if (error instanceof ExportProviderError) return "PROVIDER_UNAVAILABLE";
   if (error instanceof ExportIntegrityError || code === "ENOENT") return "INTEGRITY_FAILURE";
@@ -61,7 +62,7 @@ export async function processClaimedCustomerExport(pool: DatabasePool, claim: Cu
   let workspace: CustomerExportWorkspace | undefined;
   const authorize = async () => { await heartbeatCustomerExport(pool, claim); };
   try {
-    const snapshot = await captureCustomerExportSnapshot(pool, claim);
+    const snapshot = await captureCustomerExportSnapshot(pool, claim,options.maximumBytes??2_147_483_648n);
     if (snapshot.tenant_id!==claim.tenant_id || snapshot.export_id!==claim.id) throw new ExportIntegrityError("Export claim scope does not match its authoritative snapshot.");
     workspace = await createCustomerExportWorkspace(storageRoot, { tenantId: claim.tenant_id, exportId: claim.id, token: claim.token }, {
       maximumBytes: options.maximumBytes ?? 2_147_483_648n,
@@ -106,6 +107,7 @@ export async function processClaimedCustomerExport(pool: DatabasePool, claim: Cu
       release: options.release ?? "unknown", snapshot_at: snapshot.snapshot_at, snapshot_id: snapshot.snapshot_id,
       schema_head: snapshot.schema_head, migrations: snapshot.migrations, coverage: snapshot.coverage,
       rows_count: snapshot.rows_count, files_count: fileCount.toString(), tables, files,
+      maximum_payload_bytes:snapshot.maximum_bytes,
       globally_redacted_json_fields: ["secret", "password", "access_token", "refresh_token", "id_token", "lease_token"],
       retention: { automatic_deletion: false, policy_status: "awaiting_owner_approval" }
     };

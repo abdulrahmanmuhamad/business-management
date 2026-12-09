@@ -65,6 +65,7 @@
     "tests/unit/customer-export-origin.test.ts",
     "tests/e2e/fx06-remaining-core.spec.ts",
     "tests/integration/clock-original-coverage.test.ts",
-    "tests/unit/api-query-alias-contract.test.ts"
+    "tests/unit/api-query-alias-contract.test.ts",
+    "tests/integration/resource-context-after-wait.test.ts"
   ]
 }

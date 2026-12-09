@@ -200,7 +200,7 @@ test('FX-06 EBT: Close and Escape restore amount/note per shift; Cancel drops th
     await dialog.getByLabel('EBT amount', { exact: true }).fill('67.89');
     await dialog.getByLabel('Note (optional)').fill('Newer second shift typing');
     addGate.release(); expect((await added).status()).toBe(200);
-    expect((await added).request().postDataJSON()).toMatchObject({ position: 1, amount_cents: 5678, note: 'Second shift submitted' });
+    expect((await added).request().postDataJSON()).toMatchObject({ position: 2, amount_cents: 5678, note: 'Second shift submitted' });
     expect((await addedRead).status()).toBe(200); await expect(dialog).toHaveCount(0);
     await expect(cards.nth(1)).toContainText('$56.78'); await addGate.remove();
     const afterSecondSave=ebtWrites.length;

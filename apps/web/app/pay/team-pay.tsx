@@ -105,14 +105,19 @@ function SetupForm({ row, detail, onSaved }: { readonly row: PayRow; readonly de
   const kept = useKeptForm(formRef, { kind: "pay.person-setup", path: `/api/v1/locations/${row.location_id}`, record: row.employee_location_id, label: `Pay setup for ${row.name}` });
   const [own, setOwn] = useState(detail.own_schedule !== null);
   const [frequency, setFrequency] = useState<PayFrequency>(detail.own_schedule?.frequency ?? "weekly");
+  // A rate can commit before a separate schedule command is refused. Retrying that
+  // schedule must not append the already acknowledged rate to history again.
+  const acknowledgedRate = useRef<{ rate: string; effective_from: string } | null>(null);
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget), rate = String(form.get("rate") ?? "").trim(), from = String(form.get("from") ?? "");
     setBusy(true); setProblem(null);
     try {
-      if (rate !== "" && (detail.rates?.[0]?.rate === undefined || Number(rate) !== Number(detail.rates[0].rate) || from !== detail.rates[0].effective_from)) {
+      const currentRate = acknowledgedRate.current ?? detail.rates?.[0];
+      if (rate !== "" && (currentRate?.rate === undefined || Number(rate) !== Number(currentRate.rate) || from !== currentRate.effective_from)) {
         if (!/^\d{1,5}(\.\d{1,4})?$/u.test(rate)) throw new Error("Enter the hourly rate, like 14.50.");
         await apiSend("/api/v1/pay/rate", "POST", { employee_location_id: row.employee_location_id, hourly_rate: rate, effective_from: from }, idempotencyKey("pay-rate"));
+        acknowledgedRate.current = { rate, effective_from: from };
       }
       const weekday = Number(form.get("weekday") ?? 0) || null, anchor = String(form.get("anchor") ?? "") || null;
       await apiSend("/api/v1/pay/schedule", "POST", { employee_location_ids: [row.employee_location_id], frequency: own ? frequency : null,
@@ -120,7 +125,7 @@ function SetupForm({ row, detail, onSaved }: { readonly row: PayRow; readonly de
       kept.saved();
       toast.success(`Pay setup saved for ${row.name}.`);
       onSaved();
-    } catch (error) { setProblem(problemText(error, "The pay setup was not saved.")); }
+    } catch (error) { setProblem(`${acknowledgedRate.current ? "Hourly rate saved. " : ""}${problemText(error, "The pay schedule was not saved.")}`); }
     finally { setBusy(false); }
   };
   return <form ref={formRef} className="module-stack pay-setup" onSubmit={(event) => void save(event)} aria-label="Pay setup">
@@ -319,6 +324,20 @@ function AdvancesPanel({ onChanged }: { readonly onChanged: () => void }) {
   const repaymentForm = useRef<HTMLFormElement>(null);
   const keptRepayment = useKeptForm(repaymentForm, { kind: "pay.advance-back", path: `/api/v1/locations/${back?.location_id ?? ""}`, record: back?.id ?? "none", label: "Advance repayment" });
   const line = (advance: PayAdvance) => `${advance.name} · ${advance.location_name}`;
+  const openRepayment = async (id: string) => {
+    setBusy(true); setError(null); setProblem(null);
+    try {
+      // A just-confirmed repayment may precede the panel's background refresh.
+      // Establish its current balance before mounting a form whose Discard defaults
+      // must reflect the confirmed ledger rather than an older list snapshot.
+      const fresh = await apiGet<PayAdvances>("/api/v1/pay/advances");
+      const advance = fresh.open.find(item => item.id === id);
+      setData(fresh);
+      if (advance === undefined) throw new Error("This advance is no longer open. Refresh the list.");
+      setBack(advance);
+    } catch (error) { setError(problemText(error, "The current advance could not be loaded.")); }
+    finally { setBusy(false); }
+  };
   return <section className="module-stack" aria-label="Advances">
     {error && <p role="alert">{error}</p>}
     {data === null && error === null && <p role="status">Loading advances…</p>}
@@ -335,7 +354,7 @@ function AdvancesPanel({ onChanged }: { readonly onChanged: () => void }) {
           <div className="pay-total-line"><strong>{line(advance)}</strong><strong>{dollars(advance.left_minor)} left</strong></div>
           <p className="field-note">{dollars(advance.given_minor)} given {advance.decided_at ? shortDate(advance.decided_at.slice(0, 10), true) : ""}{advance.repaid_minor !== "0" ? ` · ${dollars(advance.repaid_minor)} paid back` : ""}</p>
           {advance.repayments.length > 0 && <ul className="vendors-payouts">{advance.repayments.map((item) => <li key={item.id}><span>{shortDate(item.date.slice(0, 10), true)} · {item.how === "pay" ? "taken out of pay" : "handed back"}{item.note ? ` · ${item.note}` : ""}</span><span>{dollars(item.amount_minor)}</span></li>)}</ul>}
-          <button type="button" className="module-button module-button--secondary" onClick={() => { setProblem(null); setBack(advance); }}>Record money paid back</button></div>)}
+          <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void openRepayment(advance.id)}>Record money paid back</button></div>)}
       </section>
       {data.closed.length > 0 && <section className="pnc-section" aria-label="Paid back"><h2>Paid back</h2>{data.closed.map((advance) => <p key={advance.id} className="pay-total-line"><span>{line(advance)} · {dollars(advance.given_minor)}</span><span>Paid back</span></p>)}</section>}
     </>}

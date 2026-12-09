@@ -60,3 +60,30 @@ Required remaining release evidence: current full PR checks, exact merged source
 merged-candidate checks, all newly relevant browser cases, final independent
 composition review, and staging deployment/health of the recorded candidate.
 Provider tests with mocks do not prove real Haiku/email/push/device delivery.
+
+## Hosted browser corrections after the first composed license gate
+
+The first combined license gate at af88d9be passed1468 unit cases and1592
+PostgreSQL cases. Both new license browsers passed. The overall browser gate
+failed (406 passed, six failures), so this result did not authorize a merge.
+
+The failures exposed an acknowledged rate being resubmitted after a separate pay
+schedule refusal and a repayment dialog using a stale list balance. The repair
+retains the acknowledged rate for that editor's schedule retry and independently
+loads the current advance before mounting its repayment form. Workforce
+correction refresh retains the selected editor until the list refresh finishes;
+reopening an extra-hours request reads its authorized current detail. Equivalent
+server capability objects do not trigger a destructive reload; actual capability
+changes still do.
+
+Three browser fixture mismatches are corrected without removing behavioral
+assertions: calendar positions are one-based (the second EBT shift is position2),
+assignment storage uses active_from (the HTTP command remains effective_from),
+and the work-location discovery controls live in their settings card outside the
+nested form. The old locator timeout caused four secondary context-close errors;
+teardown assertions remain unchanged.
+
+Scoped lint, web/maintained repair types and21 focused workforce/pay unit cases
+passed. These are source/focused checks; a new full hosted gate and the unchanged
+behavioral browser assertions remain required before merging. No local browser
+pass is claimed by this record.

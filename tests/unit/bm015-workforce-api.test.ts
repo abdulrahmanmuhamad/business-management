@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   encodeWorkforceCursor, parseEmployeeLocationChange, parsePayday, parseRate,
-  parseTimeLogCreate, parseUnscheduledCreate, parseWorkforceCursor,
+  parseTimeLogCreate, parseUnscheduledCreate, parseWorkforceCursor, projectUnscheduled,
   type WorkforceCursorScope
 } from "../../apps/web/lib/workforce-api.js";
 import type { WorkforceContinuation } from "../../packages/database/src/timekeeping-bridge.js";
@@ -19,6 +19,16 @@ const continuation: WorkforceContinuation = {
 };
 
 describe("BM-015 workforce HTTP boundary", () => {
+  it("projects the cancellation note separately from the original work reason", () => {
+    const projected = projectUnscheduled({id:id("4"),version:2,subject_membership_id:id("5"),location_id:id("6"),
+      original_author_id:id("5"),created_at:"2026-12-08T10:00:00Z",editable_until:"2026-12-09T10:00:00Z",
+      employee_location_id:id("7"),starts_at:"2026-12-08T08:00:00Z",ends_at:"2026-12-08T09:00:00Z",breaks:[],
+      reason:"Original work reason",cancellation_notes:"  Distinct cancellation\nملاحظة  ",state:"cancelled",
+      reviewed_by:null,reviewed_at:null,approved_time_log_id:null,grants_live_access:false});
+    expect(projected.reason).toBe("Original work reason");
+    expect(projected.cancellation_notes).toBe("  Distinct cancellation\nملاحظة  ");
+    expect(projectUnscheduled({...projected,cancellation_notes:null}).cancellation_notes).toBeNull();
+  });
   it("encrypts and binds Foundation continuation state to every application scope dimension", () => {
     const cursor = encodeWorkforceCursor(secret, scope, continuation);
     expect(cursor).not.toContain(scope.tenantId);

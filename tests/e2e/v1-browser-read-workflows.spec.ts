@@ -435,9 +435,9 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await relationshipForm.getByLabel("Effective from").fill("2026-09-25");
     await relationshipForm.getByRole("button",{name:"Create Relationship"}).click();
     await expect(ownerPage.getByText("Employee work-location relationship created.",{exact:true})).toBeVisible();
-    const relationshipSettings=formWithHeading(ownerPage,"Employee Work-Location");
+    const relationshipSettings=ownerPage.locator("div.module-card.module-form").filter({has:ownerPage.getByRole("heading",{name:"Employee Work-Location",exact:true})});
     await searchDiscovery(ownerPage,relationshipSettings,"Search employees","Later-page relationship member",`/api/v1/locations/${locationId}/discovery`,"person");
-    await selectFormOption(ownerPage,"Employee Work-Location","employee_location_id","Later-page relationship member");
+    await relationshipSettings.locator('select[name="employee_location_id"]').selectOption({label:"Later-page relationship member"});
     await relationshipSettings.getByLabel("Payroll setup").selectOption("configured");
     await relationshipSettings.getByRole("button",{name:"Update Assignment"}).click();
     await expect(ownerPage.getByText("Employee work-location settings updated.",{exact:true})).toBeVisible();

@@ -2,7 +2,7 @@
 
 import { useConfirm } from "../confirm-dialog";
 import { Field, focusFirstInvalid } from "../form-field";
-import { KeptForm } from "../form-session";
+import { KeptForm, resetSubmittedForm, usePendingFinalization, finalizationUnconfirmed } from "../form-session";
 import { AwaitingOwnerApproval } from '../owner-confirmation-queue';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ShellRole } from "../../lib/ui-shell";
@@ -64,6 +64,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
   const [ownEmployeeLocations, setOwnEmployeeLocations] = useState<readonly ApiRecord[]>([]);
   const [authorizedAdvances, setAuthorizedAdvances] = useState<readonly ApiRecord[]>([]);
   const [selected, setSelected] = useState<ApiRecord | null>(null);
+  const ownCancellationPending = usePendingFinalization("pay.own-cancel", "", String(selected?.id ?? "none"));
   const [selectedIsOwn, setSelectedIsOwn] = useState(false);
   const [repayments, setRepayments] = useState<readonly ApiRecord[]>([]);
   const [status, setStatus] = useState<ApiState>(idleState);
@@ -148,7 +149,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
         ...(role === 'manager' ? {} : { notes: String(form.get("notes") ?? "") })
       }, idempotencyKey("own-advance"), undefined, undefined, intentAt('pay.advance', locationId));
       setStatus({ tone: "success", message: "Advance request submitted. Approval is not a paid status." });
-      formElement.reset();
+      resetSubmittedForm(formElement, form);
       await load();
     } catch (error) {
       deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Advance request was not submitted." });
@@ -172,7 +173,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
         ...(managerMode ? {} : { notes: String(form.get("notes") ?? "") })
       }, idempotencyKey("manager-advance"), undefined, undefined, intentAt('pay.advance', locationId));
       setStatus({ tone: "success", message: "Manager-recorded advance saved as approved but unpaid unless payment is separately allocated." });
-      formElement.reset();
+      resetSubmittedForm(formElement, form);
       await load();
     } catch (error) {
       deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Manager advance was not saved." });
@@ -195,7 +196,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
         notes: String(form.get("notes") ?? "")
       }, idempotencyKey("advance-decision"), undefined, undefined, intentAt('pay.advance-decision', locationId));
       setStatus({ tone: "success", message: "Advance decision saved. Payment status remains separate." });
-      formElement.reset();
+      resetSubmittedForm(formElement, form);
       await load();
     } catch (error) {
       deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Decision was not saved." });
@@ -218,7 +219,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
         actual_repayment_at: actual
       }, idempotencyKey("advance-repayment"), undefined, undefined, intentAt('pay.advance', locationId));
       setStatus({ tone: "success", message: "Manual repayment recorded. This does not initiate any external payment." });
-      formElement.reset();
+      resetSubmittedForm(formElement, form);
       await load();
     } catch (error) {
       deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Repayment was not recorded." });
@@ -244,12 +245,13 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
     event.preventDefault(); if (selected === null || !selectedIsOwn) return;
     const notes = String(new FormData(event.currentTarget).get("notes") ?? "");
     if (!(await confirm({ title: "Cancel this advance request?", message: "The request stays in your history as cancelled.", confirmLabel: "Cancel request", cancelLabel: "Keep it", tone: "danger" })).confirmed) return;
+    const pendingToken = ownCancellationPending.begin(); if (pendingToken === null) return;
     setBusy(true);
     try {
       await apiSend(`/api/v1/me/advances/${String(selected.id)}/cancellation`, "POST", { expected_version: Number(selected.version), notes }, idempotencyKey("advance-cancellation"), undefined, undefined, intentAt('pay.advance', locationId));
       await load(); setStatus({ tone: "success", message: "Advance request cancelled." });
-    } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Advance request was not cancelled." }); }
-    finally { setBusy(false); }
+    } catch (error) { ownCancellationPending.fail(pendingToken); deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Advance request was not cancelled." }); }
+    finally { ownCancellationPending.end(pendingToken); setBusy(false); }
   }
 
   async function reverseRepayment(repayment: ApiRecord) {
@@ -275,7 +277,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
     setBusy(true);
     try {
       await apiSend(`${endpoint}/pay-allocations`, "POST", { payment_event_id: payout.payment_event_id, expected_payment_version: Number(payout.version), employee_location_id: String(payout.employee_location_id), amount: { currency: "USD", minor_units: amount }, pay_period_id: payPeriod?.id ?? null, advance_id: advance?.id ?? null }, idempotencyKey("pay-allocation"), undefined, undefined, intentAt('pay.record', locationId));
-      if (managerMode) { setAllocationPayment(''); formElement.reset(); payoutDiscovery.refresh(); periodDiscovery.refresh(); }
+      if (managerMode) { if (resetSubmittedForm(formElement, form)) setAllocationPayment(''); payoutDiscovery.refresh(); periodDiscovery.refresh(); }
       await load(); setStatus({ tone: "success", message: "Recorded payroll payment allocated. This records a payment event; it does not send money." });
     } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Payment allocation was not saved." }); }
     finally { setBusy(false); }
@@ -366,7 +368,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
       {selected === null ? null : <section className="module-card record-detail">
         <div className="section-heading-row"><div><p className="module-eyebrow">Private payroll record</p><h2>Advance Detail</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => { detailEpoch.current++; setSelected(null); setRepayments([]); }}>Close</button></div>
         <dl className="detail-grid"><div><dt>Amount</dt><dd>{displayMoney(selected.amount)}</dd></div><div><dt>State</dt><dd>{valueOf(selected, "state")}</dd></div><div><dt>Payment status</dt><dd>{valueOf(selected, "payment_status")}</dd></div><div><dt>Requested date</dt><dd>{valueOf(selected, "requested_date")}</dd></div><div><dt>Outstanding</dt><dd>{selected.outstanding_amount ? displayMoney(selected.outstanding_amount) : role === 'manager' ? "Unavailable in this view" : "Not recorded"}</dd></div><div><dt>Repaid</dt><dd>{selected.net_repaid_amount ? displayMoney(selected.net_repaid_amount) : role === 'manager' ? "Unavailable in this view" : "Not recorded"}</dd></div><div className="detail-grid__wide"><dt>Notes</dt><dd>{valueOf(selected, "notes") || "None"}</dd></div></dl>
-        {selectedIsOwn && selected.state === "requested" ? <KeptForm kind="pay.own-cancel" locationId="" record={String(selected.id)} label="Advance cancellation" className="module-form consequential-action" onSubmit={(event) => void cancelOwn(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Advance Request</button></KeptForm> : null}
+        {selectedIsOwn && selected.state === "requested" ? <KeptForm kind="pay.own-cancel" locationId="" record={String(selected.id)} label="Advance cancellation" className="module-form consequential-action" onSubmit={(event) => void cancelOwn(event)}><h3>Cancel Request</h3>{ownCancellationPending.failed && <p role="alert" className="module-message module-message--error">{finalizationUnconfirmed}</p>}<Field label="Reason"><textarea name="notes" rows={3} readOnly={busy || ownCancellationPending.pending} /></Field><button className="module-button module-button--danger" disabled={busy || ownCancellationPending.pending}>Cancel Advance Request</button></KeptForm> : null}
         <div className="revision-list"><h3>Repayment History</h3>{repayments.length === 0 ? <p className="empty-inline">No repayments recorded.</p> : repayments.map((item) => <div className="repayment-row" key={String(item.id)}><span><strong>{displayMoney(item.amount)}</strong><small>{displayDateTime(item.actual_repayment_at)}{item.reversed_at ? " · Reversed" : ""}</small></span>{item.reversed_at || personal || managerAuthority?.approve === false ? null : <button className="module-button module-button--danger" type="button" disabled={busy} onClick={() => void reverseRepayment(item)}>Reverse</button>}</div>)}</div>
       </section>}
     </div>

@@ -11,7 +11,7 @@ const oneOf = (...allowed: string[]): Rule => (value) => allowed.includes(value)
 const policies: Readonly<Record<string, Readonly<Record<string, Rule>>>> = {
   "/operations": { date, module: oneOf("cash", "pos", "fuel", "ebt", "lottery", "pnc") },
   "/pos": { date, tab: oneOf("day", "tills") },
-  "/schedule": { date },
+  "/schedule": { date, builder: oneOf("legacy") },
   "/workforce": { date },
   "/workspace": { date, view: oneOf("schedule", "hours", "pay") },
   "/administration": { view: oneOf("people", "locations", "entities", "modules", "support"), screen: oneOf("pattern") },

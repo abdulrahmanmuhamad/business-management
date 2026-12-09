@@ -1,6 +1,6 @@
 "use client";
 
-import { KeptNotice, useKeptForm } from "../form-session";
+import { KeptNotice, useKeptForm, usePendingFinalization, finalizationUnconfirmed } from "../form-session";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { preparePhotoForUpload } from "../photo-upload";
 import { SmallPhoto } from "../small-photo";
@@ -329,32 +329,36 @@ function PncTypeDialog({ base, receipt, today, timezone, onClose, onSaved }: {
   // FX-06: a typed total is kept when leaving with the dialog open; Cancel discards it; a confirmed save forgets it.
   const formRef = useRef<HTMLFormElement>(null);
   const kept = useKeptForm(formRef, { kind: "pnc.receipt", path: base, record: receipt.id, label: "PNC receipt total" });
+  const finalization = usePendingFinalization("pnc.receipt", /\/locations\/([0-9a-f-]{36})/u.exec(base)?.[1] ?? "", receipt.id);
+  const blocked = busy || finalization.pending;
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const cents = parsePncCents(total);
     if (cents === undefined) { setMessage("Type the Day Totals total, for example 6128.00."); return; }
     if (!(date < today)) { setMessage("Pick a day that is over (the day the receipt's period ended)."); return; }
+    const pendingToken = finalization.begin(); if (pendingToken === null) return;
     setBusy(true); setMessage(null);
     try {
       const current = await apiGet<Receipt>(`${base}/pnc-receipts/${receipt.id}`);
       await apiSend(`${base}/pnc-receipts/${receipt.id}/total`, "POST", { expected_version: current.version, receipt_date: date, total_cents: cents }, idempotencyKey("pnc-type"), undefined, undefined, intentFor("pnc.receipt", base));
       kept.saved();
       await onSaved(`Receipt saved for ${dayName(date)}.`);
-    } catch (error) { setMessage(errorText(error)); }
-    finally { setBusy(false); }
+    } catch (error) { finalization.fail(pendingToken); setMessage(errorText(error)); }
+    finally { finalization.end(pendingToken); setBusy(false); }
   }
   return <Dialog title="Type the receipt total" sub={receipt.state === "sent" ? `Sent by ${receipt.submitted_by} after photos that couldn't be read` : stateText(receipt)} onClose={onClose}>
     <form ref={formRef} className="module-stack" onSubmit={(event) => void save(event)}>
       <KeptNotice session={kept.session} discardable={false} />
       <ReceiptPhoto receipt={receipt} timezone={timezone} />
-      <label className="form-field"><span>Day (the date printed as Period Ended)</span><input name="receipt_date" type="date" max={yesterday} value={date} required onChange={(event) => setDate(event.target.value)} /></label>
+      <label className="form-field"><span>Day (the date printed as Period Ended)</span><input name="receipt_date" readOnly={blocked} type="date" max={yesterday} value={date} required onChange={(event) => setDate(event.target.value)} /></label>
       <label className="form-field ebt-dialog__amount"><span>Day Totals total</span>
-        <input name="total" inputMode="decimal" autoComplete="off" placeholder="0.00" required value={total} onChange={(event) => setTotal(event.target.value)} /></label>
+        <input name="total" readOnly={blocked} inputMode="decimal" autoComplete="off" placeholder="0.00" required value={total} onChange={(event) => setTotal(event.target.value)} /></label>
       <p className="field-note">This saves the receipt for that day. A receipt already saved for that day is replaced.</p>
       <div className="fuel-ledger__actions">
-        <button type="button" className="module-button module-button--secondary" onClick={() => { kept.cancel(); onClose(); }}>Cancel</button>
-        <button type="submit" className="module-button" disabled={busy}>Save total</button>
+        <button type="button" className="module-button module-button--secondary" disabled={blocked} onClick={() => { kept.cancel(); onClose(); }}>Cancel</button>
+        <button type="submit" className="module-button" disabled={blocked}>Save total</button>
       </div>
+      {finalization.failed && !message && <p role="alert" className="module-message module-message--error">{finalizationUnconfirmed}</p>}
       {message && <p className="module-message module-message--error" role="alert">{message}</p>}
     </form>
   </Dialog>;

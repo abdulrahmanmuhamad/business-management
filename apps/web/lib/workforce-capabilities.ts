@@ -30,7 +30,8 @@ export function workforceCapabilities(
     canViewLocationRecords: viewOperations,
     canViewWeeklyManagement: viewOperations && viewSchedules,
     canCreateManagerTime: allowed("operations", "create"),
-    canCreateManagerUnscheduled: allowed("operations", "create") && allowed("payroll", "create", ["payroll.*"]),
+    // The canonical unscheduled-work command requires both Operations fields in the same create grant.
+    canCreateManagerUnscheduled: allowed("operations", "create", ["operations.*", "payroll"]),
     canCorrectLocationRecords: allowed("operations", "edit"),
     // The list/detail use Operations view; the decision uses Operations approve.
     // Payroll-feature approval is not part of either server authorization chain.

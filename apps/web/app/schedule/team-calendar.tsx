@@ -1,5 +1,5 @@
 'use client';
-import { KeptForm } from "../form-session";
+import { KeptForm, forgetKept, usePendingFinalization, finalizationUnconfirmed } from "../form-session";
 import { useState, type FormEvent } from 'react';
 import { apiSend, idempotencyKey, type ApiRecord } from '../module-client-utils';
 import { calendarLabel, localDate, monday, moveDate } from '../../lib/employee-presentation';
@@ -9,24 +9,28 @@ function RemoveShift({ locationId, shift, onRemoved }: { readonly locationId: st
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const finalization = usePendingFinalization('schedule.shift-removal', locationId, String(shift.id));
+  const blocked = busy || finalization.pending;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const reason = String(new FormData(event.currentTarget).get('reason') ?? '').trim();
     if (reason === '') { setMessage('Give a short reason.'); return; }
+    const pendingToken = finalization.begin(); if (pendingToken === null) return;
     setBusy(true); setMessage('');
     try {
       await apiSend(`/api/v1/locations/${locationId}/shift-removal`, 'POST', { assignment_id: String(shift.id), expected_version: Number(shift.version), reason }, idempotencyKey('shift-removal'));
       setOpen(false);
       await onRemoved();
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'The shift was not removed.'); }
-    finally { setBusy(false); }
+    } catch (error) { finalization.fail(pendingToken); setMessage(error instanceof Error ? error.message : 'The shift was not removed.'); }
+    finally { finalization.end(pendingToken); setBusy(false); }
   }
   if (!open) return <button type="button" className="module-button module-button--secondary team-calendar-remove" onClick={() => { setOpen(true); setMessage(''); }}>Remove from this shift</button>;
   return <KeptForm kind="schedule.shift-removal" locationId={locationId} label="Shift removal" record={String(shift.id)} className="team-calendar-remove-form" onSubmit={event => void submit(event)} aria-label="Remove from this shift">
-    <label className="form-field"><span>Reason</span><input name="reason" maxLength={500} required placeholder="Added twice by mistake" /></label>
+    <label className="form-field"><span>Reason</span><input name="reason" readOnly={blocked} maxLength={500} required placeholder="Added twice by mistake" /></label>
     <p className="field-note">Only possible while nothing is recorded on the shift. The shift stays in the history.</p>
+    {finalization.failed && message === '' && <p className="module-message module-message--error" role="alert">{finalizationUnconfirmed}</p>}
     {message !== '' && <p className="module-message module-message--error" role="alert">{message}</p>}
-    <div className="button-cluster"><button type="submit" className="module-button" disabled={busy}>Remove</button><button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => setOpen(false)}>Cancel</button></div>
+    <div className="button-cluster"><button type="submit" className="module-button" disabled={blocked}>Remove</button><button type="button" className="module-button module-button--secondary" disabled={blocked} onClick={() => { forgetKept(`schedule.shift-removal:${String(shift.id)}`, { locationId }, false); setOpen(false); }}>Cancel</button></div>
   </KeptForm>;
 }
 

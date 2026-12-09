@@ -4,23 +4,40 @@
   "issue": 310,
   "scope": "Finish PR309, then PR301, then verify exact staging. Stop before SMS.",
   "owner": {
-    "status": "active",
+    "status": "surrendered",
     "token": "gas-station-310-continuation-20261209T062934Z-7d6c5198",
     "session": "continuation:20261209T062934Z;workspace:/workspace/scratch/90fea9107891",
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
   "active_task": "PR309",
-  "phase": "waiting_required_ci",
+  "phase": "waiting_required_ci_and_independent_review",
   "source": {
     "main": "976dd5a20488abef9c14d6698c170bfc08dedbf7",
-    "pr309": "0827eb8e1f8eaf127638825f4e7b1248ba10097e",
+    "pr309": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
     "pr301": "af88d9bec602d7d356dd74343ac178ea742cb46c",
-    "pr309_tree": "72244f5c73a95a91bd4b8e7c70f91375f169a690",
+    "pr309_tree": "d5b26facaa2198f213c5f348d7c5206e57d5f059",
     "archive": "76dc23479d65af10060e66f65de0fd67ef569d5c"
   },
   "checks": {
-    "pr309_push": 48240081980,
-    "pr309_pull_request": 48240088278
+    "pr309_push": 48244858890,
+    "pr309_pull_request": 48244866896,
+    "pr309_push_job": 148100701737,
+    "pr309_pull_request_job": 148100729011,
+    "previous_source": "0827eb8e1f8eaf127638825f4e7b1248ba10097e",
+    "previous_push": {
+      "run": 48240081980,
+      "conclusion": "failure",
+      "quality_job": 148084722588,
+      "gate_job": 148098022226,
+      "browsers_passed": 409,
+      "browsers_failed": 1,
+      "unit_passed": 1345,
+      "postgres_passed": 1574
+    },
+    "previous_pull_request": {
+      "run": 48240088278,
+      "conclusion": "success"
+    }
   },
   "queue": [
     "PR309 required CI and authorized merge",
@@ -71,6 +88,37 @@
       "event": "continuation_claim",
       "token": "gas-station-310-continuation-20261209T062934Z-7d6c5198",
       "observed_parent": "8824e9c9f663964133edc97e0f8011c1544a6f7f"
+    },
+    {
+      "event": "continuation_positive_surrender",
+      "token": "gas-station-310-continuation-20261209T062934Z-7d6c5198",
+      "parent": "1cabd7ab6ccf383c1546b61a99aafe64d87085f9",
+      "source": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
+      "tree": "d5b26facaa2198f213c5f348d7c5206e57d5f059",
+      "checks_in_progress": [
+        48244858890,
+        48244866896
+      ],
+      "evidence": "Source publication and comment reconciled. All local commands finished; no local test/source process or mutation in flight. Only CI continues, which owns no source writer. No engineering after surrender."
     }
-  ]
+  ],
+  "next_dependency_gate": "Both current-head push/PR full required jobs/gates green AND applicable independent Lead/QA acceptance of final2161e98b repair; guarded normal merge PR309, then merged-main full gate before PR301 writes.",
+  "continuation": {
+    "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d",
+    "source_worktree": "/workspace/scratch/90fea9107891/pr309-pnc-sync",
+    "source_branch": "codex/fx06-lifecycle-release",
+    "local_commit": "5eef6075",
+    "allowed_changes": [
+      "tests/e2e/fx06-remaining-core.spec.ts",
+      "docs/engineering/PR301-309-INTEGRATION.md"
+    ],
+    "local_checks": "Scoped ESLint, maintained repair-test TypeScript, diff checks passed. No full local app/browser pass claimed.",
+    "review": "Implementing coordinator's source review only. Existing Lead review6254832967 anchors2e9c4ca8; current repair still needs applicable independent acceptance.",
+    "external_effects": "Source update verified by exact branch readback; issue310 comment7542661158 confirmed. Both new CI runs and job IDs observed. No merge/deploy in flight.",
+    "artifact": {
+      "id": 16255458845,
+      "sha256": "bc1f8d9646977ddc4f199f64da204628121506e29a536bcf5ad1e0ec03211955",
+      "failure": "PNC reason PUT200 followed by interceptor removal569664.400–569669.207ms overlapping unstarted month GET569665.451ms. Added default-deadline dialog-close assertion before removing interceptor; all prior assertions retained."
+    }
+  }
 }

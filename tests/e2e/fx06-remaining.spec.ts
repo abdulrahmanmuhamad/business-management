@@ -363,7 +363,11 @@ test('FX-06 Pay: advance request, owner approval, payment Cancel, allocation chi
     await waiting.getByRole('button',{name:'Approve',exact:true}).click();expect((await approved).status()).toBe(200);
     await nav.getByRole('button',{name:'Team pay',exact:true}).click();const row=page.locator('.pay-table tbody tr').filter({hasText:'Pay proof employee'}).filter({hasText:'FX06 Pay location A'});
     const open=()=>row.getByRole('button',{name:'Pay Pay proof employee',exact:true}).click();await open();const pay=page.getByRole('dialog',{name:'Pay Pay proof employee',exact:true});
-    await pay.getByRole('button',{name:/Half ·/u}).click();await expect(pay.getByLabel('Amount to pay now')).toHaveValue('60.00');await page.keyboard.press('Escape');await open();await expect(pay.getByLabel('Amount to pay now')).toHaveValue('60.00');
+    // A choice followed by an immediate Close must survive even before deferred draft-capture timers run.
+    await page.clock.install();await page.clock.pauseAt(new Date());
+    try {
+      await pay.getByRole('button',{name:/Half ·/u}).click();await expect(pay.getByLabel('Amount to pay now')).toHaveValue('60.00');await page.keyboard.press('Escape');await open();await expect(pay.getByLabel('Amount to pay now')).toHaveValue('60.00');
+    } finally { await page.clock.resume(); }
     await pay.getByRole('checkbox',{name:/Take money back for the advance/u}).check();await pay.getByLabel('Take back for the advance',{exact:true}).fill('5.00');await pay.locator('select[name=method]').selectOption('Check');await pay.getByLabel('Check number',{exact:true}).fill('SYNTHETIC-77');
     await page.keyboard.press('Escape');await open();await expect(pay.getByRole('checkbox',{name:/Take money back for the advance/u})).toBeChecked();await expect(pay.getByLabel('Take back for the advance',{exact:true})).toHaveValue('5.00');await expect(pay.getByLabel('Check number',{exact:true})).toHaveValue('SYNTHETIC-77');
     await pay.getByRole('button',{name:'Cancel',exact:true}).click();await open();await expect(pay.getByLabel('Amount to pay now')).toHaveValue('120.00');await expect(pay.getByRole('checkbox',{name:/Take money back for the advance/u})).not.toBeChecked();

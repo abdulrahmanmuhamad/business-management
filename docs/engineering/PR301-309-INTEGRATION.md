@@ -125,3 +125,42 @@ disappears. Failed readback preserves the committed acknowledgement and asks for
 a current-access refresh. The existing browser's exact receipt text, inactive
 assignment and vanished duplicate-card assertions remain unchanged. Scoped lint
 and web types passed; fresh full hosted/browser validation remains required.
+
+## Owner-directed sequential restart — 9 December 2026
+
+The owner confirmed all other Gas Station coding chats stopped. Issue310 records
+the sole integration coordinator, frozen task order and broader unfinished work.
+The archive branch `archive/recovery-310-checkpoints` at
+`76dc23479d65af10060e66f65de0fd67ef569d5c` contains a byte-verified recovery bundle
+for42 worktree heads, including45 uncommitted files in five worktrees. The
+original checkouts were not reset or changed. The archive is preservation only
+and must never be merged into main. In particular, the unpublished lifecycle259
+draft must remain separate from license259 until its own later reviewed task.
+
+Only PR309 resumes first, then PR301, then exact combined CI/staging. Shared
+schema/contracts/dependencies and resource-heavy checks have one owner at a
+time. SMS and all other conflicting work stay paused.
+
+### Pay amount-chip capture before immediate Close
+
+At source2e9c4ca8, pull-request run48229458208 passed, but push48229454317 failed:
+409 browser cases passed and the payment dialog expected60.00 after selecting
+Half, Escape and reopen but displayed120.00. GitHub correctly refused the merge;
+the successful PR run did not override that failed required context.
+
+The chip updated React state while shared click capture waited for a timer. An
+immediate unmount could cancel capture before the chosen amount entered the
+session. Both Half and All due now use the existing allowlisted native-field
+writer to emit input/change synchronously, while retaining their controlled
+React value. No shared-hook, API, SQL or financial-command semantics change.
+
+The unchanged real-fixture Half/Escape/reopen assertions now also run with
+Playwright's clock paused, so deferred capture cannot make the test pass by
+luck. All existing payload/history/newer-typing/Cancel assertions remain intact.
+An isolated actual-PayDialog browser diagnostic, using pinned Playwright1.63.0
+and locally available Chromium158, reproduced60.00→120.00 before the fix and
+passed after it; it also checked Cancel reset and All due/Close/reopen. An earlier
+diagnostic failed dependency resolution before rendering and is not browser
+evidence. This component diagnostic is not full application/database validation.
+Fresh current-head hosted full validation and merged-source/staging gates remain
+mandatory before acceptance.

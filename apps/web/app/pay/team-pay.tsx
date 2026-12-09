@@ -1,6 +1,6 @@
 "use client";
 
-import { KeptNotice, useKeptForm } from "../form-session";
+import { KeptNotice, useKeptForm, writeFields } from "../form-session";
 import type { PayAdvance, PayAdvances, PayFrequency, PayLocation, PayPerson, PayRow, PaySettings, PayTeam } from "@bm/database";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ModalDialog } from "../modal-dialog";
@@ -42,6 +42,11 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
   // FX-06: unsent typing is kept in this app session only (private pay values are never drafted online). Close keeps it; Cancel discards.
   const formRef = useRef<HTMLFormElement>(null);
   const kept = useKeptForm(formRef, { kind: "pay.record", path: `/api/v1/locations/${row.location_id}`, date: row.period_end, record: row.employee_location_id, label: `Pay ${row.name}` });
+  const chooseAmount = (value: string) => {
+    setAmount(value);
+    // Capture the chip's choice now: Escape can unmount the form before its deferred click capture runs.
+    if (formRef.current !== null) writeFields(formRef.current, { amount: value });
+  };
   useEffect(() => {
     if (!owner || row.advance_left_minor === null || row.advance_left_minor === "0") return;
     let live = true;
@@ -76,8 +81,8 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
       <div className="pay-sum"><span>{hoursText(row.paid_seconds)} × {rateText(row.rate)}{Number(row.overtime_seconds) > 0 ? ` + overtime` : ""}</span><span>{dollars(row.earned_minor)}</span>
         <span>Already paid</span><span>{dollars(row.paid_minor)}</span><strong>Still due</strong><strong>{dollars(row.due_minor)}</strong></div>
       <label className="form-field"><span>Amount to pay now</span><input name="amount" data-request-field="amount_minor" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
-      <div className="pay-chips"><button type="button" className="pay-chip" onClick={() => setAmount(plainAmount(row.due_minor))}>All due · {dollars(row.due_minor)}</button>
-        <button type="button" className="pay-chip" onClick={() => setAmount(plainAmount(String(BigInt(row.due_minor) / 2n)))}>Half · {dollars(String(BigInt(row.due_minor) / 2n))}</button></div>
+      <div className="pay-chips"><button type="button" className="pay-chip" onClick={() => chooseAmount(plainAmount(row.due_minor))}>All due · {dollars(row.due_minor)}</button>
+        <button type="button" className="pay-chip" onClick={() => chooseAmount(plainAmount(String(BigInt(row.due_minor) / 2n)))}>Half · {dollars(String(BigInt(row.due_minor) / 2n))}</button></div>
       {owner && advances.map((advance) => <label key={advance.id} className="pay-advance-take">
         <input type="checkbox" name="advance" value={advance.id} checked={takeBack?.id === advance.id} onChange={(event) => setTakeBack(event.target.checked ? { id: advance.id, amount: plainAmount(advance.left_minor) } : null)} />
         <span>Take money back for the advance from {advance.decided_at ? shortDate(advance.decided_at.slice(0, 10)) : shortDate(advance.requested_date)}<small>Advance {dollars(advance.given_minor)} · {dollars(advance.left_minor)} left to pay back · owner only</small></span>

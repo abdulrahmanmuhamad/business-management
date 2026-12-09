@@ -3,6 +3,8 @@ import { isAbsolute } from "node:path";
 export type WorkerConfig = {
   readonly port: number;
   readonly pollInterval: number;
+  readonly customerExportMaximumBytes?: bigint;
+  readonly customerExportMinimumFreeBytes?: bigint;
 } & (
   | { readonly enabled: false }
   | { readonly enabled: true; readonly databaseUrl: string; readonly privateObjectStorageRoot: string; readonly pncClaudeApiKey?: string; readonly notificationCapture?:{readonly mode:string;readonly directory:string}; readonly notificationEmail?:{readonly from:string;readonly apiKey:string}; readonly accountantMail?:{readonly from:string;readonly apiKey:string;readonly origin:string}; readonly notificationPush?:{readonly publicKey:string;readonly privateKey:string;readonly subject:string;readonly origins:readonly string[]}; readonly pncSynthetic?:true; readonly pncOcrPython?:string; readonly pncOcrPackages?:string; readonly quickbooksSecret?:string }
@@ -36,6 +38,16 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
   if (privateObjectStorageRoot === undefined || !isAbsolute(privateObjectStorageRoot)) {
     throw new Error("PRIVATE_OBJECT_STORAGE_ROOT must be an absolute path when WORKER_ENABLED=true.");
   }
+  const exportLimits: { customerExportMaximumBytes?:bigint; customerExportMinimumFreeBytes?:bigint } = {};
+  for (const [name,field,minimum] of [["BM_CUSTOMER_EXPORT_MAX_ARTIFACT_BYTES","customerExportMaximumBytes",1n],
+    ["CUSTOMER_EXPORT_MINIMUM_FREE_BYTES","customerExportMinimumFreeBytes",0n]] as const) {
+    const supplied = env[name];
+    if (supplied === undefined) continue;
+    if (!/^(0|[1-9][0-9]{0,12})$/u.test(supplied) || BigInt(supplied)<minimum || BigInt(supplied)>1_099_511_627_776n) {
+      throw new Error(`${name} must be an exact byte count within the supported configuration bounds.`);
+    }
+    exportLimits[field] = BigInt(supplied);
+  }
   if(env.PNC_SYNTHETIC !== undefined && env.PNC_SYNTHETIC !== 'false' &&
  (env.PNC_SYNTHETIC !== 'true' || !['development','test','ci'].includes(env.BM_ENV ?? '')))throw new Error('PNC_SYNTHETIC requires an explicit local/test environment.');
  if((env.PNC_OCR_PYTHON===undefined)!==(env.PNC_OCR_PACKAGES===undefined)||env.PNC_OCR_PYTHON!==undefined&&(!isAbsolute(env.PNC_OCR_PYTHON)||!isAbsolute(env.PNC_OCR_PACKAGES??'')||env.PNC_SYNTHETIC==='true'))throw Error('PNC OCR requires absolute local Python/package paths and cannot use synthetic mode.');
@@ -60,5 +72,5 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
  // Owner, 21 Nov 2026: QuickBooks tokens are encrypted with the web app's secret (given to the worker under its own name).
  const quickbooksSecret=env.QUICKBOOKS_KEY_SECRET?.trim()||undefined;
  if(quickbooksSecret!==undefined&&quickbooksSecret.length<16)throw Error('QUICKBOOKS_KEY_SECRET is too short.');
- return { ...common, enabled: true, databaseUrl,...(quickbooksSecret?{quickbooksSecret}:{}), privateObjectStorageRoot, ...(pncClaudeApiKey?{pncClaudeApiKey}:{}), ...(notificationEmail?{notificationEmail}:{}),...(accountantMail?{accountantMail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
+ return { ...common, ...exportLimits, enabled: true, databaseUrl,...(quickbooksSecret?{quickbooksSecret}:{}), privateObjectStorageRoot, ...(pncClaudeApiKey?{pncClaudeApiKey}:{}), ...(notificationEmail?{notificationEmail}:{}),...(accountantMail?{accountantMail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
 }

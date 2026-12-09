@@ -300,6 +300,87 @@ function sinkOf(checker, fn, seen = new Set()) {
   return found;
 }
 
+// Follow constant aliases only when their URL was built from a real incoming
+// Request.url. A provider URL's search parameters are not incoming API fields.
+function constantQueryInitializer(checker, node) {
+  const declaration = declarationOf(checker, node);
+  return declaration !== undefined && ts.isVariableDeclaration(declaration) && ts.isVariableDeclarationList(declaration.parent)
+    && (declaration.parent.flags & ts.NodeFlags.Const) !== 0 ? declaration.initializer : undefined;
+}
+export function incomingSearchParams(checker, node, seen = new Set()) {
+  if (node === undefined || seen.has(node)) return false;
+  seen.add(node);
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node)) return incomingSearchParams(checker, node.expression, seen);
+  if (ts.isIdentifier(node)) {
+    return incomingSearchParams(checker, constantQueryInitializer(checker, node), seen);
+  }
+  return ts.isPropertyAccessExpression(node) && node.name.text === "searchParams" && incomingUrl(checker, node.expression, seen);
+}
+function incomingUrl(checker, node, seen) {
+  if (node === undefined || seen.has(node)) return false;
+  seen.add(node);
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node)) return incomingUrl(checker, node.expression, seen);
+  if (ts.isIdentifier(node)) {
+    return incomingUrl(checker, constantQueryInitializer(checker, node), seen);
+  }
+  if (!ts.isNewExpression(node) || node.expression.getText() !== "URL") return false;
+  let input = node.arguments?.[0];
+  const inputs = new Set();
+  while (input !== undefined && ts.isIdentifier(input) && !inputs.has(input)) {
+    inputs.add(input);
+    input = constantQueryInitializer(checker, input);
+  }
+  if (input === undefined || !ts.isPropertyAccessExpression(input) || input.name.text !== "url") return false;
+  const type = checker.getTypeAtLocation(input.expression);
+  return (type.isUnion() ? type.types : [type]).some(part => ["Request", "NextRequest"].includes(part.getSymbol()?.name));
+}
+
+function methodCondition(checker, node, method, seen = new Set()) {
+  if (node === undefined || seen.has(node)) return undefined;
+  seen.add(node);
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node)) return methodCondition(checker, node.expression, method, seen);
+  if (ts.isIdentifier(node)) return methodCondition(checker, constantQueryInitializer(checker, node), method, seen);
+  if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+    const inner = methodCondition(checker, node.operand, method, seen); return inner === undefined ? undefined : !inner;
+  }
+  if (!ts.isBinaryExpression(node)) return undefined;
+  const operator = node.operatorToken.kind;
+  if ([ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken].includes(operator)) {
+    const a = methodCondition(checker, node.left, method, new Set(seen)), b = methodCondition(checker, node.right, method, new Set(seen));
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken) return a === false || b === false ? false : a === true && b === true ? true : undefined;
+    return a === true || b === true ? true : a === false && b === false ? false : undefined;
+  }
+  const methodAccess = expression => {
+    if (!ts.isPropertyAccessExpression(expression) || expression.name.text !== "method") return false;
+    const type = checker.getTypeAtLocation(expression.expression);
+    return (type.isUnion() ? type.types : [type]).some(part => ["Request", "NextRequest"].includes(part.getSymbol()?.name));
+  };
+  const other = methodAccess(node.left) ? literalString(node.right) : methodAccess(node.right) ? literalString(node.left) : undefined;
+  if (other === undefined) return undefined;
+  if ([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken].includes(operator)) return method === other;
+  if ([ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(operator)) return method !== other;
+  return undefined;
+}
+/** A shared handler's GET-only branch does not declare query input on POST/PUT. */
+export function queryReadForMethod(checker, node, method) {
+  for (let child = node, parent = node.parent; parent !== undefined; child = parent, parent = parent.parent) {
+    if (ts.isIfStatement(parent)) {
+      const condition = methodCondition(checker, parent.expression, method);
+      if (child === parent.thenStatement && condition === false || child === parent.elseStatement && condition === true) return false;
+    } else if (ts.isConditionalExpression(parent)) {
+      const condition = methodCondition(checker, parent.condition, method);
+      if (child === parent.whenTrue && condition === false || child === parent.whenFalse && condition === true) return false;
+    } else if (ts.isBinaryExpression(parent) && child === parent.right) {
+      const condition = methodCondition(checker, parent.left, method);
+      if (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && condition === false
+          || parent.operatorToken.kind === ts.SyntaxKind.BarBarToken && condition === true) return false;
+    }
+  }
+  return true;
+}
+
 function deriveOperation(program, checker, components, entry) {
   const source = program.getSourceFile(resolve(repoRoot, entry.file));
   const moduleSymbol = checker.getSymbolAtLocation(source);
@@ -365,9 +446,11 @@ function deriveOperation(program, checker, components, entry) {
           if (/authenticatedContext$/u.test(callee)) authority.add("session");
           if (/RateLimit$/u.test(callee)) authority.add("rate-limit");
           if (/(^|\.)idempotencyKey$/u.test(callee)) headers.add("Idempotency-Key");
-          if (/searchParams\.(get|getAll|has)$/u.test(callee) && literalString(node.arguments[0]) !== undefined) {
+          const queryMethod = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : undefined;
+          if ((/searchParams\.(get|getAll|has)$/u.test(callee) || ["get", "getAll", "has"].includes(queryMethod) && incomingSearchParams(checker, node.expression.expression))
+              && literalString(node.arguments[0]) !== undefined && queryReadForMethod(checker, node, entry.method.toUpperCase())) {
             const name = literalString(node.arguments[0]);
-            query.set(name, query.get(name) === "array" || callee.endsWith("getAll") ? "array" : "string");
+            query.set(name, query.get(name) === "array" || queryMethod === "getAll" ? "array" : "string");
           }
           if (/headers\.get$/u.test(callee) && !/response|reply|upstream/iu.test(callee) && literalString(node.arguments[0]) !== undefined) headers.add(literalString(node.arguments[0]).toLowerCase());
           if (/(^|\.)(json)$/u.test(callee) && /request|req\b/iu.test(callee)) bodies.json = true;
@@ -403,6 +486,10 @@ function deriveOperation(program, checker, components, entry) {
       }
       if (isNewResponse(node)) {
         const init = node.arguments?.[1];
+        // A streamed wrapper `new Response(body, response)` preserves an
+        // existing response's status/media/headers. Describe its original
+        // producer rather than inventing an extra 200 binary media type.
+        if (init !== undefined && checker.getTypeAtLocation(init).symbol?.name === "Response") return;
         const status = literalNumber(initProperty(init, "status"));
         let headerInit = initProperty(init, "headers");
         if (headerInit !== undefined && ts.isIdentifier(headerInit)) { const d = declarationOf(checker, headerInit); if (d !== undefined && ts.isVariableDeclaration(d)) headerInit = d.initializer; }

@@ -54,6 +54,7 @@ export interface RequestOwnAdvanceInput extends PayrollSessionContext {
   readonly employeeLocationId: string;
   readonly amount: PayrollExactMoney;
   readonly requestedDate: string;
+  readonly notes?: string;
   readonly idempotencyKey: string;
 }
 
@@ -69,6 +70,7 @@ export interface CreateManagerAdvanceInput extends PayrollSessionContext {
   readonly locationId: string;
   readonly employeeLocationId: string;
   readonly amount: PayrollExactMoney;
+  readonly notes?: string;
   readonly idempotencyKey: string;
 }
 
@@ -200,10 +202,11 @@ export function requestOwnAdvance(pool: DatabasePool, input: RequestOwnAdvanceIn
   assertMoney(input.amount);
   assertDate(input.requestedDate, "requestedDate");
   assertIdempotencyKey(input.idempotencyKey);
+  if (input.notes !== undefined && (typeof input.notes !== "string" || input.notes.length > 4000)) throw new TypeError("Advance notes must use at most 4,000 characters.");
   return withApplicationTransaction(pool, (client) => selectJson(client,
-    "SELECT bm.request_own_advance($1,$2,$3,$4,$5::date,$6) AS result",
+    "SELECT bm.request_own_advance($1,$2,$3,$4,$5::date,$6,$7) AS result",
     [input.sessionId, input.employeeLocationId, input.amount.minorUnits,
-      input.amount.currency, input.requestedDate, input.idempotencyKey]
+      input.amount.currency, input.requestedDate, input.idempotencyKey, input.notes ?? null]
   ));
 }
 
@@ -239,10 +242,11 @@ export function createManagerAdvance(pool: DatabasePool, input: CreateManagerAdv
   assertUuid(input.employeeLocationId, "employeeLocationId");
   assertMoney(input.amount);
   assertIdempotencyKey(input.idempotencyKey);
+  if (input.notes !== undefined && (typeof input.notes !== "string" || input.notes.length > 4000)) throw new TypeError("Advance notes must use at most 4,000 characters.");
   return withApplicationTransaction(pool, (client) => selectJson(client,
-    "SELECT bm.create_manager_advance($1,$2,$3,$4,$5,$6,$7) AS result",
+    "SELECT bm.create_manager_advance($1,$2,$3,$4,$5,$6,$7,$8) AS result",
     [input.sessionId, input.supportGrantId ?? null, input.locationId, input.employeeLocationId,
-      input.amount.minorUnits, input.amount.currency, input.idempotencyKey]
+      input.amount.minorUnits, input.amount.currency, input.idempotencyKey, input.notes ?? null]
   ));
 }
 

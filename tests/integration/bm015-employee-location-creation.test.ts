@@ -1,7 +1,8 @@
 import { createOwnedDatabasePool as createDatabasePool, endOwnedDatabasePool, awaitOwnedPoolDisconnects } from "../support/owned-database-pool";
 import { dropDisposableDatabase } from "../support/disposable-database.mjs";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import type { Socket } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -108,9 +109,12 @@ beforeAll(async () => {
   await source.query(`CREATE DATABASE ${databaseName}`);
   created = true;
   migration = createDatabasePool(databaseUrl(migrationBase));
-  for (const name of readdirSync("packages/database/migrations").filter((item) => /^\d{3}_.*\.sql$/u.test(item)).sort()) {
-    await migration.query(readFileSync(resolve("packages/database/migrations", name), "utf8"));
-  }
+  // Use the same checksum-protected migration ledger as a fresh application.
+  // Customer archives include this ledger; applying raw SQL alone omits it.
+  execFileSync(process.execPath, [resolve("packages/database/scripts/migrate.mjs")], {
+    env: { ...process.env, MIGRATION_DATABASE_URL: databaseUrl(migrationBase) },
+    stdio: "pipe", timeout: 15_000
+  });
   runtime = createDatabasePool(databaseUrl(runtimeBase));
 });
 

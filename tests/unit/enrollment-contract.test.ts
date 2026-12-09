@@ -143,12 +143,89 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("ea26bde6e78d69c02a46fd95fcbe0e09c827cdb242cf1a5dd8db520b7426e47c");
+      .toBe("34929a5abaf5ab14de0075ef6ad30d3c0eeaac64205a8fa7e62b8a1fb1124989");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
     const sv01Parent=execFileSync('git',['show','45f0a6a1b3a14b73965274089209ab51178b90cc:docs/m0/contracts/openapi.json'],{maxBuffer:64*1024*1024});
     expect(createHash('sha256').update(sv01Parent).digest('hex')).toBe('6538aa40020ffb848c17e0f529c7c67f5ac40261809f4d967ffc7e3cc93da785');
+    // SV-05 changes only these six existing GET operations. Pin both complete
+    // old and reviewed new operation semantics before restoring the baseline
+    // for the older historical guards; no arbitrary response/schema is stripped.
+    const exportRevisions:Record<string,readonly[string,string]>={
+      '/reports/{reportId}/download':['699625b39426030048c24864fc8229b410df7ffe1e3b877c2a4f340525e26fd1','9ca919340fb60f145757cfaefeb3c3eab058a39d06decb599407f0be4ad7b244'],
+      '/accountant/download':['a18180b1676689c337577bdf107d32b07bd38c63bc1fd1b81ff5acbb364a1b48','0c731a821206747578c6b633289c1f54a2efaea61fbde373e5579c3a6d52c0c7'],
+      '/accountant/package':['a62206fa93492cd0b10c1f5b327375ed502b270cb1209d4e14f8b4af536ef096','933103284769e6c41ac30210135ba373c6bcc8e29b87a572a9b433cbab781f0b'],
+      '/locations/{locationId}/fuel-ledger/export':['cbd8ae073e2833a41e8fe4e434f7f605d2125ca77f43ea94bd1d40b79c01b6ed','c7e9158028466af5406209d7472feea4afc22ab0c8cbe4564f8322cf431aa6ae'],
+      '/locations/{locationId}/pos/report/export':['9a1898064af412412dc1aa3765ff61e37c6aeeca841547b8afb4f206eb8882d3','f898ee9bf06ceb2482ddc872d11943e5a6f13a963c04293f75d4c0f245bb6cfa'],
+      '/months/copy':['4c759ecc6b8148d73ba1fb0c2fbdc8b9167bbbd26ecf3219df7227ca434a63f3','b90e6ef6c643cb658a0cf782567cdc3d62ceea280a58fb427cb1de08d0263dbd']
+    };
+    const exportParent=JSON.parse(sv01Parent.toString('utf8')) as {paths:Record<string,Record<string,unknown>>};
+    function operationHash(value:unknown):string{
+      const encoded=JSON.stringify(value);if(encoded===undefined)throw new Error('Missing reviewed export operation');
+      return createHash('sha256').update(encoded).digest('hex');
+    }
+    function restoreExportBaseline(current:{paths:Record<string,Record<string,unknown>>}):void{
+      for(const[path,[before,after]]of Object.entries(exportRevisions)){
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing reviewed export path');
+        expect(operationHash(exportParent.paths[path]?.get),path).toBe(before);
+        expect(operationHash(item.get),path).toBe(after);
+        item.get=structuredClone(exportParent.paths[path]?.get);
+      }
+    }
+    type CommercialDocument={paths:Record<string,Record<string,unknown>>;components:{schemas:Record<string,unknown>};info?:unknown};
+    // SV-03 adds four exact operations/two public schemas. The query-reader fix
+    // adds only actual previously omitted query parameters to 41 existing
+    // operations. Pin the whole delta and prove its structure before restoring
+    // the exact prior bytes/semantics for every older historical guard below.
+    const commercialDeltaBytes=readFileSync('docs/m0/contracts/customer-export-contract-delta.json');
+    expect(createHash('sha256').update(commercialDeltaBytes).digest('hex')).toBe('077d8e66a8525c451b9c8f74abda48103316727bcda85a7dc988483361dc65a5');
+    const commercialDelta=JSON.parse(commercialDeltaBytes.toString('utf8')) as {
+      parent_blob:string;parent_file_sha256:string;
+      query_alias_operations:Record<string,{before:string;after:string;added_query_parameters:string[]}>;
+      customer_export_operations:Record<string,string>;customer_export_schemas:Record<string,string>;
+      info:{before:string;after:string};
+    };
+    const commercialParentBytes=execFileSync('git',['show',commercialDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(commercialParentBytes).digest('hex')).toBe('675612894af726be533efaa62abee219a3ae3f0e73f6c9e0e0e5349ea4345752');
+    expect(commercialDelta.parent_file_sha256).toBe('675612894af726be533efaa62abee219a3ae3f0e73f6c9e0e0e5349ea4345752');
+    const commercialParent=JSON.parse(commercialParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreCommercialBaseline(current:CommercialDocument):void{
+      expect(Object.keys(commercialDelta.query_alias_operations)).toHaveLength(41);
+      for(const[key,patch]of Object.entries(commercialDelta.query_alias_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        const before=commercialParent.paths[path]?.[method] as JsonObject;
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing reviewed query alias path');
+        const after=item[method] as JsonObject;
+        expect(operationHash(before),key).toBe(patch.before);expect(operationHash(after),key).toBe(patch.after);
+        const a=structuredClone(before),b=structuredClone(after);Reflect.deleteProperty(a,'parameters');Reflect.deleteProperty(b,'parameters');
+        expect(b,key+' non-parameter semantics').toEqual(a);
+        const oldParameters=(before.parameters??[]) as {in:string;name:string}[];
+        const newParameters=(after.parameters??[]) as {in:string;name:string}[];
+        expect(oldParameters.filter(p=>p.in==='query'),key).toEqual([]);
+        expect(newParameters.filter(p=>p.in!=='query'),key).toEqual(oldParameters);
+        expect(newParameters.filter(p=>p.in==='query').map(p=>p.name),key).toEqual(patch.added_query_parameters);
+        item[method]=structuredClone(before);
+      }
+      expect(Object.keys(commercialDelta.customer_export_operations).sort()).toEqual([
+        'get /customer/exports','get /customer/exports/{exportId}','get /customer/exports/{exportId}/download','post /customer/exports'
+      ]);
+      for(const[key,hash]of Object.entries(commercialDelta.customer_export_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(commercialParent.paths[path],key).toBeUndefined();
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing reviewed customer export operation');
+        expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(item,method);
+        if(Object.keys(item).length===0)Reflect.deleteProperty(current.paths,path);
+      }
+      expect(Object.keys(commercialDelta.customer_export_schemas).sort()).toEqual(['CodeCustomerExportHttpError','CodeCustomerExportReceipt']);
+      for(const[name,hash]of Object.entries(commercialDelta.customer_export_schemas)){
+        expect(commercialParent.components.schemas[name]).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(operationHash(commercialParent.info)).toBe(commercialDelta.info.before);
+      expect(operationHash(current.info)).toBe(commercialDelta.info.after);current.info=structuredClone(commercialParent.info);
+      expect(current).toEqual(commercialParent);
+    }
     const sv01Paths:Record<string,string[]>={
       '/customer/lifecycle':['get'],
       '/platform/customer-setups':['post'],
@@ -163,6 +240,8 @@ describe("controlled enrollment OpenAPI contract", () => {
       type Document={paths:Record<string,Record<string,unknown>>;components:{schemas:Record<string,unknown>}};
       const current=JSON.parse(canonical.toString('utf8')) as Document;
       const parent=JSON.parse(sv01Parent.toString('utf8')) as Document;
+      restoreCommercialBaseline(current);
+      restoreExportBaseline(current);
       expect(Object.keys(current.paths).filter(path=>!(path in parent.paths)).sort()).toEqual(Object.keys(sv01Paths).sort());
       expect(Object.keys(current.components.schemas).filter(name=>!(name in parent.components.schemas)).sort()).toEqual(sv01Schemas);
       for(const[path,methods]of Object.entries(sv01Paths)){
@@ -182,6 +261,8 @@ describe("controlled enrollment OpenAPI contract", () => {
     {
       type Operation={'x-bm-contract-level'?:string;'x-bm-adopted-from-design'?:boolean;operationId?:string};
       const current=JSON.parse(canonical.toString('utf8')) as {paths:Record<string,Record<string,Operation>>;components:{schemas:Record<string,unknown>}};
+      restoreCommercialBaseline(current);
+      restoreExportBaseline(current);
       for(const path of Object.keys(sv01Paths))Reflect.deleteProperty(current.paths,path);
       for(const name of sv01Schemas)Reflect.deleteProperty(current.components.schemas,name);
       const parent=JSON.parse(w12Parent.toString('utf8')) as typeof current;

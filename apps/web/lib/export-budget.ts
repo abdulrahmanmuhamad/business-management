@@ -13,7 +13,7 @@ export const EXPORT_CONCURRENCY = 2;
 export const EXPORT_PER_MINUTE = 10;
 export const EXPORT_MAX_ROWS = 200_000;
 
-export type ExportRefusal = "busy" | "person_busy" | "rate" | "too_large" | "cancelled";
+export type ExportRefusal = "busy" | "person_busy" | "tenant_busy" | "rate" | "too_large" | "cancelled" | "quota" | "lease_lost" | "unavailable" | "access_denied";
 
 interface ExportState {
   running: number;
@@ -24,12 +24,12 @@ interface ExportState {
 const store = globalThis as typeof globalThis & { bmExportBudget?: ExportState };
 function state(): ExportState {
   store.bmExportBudget ??= { running: 0, people: new Set(), windows: new Map(),
-    refused: { busy: 0, person_busy: 0, rate: 0, too_large: 0, cancelled: 0 } };
+    refused: { busy: 0, person_busy: 0, tenant_busy: 0, rate: 0, too_large: 0, cancelled: 0, quota: 0, lease_lost: 0, unavailable: 0, access_denied: 0 } };
   return store.bmExportBudget;
 }
 
 export class ExportRefused extends Error {
-  constructor(readonly kind: ExportRefusal) { super(kind); }
+  constructor(readonly kind: ExportRefusal, readonly retryAfterSeconds?: number | null) { super(kind); }
 }
 
 /** For tests and the operator view: how many downloads are being prepared and how many were refused, by kind. */
@@ -77,18 +77,32 @@ export async function withExportBudget<T>(person: string, signal: AbortSignal | 
   }
 }
 
-const messages: Record<ExportRefusal, [number, string]> = {
-  busy: [429, "Other downloads are being prepared. Try again in a few seconds."],
-  person_busy: [429, "Your other download is still being prepared. Wait for it, then try again."],
-  rate: [429, "Too many downloads in a minute. Try again shortly."],
-  too_large: [413, "That file is too large. Pick a shorter period or fewer locations."],
-  cancelled: [499, "The download was cancelled."]
+const messages: Record<ExportRefusal, string> = {
+  access_denied: "This download is not available to you.",
+  tenant_busy: "Another download for this business is still being prepared. Try again shortly.",
+  quota: "This business has reached its download allowance. Contact the owner or try again after the allowance resets.",
+  lease_lost: "Your download access or preparation slot changed. Start the download again.",
+  unavailable: "Download admission is temporarily unavailable. Try again shortly.",
+  busy: "Other downloads are being prepared. Try again in a few seconds.",
+  person_busy: "Your other download is still being prepared. Wait for it, then try again.",
+  rate: "Too many downloads in a minute. Try again shortly.",
+  too_large: "That file is too large. Pick a shorter period or fewer locations.",
+  cancelled: "The download was cancelled."
 };
+function exportRefusalStatus(kind: ExportRefusal): number {
+  if (kind === "access_denied") return 404;
+  if (kind === "too_large") return 413;
+  if (kind === "cancelled") return 499;
+  if (kind === "lease_lost") return 409;
+  if (kind === "unavailable") return 503;
+  return 429;
+}
 
 /** The reply for a refused download, or null when the error is something else. */
 export function exportRefusedResponse(error: unknown): Response | null {
   if (!(error instanceof ExportRefused)) return null;
-  const [status, message] = messages[error.kind];
-  return Response.json({ message, error: { code: error.kind === "too_large" ? "BM413" : "BM429", message } }, {
-    status, headers: { "cache-control": "no-store, private", ...(status === 429 ? { "retry-after": error.kind === "rate" ? "30" : "5" } : {}) } });
+  const status = exportRefusalStatus(error.kind), message = messages[error.kind];
+  const retry = error.retryAfterSeconds === undefined ? (error.kind === "rate" ? 30 : 5) : error.retryAfterSeconds;
+  return Response.json({ message, error: { code: `BM${status}`, message } }, {
+    status: exportRefusalStatus(error.kind), headers: { "cache-control": "no-store, private", ...(status === 429 && retry !== null ? { "retry-after": String(Math.max(1, retry)) } : {}) } });
 }

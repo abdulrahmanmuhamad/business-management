@@ -1,0 +1,684 @@
+{
+  "$comment": "Reviewed additive fragment for Lead composition. Canonical/generated OpenAPI are deliberately not regenerated concurrently. Public responses never include originating sessions, worker capabilities or artifact storage tokens.",
+  "paths": {
+    "/customer/exports": {
+      "get": {
+        "operationId": "listCustomerExports",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/customer/exports/route.ts",
+        "x-bm-authority": [
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Expected selected business; authorization is still derived from the current session and protected-owner membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current asynchronous export receipt; acceptance is not completion.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "maxItems": 20,
+                      "items": {
+                        "$ref": "#/components/schemas/CodeCustomerExportReceipt"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          }
+        },
+        "x-bm-parameter-rules": {
+          "query:tenant_id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        },
+        "description": "Lists advertise prepared after a presence check. A detail GET verifies the complete artifact checksum before ready. Missing or damaged files produce unavailable while preserving the original receipt identity."
+      },
+      "post": {
+        "operationId": "requestCustomerExport",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/customer/exports/route.ts",
+        "x-bm-authority": [
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 200,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Current asynchronous export receipt; acceptance is not completion.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "tenant_id",
+                  "format_version"
+                ],
+                "properties": {
+                  "tenant_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                  },
+                  "format_version": {
+                    "type": "integer",
+                    "const": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-bm-parameter-rules": {
+          "header:Idempotency-Key": {
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 200,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+            }
+          }
+        }
+      }
+    },
+    "/customer/exports/{exportId}": {
+      "get": {
+        "operationId": "getCustomerExport",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/customer/exports/[exportId]/route.ts",
+        "x-bm-authority": [
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "exportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Expected selected business; authorization is still derived from the current session and protected-owner membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current asynchronous export receipt; acceptance is not completion.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "The signed-in client cancelled verification or transfer. The accepted receipt and quota are preserved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          }
+        },
+        "x-bm-parameter-rules": {
+          "query:tenant_id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        },
+        "description": "Lists advertise prepared after a presence check. A detail GET verifies the complete artifact checksum before ready. Missing or damaged files produce unavailable while preserving the original receipt identity.",
+        "x-bm-heavy-admission": "Shared fenced global/customer/person lease; no additional export allowance charge."
+      }
+    },
+    "/customer/exports/{exportId}/download": {
+      "get": {
+        "operationId": "downloadCustomerExport",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/customer/exports/[exportId]/download/route.ts",
+        "x-bm-authority": [
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "exportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Expected selected business; authorization is still derived from the current session and protected-owner membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Complete private archive with embedded coverage, versions and checksums.",
+            "content": {
+              "application/gzip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused or unavailable without exposing another customer or worker capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          },
+          "499": {
+            "description": "The signed-in client cancelled verification or transfer. The accepted receipt and quota are preserved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerExportHttpError"
+                }
+              }
+            }
+          }
+        },
+        "x-bm-parameter-rules": {
+          "query:tenant_id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        },
+        "x-bm-heavy-admission": "Shared fenced global/customer/person lease; no additional export allowance charge."
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CodeCustomerExportHttpError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "FORBIDDEN",
+              "UNAUTHENTICATED",
+              "NOT_FOUND",
+              "RATE_LIMITED",
+              "UNAVAILABLE",
+              "STATE_CONFLICT",
+              "INVALID_FIELDS",
+              "UNSUPPORTED_MEDIA_TYPE"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "x-bm-from-code": "apps/web/lib/customer-export-routes.ts#CustomerExportHttpError"
+      },
+      "CodeCustomerExportReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "request_key",
+          "state",
+          "format_version",
+          "attempts",
+          "created_at",
+          "updated_at",
+          "completed_at",
+          "error_code",
+          "byte_size",
+          "sha256",
+          "download_path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "request_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 200,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "preparing",
+              "ready",
+              "failed",
+              "authorization_lost",
+              "prepared",
+              "unavailable"
+            ]
+          },
+          "format_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "AUTHORIZATION_LOST",
+              "INTEGRITY_FAILURE",
+              "PROVIDER_UNAVAILABLE",
+              "SCHEMA_COVERAGE",
+              "EXPORT_FAILED",
+              "SNAPSHOT_FAILED",
+              "CAPACITY_UNAVAILABLE",
+              "ARTIFACT_UNAVAILABLE",
+              null
+            ]
+          },
+          "byte_size": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "download_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "x-bm-from-code": "packages/database/src/customer-exports.ts#CustomerExportReceipt"
+      }
+    }
+  },
+  "request_rules": {
+    "POST /customer/exports": {
+      "required": [
+        "tenant_id",
+        "format_version"
+      ],
+      "properties": {
+        "tenant_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "format_version": {
+          "type": "integer",
+          "const": 1
+        }
+      }
+    }
+  }
+}

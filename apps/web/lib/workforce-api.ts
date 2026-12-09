@@ -209,6 +209,7 @@ export function projectUnscheduled(value: UnscheduledWorkProjection) { return {
   breaks: value.breaks.map((item) => ({ starts_at: item.starts_at, ends_at: item.ends_at })), reason: value.reason,
   id: value.id, version: value.version, subject_membership_id: value.subject_membership_id, location_id: value.location_id,
   original_author_id: value.original_author_id, created_at: value.created_at, editable_until: value.editable_until,
+  cancellation_notes: value.cancellation_notes,
   state: value.state, reviewed_by: value.reviewed_by, reviewed_at: value.reviewed_at,
   approved_time_log_id: value.approved_time_log_id, grants_live_access: false } as const; }
 export function projectEmployeeLocation(value: EmployeeLocationProjection) { return { id: value.id, tenant_id: value.tenant_id,

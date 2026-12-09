@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("34929a5abaf5ab14de0075ef6ad30d3c0eeaac64205a8fa7e62b8a1fb1124989");
+      .toBe("bebff89572b98e209655e7a0728306aa5c60ed30b6acb3db1f663c840d1c2b7e");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -174,6 +174,55 @@ describe("controlled enrollment OpenAPI contract", () => {
       }
     }
     type CommercialDocument={paths:Record<string,Record<string,unknown>>;components:{schemas:Record<string,unknown>};info?:unknown};
+    // Migration 258 adds only the independent nullable cancellation note to
+    // four inline responses and the shared existing UnscheduledWork definition.
+    const workforceDeltaBytes=readFileSync('docs/m0/contracts/workforce-contract-delta.json');
+    expect(createHash('sha256').update(workforceDeltaBytes).digest('hex')).toBe('cef9099d6289a05544ddff0725031ccbec85cca716b41fcb74b818fa9b4b31ba');
+    const workforceDelta=JSON.parse(workforceDeltaBytes.toString('utf8')) as {
+      parent_blob:string;parent_file_sha256:string;operations:Record<string,{before:string;after:string}>;
+      definitions:{parent_blob:string;before:string;after:string};
+    };
+    const workforceParentBytes=execFileSync('git',['show',workforceDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(workforceParentBytes).digest('hex')).toBe('34929a5abaf5ab14de0075ef6ad30d3c0eeaac64205a8fa7e62b8a1fb1124989');
+    expect(workforceDelta.parent_file_sha256).toBe('34929a5abaf5ab14de0075ef6ad30d3c0eeaac64205a8fa7e62b8a1fb1124989');
+    const workforceParent=JSON.parse(workforceParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreWorkforceBaseline(current:CommercialDocument):void{
+      expect(Object.keys(workforceDelta.operations).sort()).toEqual(["get /me/unscheduled-work","get /me/unscheduled-work/{exceptionId}","post /me/unscheduled-work/{exceptionId}/corrections","post /unscheduled-work/{exceptionId}/corrections"]);
+      for(const[key,patch]of Object.entries(workforceDelta.operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        const before=workforceParent.paths[path]?.[method],item=current.paths[path];
+        if(item===undefined)throw new Error('Missing reviewed workforce response');
+        expect(operationHash(before),key).toBe(patch.before);expect(operationHash(item[method]),key).toBe(patch.after);
+        const restored=structuredClone(item[method]);let additions=0;
+        const removeNote=(node:unknown):void=>{
+          if(Array.isArray(node)){node.forEach(removeNote);return;}
+          if(node===null||typeof node!=='object')return;
+          const object=node as JsonObject,properties=object.properties as JsonObject|undefined;
+          if(properties!==undefined&&Object.hasOwn(properties,'cancellation_notes')){
+            expect(properties.cancellation_notes).toEqual({type:['string','null']});
+            const required=object.required as string[];expect(required.filter(name=>name==='cancellation_notes')).toHaveLength(1);
+            Reflect.deleteProperty(properties,'cancellation_notes');object.required=required.filter(name=>name!=='cancellation_notes');additions++;
+          }
+          Object.values(object).forEach(removeNote);
+        };
+        removeNote(restored);expect(additions,key).toBe(1);expect(restored,key).toEqual(before);
+        item[method]=structuredClone(before);
+      }
+      expect(current).toEqual(workforceParent);
+    }
+    {
+      const definitionsBytes=readFileSync('docs/m0/contracts/schemas.json');
+      expect(definitionsBytes.equals(readFileSync('packages/contracts/src/generated/schemas.json'))).toBe(true);
+      expect(createHash('sha256').update(definitionsBytes).digest('hex')).toBe(workforceDelta.definitions.after);
+      const oldDefinitions=execFileSync('git',['show',workforceDelta.definitions.parent_blob],{maxBuffer:64*1024*1024});
+      expect(createHash('sha256').update(oldDefinitions).digest('hex')).toBe(workforceDelta.definitions.before);
+      type Definitions={$defs:Record<string,{properties:JsonObject;required:string[]}>};
+      const after=JSON.parse(definitionsBytes.toString('utf8')) as Definitions,before=JSON.parse(oldDefinitions.toString('utf8')) as Definitions;
+      const field=after.$defs.UnscheduledWork;expect(field.properties.cancellation_notes).toEqual({type:['string','null'],maxLength:4000});
+      expect(field.required.filter(name=>name==='cancellation_notes')).toHaveLength(1);
+      Reflect.deleteProperty(field.properties,'cancellation_notes');field.required=field.required.filter(name=>name!=='cancellation_notes');
+      expect(after).toEqual(before);
+    }
     // SV-03 adds four exact operations/two public schemas. The query-reader fix
     // adds only actual previously omitted query parameters to 41 existing
     // operations. Pin the whole delta and prove its structure before restoring
@@ -240,6 +289,7 @@ describe("controlled enrollment OpenAPI contract", () => {
       type Document={paths:Record<string,Record<string,unknown>>;components:{schemas:Record<string,unknown>}};
       const current=JSON.parse(canonical.toString('utf8')) as Document;
       const parent=JSON.parse(sv01Parent.toString('utf8')) as Document;
+      restoreWorkforceBaseline(current);
       restoreCommercialBaseline(current);
       restoreExportBaseline(current);
       expect(Object.keys(current.paths).filter(path=>!(path in parent.paths)).sort()).toEqual(Object.keys(sv01Paths).sort());
@@ -261,6 +311,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     {
       type Operation={'x-bm-contract-level'?:string;'x-bm-adopted-from-design'?:boolean;operationId?:string};
       const current=JSON.parse(canonical.toString('utf8')) as {paths:Record<string,Record<string,Operation>>;components:{schemas:Record<string,unknown>}};
+      restoreWorkforceBaseline(current);
       restoreCommercialBaseline(current);
       restoreExportBaseline(current);
       for(const path of Object.keys(sv01Paths))Reflect.deleteProperty(current.paths,path);

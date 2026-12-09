@@ -97,6 +97,7 @@ export interface UnscheduledWorkProjection {
   readonly ends_at: string;
   readonly breaks: readonly { readonly starts_at: string; readonly ends_at: string }[];
   readonly reason: string;
+  readonly cancellation_notes: string | null;
   readonly state: "pending" | "approved" | "rejected" | "cancelled";
   readonly reviewed_by: string | null;
   readonly reviewed_at: string | null;

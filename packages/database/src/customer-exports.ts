@@ -46,6 +46,7 @@ export interface CustomerExportSnapshot {
   readonly coverage: readonly CustomerExportCoverage[];
   readonly rows_count: string;
   readonly bytes_count: string;
+  readonly maximum_bytes: string;
   readonly files_count: string;
   readonly files_bytes: string;
   readonly migrations: readonly { readonly name: string; readonly sha256: string }[];
@@ -94,13 +95,14 @@ export function heartbeatCustomerExport(pool: DatabasePool, claim: CustomerExpor
  * Principal rows stay locked for this database-only operation. File streaming
  * happens later, with fresh authorization checks in independent transactions.
  */
-export async function captureCustomerExportSnapshot(pool: DatabasePool, claim: CustomerExportClaim): Promise<CustomerExportSnapshot> {
+export async function captureCustomerExportSnapshot(pool: DatabasePool, claim: CustomerExportClaim,maximumBytes=2_147_483_648n): Promise<CustomerExportSnapshot> {
+  if(maximumBytes<1n||maximumBytes>1_099_511_627_776n)throw new RangeError("Customer export capture limit is invalid.");
   const client = await pool.connect();
   let discard = false;
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ; SET LOCAL ROLE bm_worker; SET LOCAL statement_timeout='120s'");
     const response = await client.query<{ result: CustomerExportSnapshot }>({
-      text: "SELECT bm.customer_export_snapshot($1,$2) AS result", values: [claim.id, claim.token], query_timeout: 120_500
+      text: "SELECT bm.customer_export_snapshot($1,$2,$3::bigint) AS result", values: [claim.id, claim.token,maximumBytes.toString()], query_timeout: 120_500
     } as QueryConfig & { readonly query_timeout: number });
     const result = response.rows[0]?.result;
     if (result === undefined) throw new Error("Customer export snapshot returned no result.");

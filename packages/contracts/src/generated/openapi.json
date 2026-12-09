@@ -20557,6 +20557,12 @@
                           "editable_until": {
                             "type": "string"
                           },
+                          "cancellation_notes": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "state": {
                             "type": "string",
                             "enum": [
@@ -20602,6 +20608,7 @@
                           "original_author_id",
                           "created_at",
                           "editable_until",
+                          "cancellation_notes",
                           "state",
                           "reviewed_by",
                           "reviewed_at",
@@ -21010,6 +21017,12 @@
                     "editable_until": {
                       "type": "string"
                     },
+                    "cancellation_notes": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "state": {
                       "type": "string",
                       "enum": [
@@ -21055,6 +21068,7 @@
                     "original_author_id",
                     "created_at",
                     "editable_until",
+                    "cancellation_notes",
                     "state",
                     "reviewed_by",
                     "reviewed_at",
@@ -21461,6 +21475,12 @@
                     "editable_until": {
                       "type": "string"
                     },
+                    "cancellation_notes": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "state": {
                       "type": "string",
                       "enum": [
@@ -21506,6 +21526,7 @@
                     "original_author_id",
                     "created_at",
                     "editable_until",
+                    "cancellation_notes",
                     "state",
                     "reviewed_by",
                     "reviewed_at",
@@ -22530,6 +22551,12 @@
                     "editable_until": {
                       "type": "string"
                     },
+                    "cancellation_notes": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "state": {
                       "type": "string",
                       "enum": [
@@ -22575,6 +22602,7 @@
                     "original_author_id",
                     "created_at",
                     "editable_until",
+                    "cancellation_notes",
                     "state",
                     "reviewed_by",
                     "reviewed_at",

@@ -221,6 +221,7 @@ function SettingsEditor({ location, place, people, settings, onSaved }: { readon
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const submittedPeople = new Set(chosen);
     setBusy(true); setProblem(null);
     let configurationSaved = false;
     try {
@@ -235,10 +236,13 @@ function SettingsEditor({ location, place, people, settings, onSaved }: { readon
         expectedVersion.current = saved.version;
         configurationSaved = true;
       }
-      if (chosen.size > 0) await apiSend("/api/v1/pay/schedule", "POST", { employee_location_ids: [...chosen], frequency: null, pay_weekday: null, anchor: null }, idempotencyKey("pay-schedule-all"));
+      if (submittedPeople.size > 0) await apiSend("/api/v1/pay/schedule", "POST", { employee_location_ids: [...submittedPeople], frequency: null, pay_weekday: null, anchor: null }, idempotencyKey("pay-schedule-all"));
       keptSettings.saved();
-      toast.success(chosen.size > 0 ? `Saved, and applied to ${chosen.size} ${chosen.size === 1 ? "person" : "people"}.` : "Pay settings saved.");
-      setChosen(new Set()); onSaved();
+      toast.success(submittedPeople.size > 0 ? `Saved, and applied to ${submittedPeople.size} ${submittedPeople.size === 1 ? "person" : "people"}.` : "Pay settings saved.");
+      // A late acknowledgement clears only the selection it submitted. New
+      // choices stay visible, including when the following refresh is refused.
+      setChosen((current) => current.size === submittedPeople.size && [...current].every((id) => submittedPeople.has(id)) ? new Set() : current);
+      onSaved();
     } catch (error) {
       const message = problemText(error, "The changes could not be confirmed.");
       setProblem(configurationSaved ? `Pay settings saved. ${message}` : message);

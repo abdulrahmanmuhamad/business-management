@@ -7,7 +7,7 @@
     "status": "active",
     "token": "gas-station-310-foreground-90fea9107891",
     "session": "conversation:6b18e91b-1364-83ea-ba26-086f36b6ec93;workspace:/workspace/scratch/90fea9107891;root",
-    "automation_id": null
+    "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
   "active_task": "PR309",
   "phase": "waiting_required_ci",
@@ -51,6 +51,10 @@
     {
       "event": "owner_reauthorized_finite_serial_sequence",
       "evidence": "User: Once #309 checks pass, merge it, then finish #301 and verify staging. Keep working in order without conflicting parallel tasks, and stop before SMS."
+    },
+    {
+      "event": "single_continuation_created",
+      "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
     }
   ]
 }

@@ -4,19 +4,21 @@
   "issue": 310,
   "scope": "Finish PR309, then PR301, then verify exact staging. Stop before SMS.",
   "owner": {
-    "status": "active",
+    "status": "surrendered",
     "token": "gas-station-310-continuation-20261209T082943Z-90fea-a71943",
     "session": "continuation:20261209T082943Z;workspace:/workspace/scratch/90fea9107891",
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
-  "active_task": "PR309 merged-main gate, then PR301",
-  "phase": "waiting_PR309_merged_main_CI",
+  "active_task": "PR301 exact composition review and current-head CI",
+  "phase": "blocked_PR301_independent_composition_acceptance",
   "source": {
     "main": "641f15ad82536066029068bc23a31b73aadd4683",
     "pr309": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
-    "pr301": "af88d9bec602d7d356dd74343ac178ea742cb46c",
+    "pr301": "63454a62ca37bacda1a793bb9d3a06536eaa4d14",
     "pr309_tree": "d5b26facaa2198f213c5f348d7c5206e57d5f059",
-    "archive": "76dc23479d65af10060e66f65de0fd67ef569d5c"
+    "archive": "76dc23479d65af10060e66f65de0fd67ef569d5c",
+    "pr301_original": "af88d9bec602d7d356dd74343ac178ea742cb46c",
+    "pr301_tree": "4bd47beebe5905d4301fbda1d471d79c6c2cddc5"
   },
   "checks": {
     "pr309_push": 48244858890,
@@ -66,9 +68,49 @@
     ],
     "pr309_merged_main": {
       "run": 48255506220,
+      "status": "completed",
+      "conclusion": "success",
+      "head": "641f15ad82536066029068bc23a31b73aadd4683",
+      "jobs": [
+        {
+          "id": 148136102911,
+          "name": "Full repository validation",
+          "conclusion": "success"
+        },
+        {
+          "id": 148151107786,
+          "name": "BM required quality gate",
+          "conclusion": "success"
+        }
+      ]
+    },
+    "pr301_push": {
+      "run": 48261875720,
+      "head": "63454a62ca37bacda1a793bb9d3a06536eaa4d14",
       "status": "in_progress",
       "conclusion": null,
-      "head": "641f15ad82536066029068bc23a31b73aadd4683"
+      "jobs": [
+        {
+          "id": 148157517505,
+          "name": "Full repository validation",
+          "status": "in_progress",
+          "conclusion": null
+        }
+      ]
+    },
+    "pr301_pull_request": {
+      "run": 48261883636,
+      "head": "63454a62ca37bacda1a793bb9d3a06536eaa4d14",
+      "status": "in_progress",
+      "conclusion": null,
+      "jobs": [
+        {
+          "id": 148157543280,
+          "name": "Full repository validation",
+          "status": "in_progress",
+          "conclusion": null
+        }
+      ]
     }
   },
   "queue": [
@@ -196,27 +238,68 @@
       "event": "continuation_claim",
       "token": "gas-station-310-continuation-20261209T082943Z-90fea-a71943",
       "observed_parent": "d9d2322968652c448e9d8e7d8efb1072dbd17a1f"
+    },
+    {
+      "event": "pr309_merged_main_quality_success",
+      "head": "641f15ad82536066029068bc23a31b73aadd4683",
+      "run": 48255506220,
+      "jobs": [
+        148136102911,
+        148151107786
+      ]
+    },
+    {
+      "event": "pr301_composition_published",
+      "head": "63454a62ca37bacda1a793bb9d3a06536eaa4d14",
+      "tree": "4bd47beebe5905d4301fbda1d471d79c6c2cddc5",
+      "parents": [
+        "af88d9bec602d7d356dd74343ac178ea742cb46c",
+        "641f15ad82536066029068bc23a31b73aadd4683"
+      ],
+      "runs": [
+        48261875720,
+        48261883636
+      ],
+      "review_packet_comment": 7545222223
+    },
+    {
+      "event": "blocked_PR301_independent_review_continuation_paused",
+      "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d",
+      "evidence": "Independent applicable PR301 composition/Lead/QA acceptance unavailable; complete concrete packet prepared. Sequence blocked, not complete."
+    },
+    {
+      "event": "continuation_positive_surrender",
+      "token": "gas-station-310-continuation-20261209T082943Z-90fea-a71943",
+      "parent": "8621542b90a1ad1954dd9c72c4b73bd8324e8232",
+      "evidence": "Source/PR/issue/pause effects reconciled; no local server/database/test/source process or uncertain mutation in flight. Only hosted CI continues without source ownership. No engineering after surrender."
     }
   ],
-  "next_dependency_gate": "PR309 merged-main full gate48255506220 must succeed before PR301 writes; then compose existing PR301 with accepted main and complete required independent review/full current-head CI before merge and exact staging. Stop before SMS.",
+  "next_dependency_gate": "Independent Lead/QA acceptance of exact PR30163454a62/tree4bd47bee and both fresh full CI families48261875720/48261883636 with actual required jobs. Then refresh authority/main/head, guarded normal merge, actual merged-main CI, exact staging receive/build/preflight/deploy/health and authenticated acceptance. Stop before SMS. Resume same saved paused continuation only; no new dispatcher.",
   "continuation": {
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d",
-    "source_worktree": "/workspace/scratch/90fea9107891/pr309-pnc-sync",
-    "source_branch": "codex/fx06-lifecycle-release",
-    "local_commit": "5eef6075",
+    "source_worktree": "/workspace/scratch/90fea9107891/pr301-compose",
+    "source_branch": "codex/licenses-and-renewal-reminders",
+    "local_commit": "80f47e0b506f714dcb4a6ccf29049286b7f14981",
     "allowed_changes": [
+      "apps/web/app/administration/owner-people.tsx",
+      "apps/web/app/pay/team-pay.tsx",
+      "apps/web/app/workforce/workforce-client.tsx",
+      "docs/engineering/PR301-309-INTEGRATION.md",
       "tests/e2e/fx06-remaining-core.spec.ts",
-      "docs/engineering/PR301-309-INTEGRATION.md"
+      "tests/e2e/fx06-remaining.spec.ts",
+      "tests/e2e/v1-browser-read-workflows.spec.ts"
     ],
-    "local_checks": "Scoped ESLint, maintained repair-test TypeScript, diff checks passed. No full local app/browser pass claimed.",
-    "review": "Only stored Lead review6254832967 anchors2e9c4ca8. Both later Pay and PNC repairs require applicable independent acceptance. Review packet prepared in issue310 comment7543814696; exact four-file compare, source/tree, green check IDs and boundary recorded.",
-    "external_effects": "Owner merged PR309 at641f15ad. Foreground verified merged-main gate48255506220 in progress. Existing finite continuation resumed with refreshed checkpoint; no new automation, source write, merge or deployment by foreground. No local test/source process or uncertain mutation in flight.",
+    "local_checks": "Frozen offline install, exact migration001-258 and license259 bytes, clean local/remote tree and ordered-parent identity, canonical/generated contract bytes, full contracts426/19/212/59 and six-file ESLint/diff checks passed. No full local runtime/browser gate.",
+    "review": "BLOCKED: independent Lead/QA acceptance for candidate63454a62/tree4bd47bee unavailable. PR reviews empty, only old numbering comment. Packet issue310 comment7545222223. Historical approval is not current composition acceptance.",
+    "external_effects": "Source branch published and connector/git readback reconciled; PR body and issue310 updated; saved same continuation pause confirmed. Main unchanged641f15ad. CI48261875720/48261883636 in progress, owns no source writer. No local source/test process or uncertain mutation in flight. No merge/deploy.",
     "artifact": {
       "id": 16255458845,
       "sha256": "bc1f8d9646977ddc4f199f64da204628121506e29a536bcf5ad1e0ec03211955",
       "failure": "PNC reason PUT200 followed by interceptor removal569664.400–569669.207ms overlapping unstarted month GET569665.451ms. Added default-deadline dialog-close assertion before removing interceptor; all prior assertions retained."
     },
-    "automation_status": "active",
-    "pause_reason": null
+    "automation_status": "paused",
+    "pause_reason": "Independent applicable PR301 composition/Lead/QA acceptance unavailable; complete concrete packet prepared. Sequence blocked, not complete.",
+    "local_branch": "codex/pr301-compose-20261209",
+    "review_packet_comment": 7545222223
   }
 }

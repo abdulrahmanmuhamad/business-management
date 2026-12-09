@@ -4,7 +4,7 @@
   "issue": 310,
   "scope": "Finish PR309, then PR301, then verify exact staging. Stop before SMS.",
   "owner": {
-    "status": "active",
+    "status": "surrendered",
     "token": "gas-station-310-foreground-90fea9107891",
     "session": "conversation:6b18e91b-1364-83ea-ba26-086f36b6ec93;workspace:/workspace/scratch/90fea9107891;root",
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
@@ -55,6 +55,17 @@
     {
       "event": "single_continuation_created",
       "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
+    },
+    {
+      "event": "foreground_positive_surrender",
+      "token": "gas-station-310-foreground-90fea9107891",
+      "source_branch": "codex/fx06-lifecycle-release",
+      "head": "0827eb8e1f8eaf127638825f4e7b1248ba10097e",
+      "checks_in_progress": [
+        48240081980,
+        48240088278
+      ],
+      "evidence": "All foreground tool calls completed; no source/test process or mutation in flight; published source and archive retained. Sole saved continuation may claim after exact winning state readback."
     }
   ]
 }

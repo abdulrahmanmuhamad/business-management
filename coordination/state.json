@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "repository": "abdulrahmanmuhamad/business-management",
+  "issue": 310,
+  "scope": "Finish PR309, then PR301, then verify exact staging. Stop before SMS.",
+  "owner": {
+    "status": "active",
+    "token": "gas-station-310-foreground-90fea9107891",
+    "session": "conversation:6b18e91b-1364-83ea-ba26-086f36b6ec93;workspace:/workspace/scratch/90fea9107891;root",
+    "automation_id": null
+  },
+  "active_task": "PR309",
+  "phase": "waiting_required_ci",
+  "source": {
+    "main": "976dd5a20488abef9c14d6698c170bfc08dedbf7",
+    "pr309": "0827eb8e1f8eaf127638825f4e7b1248ba10097e",
+    "pr301": "af88d9bec602d7d356dd74343ac178ea742cb46c",
+    "pr309_tree": "72244f5c73a95a91bd4b8e7c70f91375f169a690",
+    "archive": "76dc23479d65af10060e66f65de0fd67ef569d5c"
+  },
+  "checks": {
+    "pr309_push": 48240081980,
+    "pr309_pull_request": 48240088278
+  },
+  "queue": [
+    "PR309 required CI and authorized merge",
+    "PR309 merged-main verification",
+    "PR301 composition/review/full CI and authorized merge",
+    "PR301 merged-main verification",
+    "staging receive/build/preflight/deploy/health and exact-source smoke",
+    "stop before SMS"
+  ],
+  "rules": {
+    "one_active_coordinator": true,
+    "one_writer": true,
+    "no_subagents": true,
+    "no_age_based_takeover": true,
+    "fast_forward_expected_head_updates_only": true,
+    "preserve_applied_migrations": true,
+    "sms_enabled": false,
+    "production_authorized": false,
+    "live_billing_authorized": false,
+    "purchases_authorized": false,
+    "customer_messages_authorized": false
+  },
+  "history": [
+    {
+      "event": "owner_confirmed_other_chats_stopped",
+      "evidence": "User: they are stopped"
+    },
+    {
+      "event": "owner_reauthorized_finite_serial_sequence",
+      "evidence": "User: Once #309 checks pass, merge it, then finish #301 and verify staging. Keep working in order without conflicting parallel tasks, and stop before SMS."
+    }
+  ]
+}

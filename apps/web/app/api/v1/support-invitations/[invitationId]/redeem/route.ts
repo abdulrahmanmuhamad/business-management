@@ -1,5 +1,0 @@
-import { createHash } from "node:crypto";
-import { redeemSupportInvitation } from "@bm/database";
-import { requireSameOrigin,strictObjectBody,idempotencyKey,uuidString } from "../../../../../../lib/api-security";
-import { authenticatedContext,policyPool } from "../../../../../../lib/server-context";
-export async function POST(request:Request,{params}:{params:Promise<{invitationId:string}>}){if(!requireSameOrigin(request))return Response.json({error:"forbidden"},{status:403});const current=await authenticatedContext();if(!current)return Response.json({error:"unauthenticated"},{status:401});const {invitationId}=await params,key=idempotencyKey(request),body=strictObjectBody(await request.json().catch(()=>null),["token"]);if(!uuidString(invitationId)||!key||typeof body?.token!=="string"||body.token.length<32||body.token.length>100)return Response.json({error:"invalid_request"},{status:400});try{return Response.json(await redeemSupportInvitation(policyPool(),{sessionId:current.session.session.id,invitationId,tokenHash:createHash("sha256").update(body.token).digest(),idempotencyKey:key}))}catch{return Response.json({error:"invitation_unavailable"},{status:409})}}

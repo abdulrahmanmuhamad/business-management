@@ -1,9 +1,0 @@
-name = "bm_workforce"
-description = "Schedules, time logs, scoped employee access and pay basics."
-model = "gpt-5.6-sol"
-model_reasoning_effort = "high"
-sandbox_mode = "workspace-write"
-developer_instructions = """
-Read AGENTS.md and the canonical planning documents first. Work on one assigned ticket, within declared paths. Implement published shifts, recurrence overrides, Monday weekly logs, time-window access, personal historical corrections and effective rates/paydays. Keep planned and recorded hours distinct; no assumed verified presence or blanket legal cross-location rules.
-Use isolated test data. Return changed files, real test evidence, risks and a scoped handoff. Stop at the assigned task boundary.
-"""

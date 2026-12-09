@@ -164,3 +164,29 @@ diagnostic failed dependency resolution before rendering and is not browser
 evidence. This component diagnostic is not full application/database validation.
 Fresh current-head hosted full validation and merged-source/staging gates remain
 mandatory before acceptance.
+
+### PNC reason browser interception lifetime — 9 December 2026
+
+At exact source0827eb8e, PR48240088278 passed both validation jobs. Push48240081980
+failed its full validation job148084722588 and required gate148098022226:
+1345 unit and1574 PostgreSQL cases passed; browsers had409 passes, two skips and
+one failure in the PNC reason flow. The Pay amount-chip regression passed.
+No merge was attempted against this failed current-head context.
+
+Retained artifact16255458845 (SHA256
+bc1f8d9646977ddc4f199f64da204628121506e29a536bcf5ad1e0ec03211955)
+shows PUT reason200, interception removal569664.400–569669.207ms, and the automatic
+month GET beginning569665.451ms with status/send/wait/receive all unstarted.
+The open dialog then intercepted the attempted row click for15 seconds.
+This supports the same test-interception teardown race already corrected for
+Hours/EBT; it is not evidence of a failed financial save.
+
+The PNC browser now asserts the automatic dialog close before removing its
+interceptor. It retains every prior exact saved/newer-typing/discard/history
+assertion and adds a default-deadline close assertion. No application, SQL,
+contract, deadline, teardown or migration bytes change. Scoped ESLint,
+maintained repair-test TypeScript and diff checks passed on the isolated repair.
+This source inspection is the implementing coordinator's review, not independent
+QA. Fresh full hosted checks and applicable independent Lead/QA acceptance of
+the final repair remain required before merge, followed by merged-main checks.
+No full local application/browser pass is claimed for this repair.

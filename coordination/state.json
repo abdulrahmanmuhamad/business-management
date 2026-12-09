@@ -4,15 +4,15 @@
   "issue": 310,
   "scope": "Finish PR309, then PR301, then verify exact staging. Stop before SMS.",
   "owner": {
-    "status": "surrendered",
-    "token": "gas-station-310-continuation-20261209T072935Z-c21874ab",
-    "session": "continuation:20261209T072935Z;workspace:/workspace/scratch/90fea9107891",
+    "status": "active",
+    "token": "gas-station-310-foreground-20261209T0753Z-90fea9107891",
+    "session": "foreground:20261209T0753Z;workspace:/workspace/scratch/90fea9107891",
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
   "active_task": "PR309",
-  "phase": "blocked_independent_review",
+  "phase": "PR309_merged_main_gate",
   "source": {
-    "main": "976dd5a20488abef9c14d6698c170bfc08dedbf7",
+    "main": "641f15ad82536066029068bc23a31b73aadd4683",
     "pr309": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
     "pr301": "af88d9bec602d7d356dd74343ac178ea742cb46c",
     "pr309_tree": "d5b26facaa2198f213c5f348d7c5206e57d5f059",
@@ -63,7 +63,12 @@
         "name": "BM required quality gate",
         "conclusion": "success"
       }
-    ]
+    ],
+    "pr309_merged_main": {
+      "run": 48255506220,
+      "conclusion": null,
+      "status": "in_progress"
+    }
   },
   "queue": [
     "PR309 required CI and authorized merge",
@@ -161,9 +166,15 @@
       "parent": "c6b75f00ba835f6e0e24123aebae22fcfccbe344",
       "source": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
       "evidence": "All read/admin calls complete; no source publication/merge/deploy or local test process in flight. Green CI retained across surrender. No engineering after surrender."
+    },
+    {
+      "event": "foreground_claim_after_owner_merge",
+      "token": "gas-station-310-foreground-20261209T0753Z-90fea9107891",
+      "observed_parent": "50ed83a7e69e15be46a26e1a4a4cb2db9bf8aa29",
+      "evidence": "User confirmed starting PR309 merge and authorized continuing. GitHub confirms PR309 merged at641f15ad; merged-main full validation in progress. Saved continuation paused and last invocation completed."
     }
   ],
-  "next_dependency_gate": "Independent Lead/QA acceptance covering exact2161e98b7f47660ff6ab5b446ec1af1dd20071b4/tree d5b26facaa2198f213c5f348d7c5206e57d5f059 and follow-up range from2e9c4ca8. Then resume same saved continuation, refresh owner/source/main/all checks and SHA-guarded normal merge PR309; merged-main full gate before PR301 writes.",
+  "next_dependency_gate": "PR309 merged-main full gate48255506220 must succeed before PR301 writes; then compose existing PR301 with accepted main and complete required independent review/full current-head CI before merge and exact staging. Stop before SMS.",
   "continuation": {
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d",
     "source_worktree": "/workspace/scratch/90fea9107891/pr309-pnc-sync",

@@ -245,12 +245,13 @@ export async function posReportExportGET(request: Request, { params }: Params) {
   try { range = await readPosRange(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, from, through }); }
   catch (e) { return refused(e); }
   const revalidate = async () => {
-    const fresh = await authenticatedContext();
+    const fresh = await authenticatedContext(request.headers);
     if (fresh === null || fresh.session.session.id !== ctx.sessionId || fresh.policy.tenantId !== current.policy.tenantId
       || fresh.policy.supportGrantId !== undefined || !authorize(fresh.policy, { locationId: ctx.locationId, feature: "financial_reports", action: "export", fields: ["reports.*"] }).allowed) return false;
     await readPosRange(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, from, through }); return true;
   };
-  return withCustomerExportBudget(policyPool(), { sessionId: ctx.sessionId,actorId: current.session.user.id,revalidate }, request.signal, async (budgetSignal, localPersonKey) => {
+  if(current.policy.tenantId===undefined)return error("NOT_FOUND",404);
+  return withCustomerExportBudget(policyPool(), { sessionId: ctx.sessionId,actorId: current.session.user.id,expectedTenantId: current.policy.tenantId,revalidate }, request.signal, async (budgetSignal, localPersonKey) => {
   try { return await withExportBudget(localPersonKey, budgetSignal, async () => {
     const table = posReportTable(kind, place, kind === "sales" ? posSalesReport(range, from, through) : posTillsReport(range, from, through));
     const file = format === "xlsx" ? await posReportXlsx(table) : await posReportPdf(table);

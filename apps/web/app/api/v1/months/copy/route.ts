@@ -30,7 +30,8 @@ export async function GET(request: Request) {
   let copy: MonthCopy;
   // Post-#252 audit CP05: an accountant's download is made for the whole access it was asked with.
   const scopeNow = async () => accountantScopeKey(await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const })));
-  const scope = await scopeNow();
+  const originalAccountant = await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const }));
+  const scope = accountantScopeKey(originalAccountant);
   try {
     if (version === null) return Response.json(await listMonthCopies(policyPool(), sessionId, location, month), { headers });
     copy = await readMonthCopy(policyPool(), sessionId, location, month, Number(version));
@@ -43,7 +44,12 @@ export async function GET(request: Request) {
   const allowed = async () => (!copy.accountant || await scopeNow() === scope)
     && (await listMonthCopies(policyPool(), sessionId, location, month).catch(() => ({ items: [] }))).items.some((i) => i.version === copy.version);
 
-  return withCustomerExportBudget(policyPool(), { sessionId, actorId: current.session.user.id, ...(copy.accountant ? { scope: "accountant" as const } : {}), revalidate: allowed }, request.signal, async (budgetSignal, localPersonKey) => {
+  const expectedScope = copy.accountant
+    ? originalAccountant.accountant && originalAccountant.access_id !== undefined
+      ? { scope: "accountant" as const, expectedAccountantAccessId: originalAccountant.access_id } : null
+    : current.policy.tenantId === undefined ? null : { expectedTenantId: current.policy.tenantId };
+  if (expectedScope === null) return fail(403, "This month is not yours to see.");
+  return withCustomerExportBudget(policyPool(), { sessionId, actorId: current.session.user.id, ...expectedScope, revalidate: allowed }, request.signal, async (budgetSignal, localPersonKey) => {
   const label = new Date(`${copy.month}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", year: "numeric" });
   const files = frozenFiles(copy.files, label), unique = uniqueNames(), excel: ZipEntry[] = [];
   try {

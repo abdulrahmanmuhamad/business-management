@@ -27,12 +27,12 @@ const identifier = text => { if (!/^[a-z][a-z0-9_]*$/u.test(text)) throw new Err
  * migration history; outputs hashes/counts only, never customer record values.
  * No repair/deletion or privileged business-data API is exposed by this module.
  */
-export async function captureTenantRecoveryFingerprints(client, { maximumRowsPerScope = 100_000, maximumBytes = 268_435_456 } = {}) {
+export async function captureTenantRecoveryFingerprints(client, { maximumRowsPerScope = 100_000, maximumBytes = 268_435_456, transactionAlreadyOpen = false } = {}) {
   if (!Number.isSafeInteger(maximumRowsPerScope) || maximumRowsPerScope < 1 || maximumRowsPerScope > 100_000 ||
       !Number.isSafeInteger(maximumBytes) || maximumBytes < 1 || maximumBytes > 268_435_456) throw new Error("RECOVERY_PROOF_LIMIT_INVALID");
   let started = false, bytes = 0;
   try {
-    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); started = true;
+    if (!transactionAlreadyOpen) { await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); started = true; }
     await client.query("SET LOCAL row_security=off");
     const tenants = (await client.query("SELECT id::text FROM bm.tenants ORDER BY id")).rows.map(row => row.id);
     if (tenants.some(id => !uuid.test(id)) || tenants.length > 10_000) throw new Error("RECOVERY_TENANT_INVENTORY_INVALID");
@@ -58,7 +58,7 @@ export async function captureTenantRecoveryFingerprints(client, { maximumRowsPer
         if (tenant === null) shared.push(item); else fingerprints[tenant].push(item);
       }
     }
-    await client.query("COMMIT"); started = false;
+    if (started) { await client.query("COMMIT"); started = false; }
     return { format: "bm-selective-recovery-fingerprint-v1", tables: tables.map(table => `${table.schema}.${table.name}`), tenants: fingerprints, shared };
   } finally { if (started) await client.query("ROLLBACK"); }
 }

@@ -16,6 +16,14 @@ membership is A. The actor comes from the authenticated server context; request
 headers, query/body actor fields and caller retry keys cannot supply that identity.
 No table/schema ACL was widened to obtain metadata.
 
+Admission binds the original server-resolved customer and acquires its slot and
+consumes one export allowance in a single database transaction. The canonical
+command holds session/access locks until commit. A normal business switch between
+the route check and admission refuses the request and rolls back its new lease;
+a switch after acceptance cannot move its charge. Accountant admission binds the
+original canonical access ID, so unrelated membership selection A → C continues
+to charge accountant customer B. No schema or ACL changes are required.
+
 Preparation uses a fresh server work identity and consumes one export allowance
 once. Rejected action authority consumes none. A failed accepted rendering can
 still have consumed work and is counted as preparation. Limits are configurable;
@@ -56,12 +64,12 @@ the seven onboarding additions and all older contract-history guards remain.
 
 ## Verification
 
-- Real PostgreSQL 18.6: 22 cases across customer budgets, accountant scope and
-  route authority. Includes composed local/shared admission for one identity in
+- Real PostgreSQL 18.6: 27 cases across customer budgets, accountant scope and
+  route authority and customer binding. Includes composed local/shared admission for one identity in
   two customers, same-session accountant B selection, quota effects, crash/rearm
   fencing, logout during preparation, denied report with no charge, a real export
   grant revoked during held rendering, and revocation before the first byte.
-- Focused unit/contract checks: 27 cases across four files, including actual
+- Focused unit/contract checks: 28 cases across five files, including actual
   refusal responses validated against OpenAPI, cancellation during an awaited
   authority check, final-byte release and existing strict contract history.
 - Web and expanded test type checks passed. Contract validation passed all 417
@@ -71,7 +79,27 @@ the seven onboarding additions and all older contract-history guards remain.
   shadowing type error remain failed evidence. They were corrected without
   widening privileges, weakening assertions, or counting a blocked run as a pass.
 
-Final frozen review, full `pnpm check`, hosted CI and staging acceptance remain
+The normal business-switch mismatch was independently reproduced before this
+fix. The first new concurrency fixture incorrectly depended on another database
+role's hidden query text; it was corrected to observe PostgreSQL locks. Its
+abandoned synthetic lease affected a subsequent run. Both failures are retained;
+a fresh isolated test database passed all 27 final cases. No application guard,
+assertion or timeout was weakened. Frozen installation, web/test typechecks,
+focused lint and `git diff --check` passed on the corrected slice.
+
+Independent final source review approved `4739894d` + `de116f1e`; its focused
+unit/contract superset passed 34 cases. The actual fenced lease is rechecked
+inside admission before commit, including after an ordinary membership addition
+changes canonical accountant access. Both customers' leases and charges roll
+back on mismatch. Generic migration250 primitives and future quota producers
+still need their own context-after-wait proof; this facade does not establish it.
+
+The initial hosted #307 head failed 12 existing export browser cases during
+stream publication (`lease_lost`). Fresh Next request-context authentication is
+being investigated; focused Node/database tests do not establish actual HTTP
+transfer. The failure remains open until the corrected real browser paths pass.
+
+Full `pnpm check`, fresh hosted CI and staging acceptance remain
 required. The final test run also checks that a forged mobile/actor header cannot
 replace browser origin protection or the actual quota author.
 

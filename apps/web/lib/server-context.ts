@@ -30,11 +30,15 @@ function sharedPolicy(pool: ReturnType<typeof policyPool>, userId: string, selec
   return started;
 }
 
-export async function authenticatedContext(): Promise<{
+/** Streaming route callbacks retain the original server Request headers so
+ * each fresh session/policy check also works after Next's request store closes.
+ * This carries credentials, never a previously accepted authorization result.
+ */
+export async function authenticatedContext(requestHeaders?: Headers): Promise<{
   readonly session: NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
   readonly policy: AuthenticatedPolicyContext;
 } | null> {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await auth.api.getSession({ headers: requestHeaders ?? await headers() });
   if (session === null || !isSessionValidAt(new Date(session.session.expiresAt), new Date())) return null;
   try {
     const selectedTenantId = typeof session.session.selectedTenantId === "string"

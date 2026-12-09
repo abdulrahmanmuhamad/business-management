@@ -284,11 +284,12 @@ export async function fuelLedgerExportGET(request: Request, { params }: Params) 
   let data: FuelLedgerData;
   try { data = await read(); } catch (e) { return refused(e); }
   const revalidate = async () => {
-    const fresh = await authenticatedContext();
+    const fresh = await authenticatedContext(request.headers);
     if (fresh === null || fresh.session.session.id !== ctx.sessionId || fresh.policy.tenantId !== ctx.tenantId || fresh.policy.supportGrantId !== undefined) return false;
     await read(); return true;
   };
-  return withCustomerExportBudget(policyPool(), { sessionId: ctx.sessionId,actorId: ctx.userId,revalidate }, request.signal, async (budgetSignal, localPersonKey) => {
+  if(ctx.tenantId===undefined)return failure({code:"BM404"});
+  return withCustomerExportBudget(policyPool(), { sessionId: ctx.sessionId,actorId: ctx.userId,expectedTenantId: ctx.tenantId,revalidate }, request.signal, async (budgetSignal, localPersonKey) => {
   try { return await withExportBudget(localPersonKey, budgetSignal, async () => {
     const result = ledgerMonth(data, product, month);
     const explanation = data.months.find((item) => item.month.startsWith(month) && item.product === product)?.explanation ?? "";

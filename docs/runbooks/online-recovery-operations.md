@@ -25,9 +25,15 @@ rotate it and explicitly repin its public key.
 
 The Node entry point has a four-minute abort deadline. Plaintext requires Linux
 tmpfs. Each encrypted artifact is bounded at 256 MiB; the signed set at 768 MiB;
-there are at most 100,000 referenced objects, each at most 20 MiB. These are refusal
-limits, not measured capacity promises. A larger dataset needs a tested capacity
-change.
+there are at most 100,000 referenced objects. Original evidence retains its20MiB
+database limit; document originals permit50MiB. Ready customer exports are a
+distinct `customer_export` reference with immutable tenant/export/token key,
+attempt version and exact bytes/SHA256, captured under the same database snapshot.
+Their producer permits2GiB; the smaller current archive/set/tmpfs limits mean an
+oversize bundle refuses the entire capture and preserves the last accepted set.
+The accepted-export/backup-capacity mismatch remains engineering work; see
+[selective recovery](tenant-selective-recovery.md). These bounds are not measured
+capacity or RPO promises.
 
 The database clock is read before BEGIN. A repeatable-read read-only exported
 snapshot stays open across pg_dump --snapshot and every referenced immutable
@@ -182,14 +188,19 @@ optimizer-statistics checks with evidence references. RPO uses incident time
 minus the original boundary plus clock uncertainty. Synthetic/same-host/incomplete
 observations cannot pass its live target flag.
 
-The read-only selective-repair guard fingerprints every tenant_id table, tenant
-row, shared identity/control table and migration history, returning counts and
-hashes only. After an explicitly reviewed one-customer repair, every other tenant,
-shared row and schema inventory must remain unchanged. It does not perform a repair
-or replace target-customer financial/evidence reconciliation.
+The selective-repair guard fingerprints every tenant_id table, tenant row, shared
+identity/control table and migration history, returning counts/hashes only.
+[The bounded restore-forward engine](tenant-selective-recovery.md) now performs
+actual owner-approved missing-history-row/original-file repair, with existing
+value conflicts refused and shared/security/control state preserved. It appends
+an immutable operator-attributed request receipt and verifies the guard within
+the transaction. Its real synthetic probe recovers a missing canonical Safe Drop
+and original-command receipt plus corrupt evidence, with unrelated customer and
+shared identity/security data unchanged. It remains a limited maintenance tool,
+not automatic reconciliation of arbitrary changed/corrupt financial history.
 
-A separate-server working-service restore, actual selective repair, delivered
-alert, live source clock and off-host transfer/freshness measurements remain open
+A separate-server working-service restore, live selective-repair acceptance,
+delivered alert, live source clock and off-host transfer/freshness measurements remain open
 until observed. Completion of pg_restore alone closes none of those gates.
 
 ## Repeatable evidence
@@ -205,8 +216,8 @@ database with a synthetic _admin user. Supply exact 18.6 pg_dump/pg_restore and
 age 1.2.1 through PATH, then run the script. Do not print the URL or private keys.
 
 Executed 8 December 2026: a concurrent write committed while the snapshot was
-open; original evidence and document bytes both recovered, newer reference/file
-excluded; all nine age artifacts authenticated; real restricted-protocol copy,
+open; original evidence, document bytes and a distinct ready export bundle all
+recovered, newer original/export reference/files excluded; all nine age artifacts authenticated; real restricted-protocol copy,
 pg_restore and ANALYZE passed; target-only fingerprint change passed and unrelated
 customer change refused. Real filesystem canary and technical collector SQL also
 ran. The probe removed only its random databases and plaintext scratch. All data

@@ -24,7 +24,7 @@ export async function GET(request: Request) {
   const file = p.get("file") as AccountantFile | null;
   if (file === null || !(file in fileNames)) return fail(400, "Unknown file.");
   const me = await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const }));
-  if (!me.accountant) return fail(403, "Accountant access is unavailable.");
+  if (!me.accountant || me.access_id === undefined) return fail(403, "Accountant access is unavailable.");
   const areas = me.areas ?? [];
   const scope = accountantScopeKey(me);
   const stillAllowed = async () => scope !== null && accountantScopeKey(await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const }))) === scope;
@@ -33,7 +33,7 @@ export async function GET(request: Request) {
   const input = { sessionId, place: place.value, from: period.from, through: period.through };
   const allowed = (f: AccountantFile) => { const a = fileAreas[f]; return a === null || areas.includes(a); };
   if (!allowed(file)) return fail(403, "This area is not switched on for you.");
-  return withCustomerExportBudget(policyPool(), { sessionId, actorId: current.session.user.id, scope: "accountant", revalidate: stillAllowed }, request.signal, async (budgetSignal, localPersonKey) => {
+  return withCustomerExportBudget(policyPool(), { sessionId, actorId: current.session.user.id, scope: "accountant", expectedAccountantAccessId: me.access_id, revalidate: stillAllowed }, request.signal, async (budgetSignal, localPersonKey) => {
   // Audit PERF-EXPORT-01: one file per person at a time, a few at once in all, refused when too large or cancelled.
   try { return await withExportBudget(localPersonKey, budgetSignal, async () => {
     const files = accountantFiles(policyPool(), input, period.label);

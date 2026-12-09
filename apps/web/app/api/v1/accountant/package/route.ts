@@ -28,7 +28,7 @@ export async function GET(request: Request) {
   const only = p.get("only");
   if (only !== null && only !== "payouts") return fail(400, "Unknown package.");
   const me = await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const }));
-  if (!me.accountant) return fail(403, "Accountant access is unavailable.");
+  if (!me.accountant || me.access_id === undefined) return fail(403, "Accountant access is unavailable.");
   const areas = me.areas ?? [];
   // Post-#252 audit CP05: the whole access this download is made for.
   const scope = accountantScopeKey(me);
@@ -40,7 +40,7 @@ export async function GET(request: Request) {
   const split = p.get("sheets") === "location";
   const photosAllowed = areas.includes("receipts");
 
-  return withCustomerExportBudget(policyPool(), { sessionId, actorId: current.session.user.id, scope: "accountant", revalidate: sameScope }, request.signal, async (budgetSignal, localPersonKey) => {
+  return withCustomerExportBudget(policyPool(), { sessionId, actorId: current.session.user.id, scope: "accountant", expectedAccountantAccessId: me.access_id, revalidate: sameScope }, request.signal, async (budgetSignal, localPersonKey) => {
   // Everything that can fail with a clear message happens before the first byte is sent.
   const excel: ZipEntry[] = [];
   let plan: PlannedPhoto[] = [];

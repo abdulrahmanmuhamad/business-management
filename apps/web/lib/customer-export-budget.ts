@@ -1,12 +1,12 @@
 import {
-  acquireCustomerExportLease, consumeCustomerBudget, releaseCustomerExportLease, renewCustomerExportLease,
-  type CustomerResourceScope, type DatabasePool
+  admitCustomerExport, admitCustomerExportTransfer, releaseCustomerExportLease, renewCustomerExportLease,
+  type CustomerExportAdmission, type ExpectedCustomerExportScope, type DatabasePool
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
 import { checkCancelled, ExportRefused, exportRefusedResponse } from "./export-budget";
 
-interface ExportScope {
-  readonly sessionId: string; readonly scope?: CustomerResourceScope;
+type ExportScope = ExpectedCustomerExportScope & {
+  readonly sessionId: string;
   /** From authenticated server context; never a request body, query or header. */
   readonly actorId: string;
   /** Recheck this exact export's fields/locations/view, not just membership. */
@@ -27,14 +27,34 @@ function admissionRefused(error: ExportRefused): Response {
 export async function withCustomerExportBudget(
   pool: DatabasePool, input: ExportScope, signal: AbortSignal, prepare: (signal: AbortSignal, localPersonKey: string) => Promise<Response>
 ): Promise<Response> {
+  return withSharedCustomerExport(pool,input,signal,prepare,key=>admitCustomerExport(pool,{...input,idempotencyKey:key}),admissionRefused);
+}
+
+/** Complete-customer export receipts are already charged at acceptance. Keep
+ * their verification and transfer inside the same global/customer/person slots
+ * without charging another export or reducing preserved download rights.
+ */
+export function withCustomerExportTransfer(pool:DatabasePool,input:{
+  readonly sessionId:string;readonly actorId:string;readonly expectedTenantId:string;readonly revalidate:()=>Promise<boolean>
+},signal:AbortSignal,prepare:(signal:AbortSignal)=>Promise<Response>,refused:(error:ExportRefused)=>Response=admissionRefused):Promise<Response> {
+  return withSharedCustomerExport(pool,input,signal,prepare,key=>admitCustomerExportTransfer(pool,{
+    sessionId:input.sessionId,expectedTenantId:input.expectedTenantId,idempotencyKey:key
+  }),refused);
+}
+
+async function withSharedCustomerExport(pool:DatabasePool,input:ExportScope,signal:AbortSignal,
+  prepare:(signal:AbortSignal,localPersonKey:string)=>Promise<Response>,
+  admit:(key:string)=>Promise<CustomerExportAdmission>,refused:(error:ExportRefused)=>Response):Promise<Response> {
   const key = `export-${randomUUID()}`;
   const resourceScope = { sessionId: input.sessionId, ...(input.scope === undefined ? {} : { scope: input.scope }) };
   const permitted = () => input.revalidate().catch(() => false);
-  if (!(await permitted())) return admissionRefused(new ExportRefused("access_denied"));
+  if (signal.aborted) return refused(new ExportRefused("cancelled"));
+  if (!(await permitted())) return refused(new ExportRefused("access_denied"));
+  if (signal.aborted) return refused(new ExportRefused("cancelled"));
   let lease;
-  try { lease = await acquireCustomerExportLease(pool, { ...resourceScope, idempotencyKey: key }); }
-  catch { return admissionRefused(new ExportRefused("unavailable")); }
-  if (!lease.allowed) return admissionRefused(new ExportRefused(lease.reason, lease.retry_after_seconds));
+  try { lease = await admit(key); }
+  catch (error) { return refused(new ExportRefused((error as {code?:string}).code === "BM404" ? "access_denied" : "unavailable")); }
+  if (!lease.allowed) return refused(new ExportRefused(lease.reason, lease.retry_after_seconds));
   const authority = { ...resourceScope, leaseId: lease.lease_id, leaseToken: lease.lease_token };
   const controller = new AbortController();
   const combined = AbortSignal.any([signal, controller.signal]);
@@ -72,12 +92,8 @@ export async function withCustomerExportBudget(
   };
   try {
     check();
-    // Every accepted preparation consumes once under its server-generated work
-    // identity. No caller retry key can make fresh work free.
-    const budget = await consumeCustomerBudget(pool, {
-      ...resourceScope, resource: "exports", units: "1", idempotencyKey: key
-    });
-    if (!budget.allowed) throw new ExportRefused(budget.reason === "quota" ? "quota" : "busy", budget.retry_after_seconds);
+    // Admission binds the actual fenced slot to this original customer. New
+    // renders also charge atomically; completed archive transfers do not.
     const response = await prepare(combined, `${lease.tenant_id}:${input.actorId}`);
     if (!response.ok || response.body === null) { await cleanup(); return response; }
     await renew(); check();
@@ -106,12 +122,11 @@ export async function withCustomerExportBudget(
       async cancel() { await finish(true); }
     }, { highWaterMark: 0 });
     const wrapped = new Response(body, response);
-    if (budget.warning) wrapped.headers.set("x-bm-usage-warning", "exports");
+    if (lease.warning) wrapped.headers.set("x-bm-usage-warning", "exports");
     return wrapped;
   } catch (error) {
     await cleanup();
-    const refused = exportRefusedResponse(error);
-    if (refused !== null) return refused;
+    if(error instanceof ExportRefused)return refused(error);
     throw error;
   }
 }

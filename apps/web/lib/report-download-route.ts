@@ -21,11 +21,12 @@ export async function reportDownloadGET(request:Request,context:{params:Promise<
  let revision:ReportRevision;
  try{revision=await read();if(!canExportReport(c,revision))return reportError('NOT_FOUND',404);}catch(e){return reportFailure(e);}
  const revalidate=async()=>{
-  const fresh=await authenticatedContext();
+  const fresh=await authenticatedContext(request.headers);
   if(fresh===null||fresh.session.session.id!==c.session.session.id||fresh.policy.tenantId!==c.policy.tenantId||fresh.policy.supportGrantId!==c.policy.supportGrantId||!canExportReport(fresh,revision))return false;
   await read();return true;
  };
-  return withCustomerExportBudget(policyPool(), { sessionId: c.session.session.id,actorId: c.session.user.id,revalidate }, request.signal, async (budgetSignal, localPersonKey) => {
+  if(c.policy.tenantId===undefined)return reportError("NOT_FOUND",404);
+  return withCustomerExportBudget(policyPool(), { sessionId: c.session.session.id,actorId: c.session.user.id,expectedTenantId: c.policy.tenantId,revalidate }, request.signal, async (budgetSignal, localPersonKey) => {
  // Post-#227 audit F07: operational report files are prepared inside the shared export budget, by user.
  try{return await withExportBudget(localPersonKey,budgetSignal,async()=>{
   const days=await collectReportDays(revision,after=>readOperationalReport<{report_id:string;items:ReportDay[];next_ordinal:string|null}>(policyPool(),{...session,kind:'rows',id:reportId,afterOrdinal:after,limit:100}),budgetSignal);

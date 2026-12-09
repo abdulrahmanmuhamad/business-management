@@ -718,6 +718,10 @@ export function buildOperation(entry, derived) {
   out["x-bm-contract-level"] = LEVEL;
   out["x-bm-source"] = entry.file;
   if (operation["x-bm-adopted-from-design"] === true) out["x-bm-adopted-from-design"] = true;
+  // Explicit reviewed parameter constraints, like request-rules.json for body
+  // fields, preserve route-specific limits that the probe cannot infer.
+  const parameterRules = operation["x-bm-parameter-rules"];
+  if (parameterRules !== undefined) out["x-bm-parameter-rules"] = parameterRules;
   out["x-bm-authority"] = authority;
   if (!authority.includes("session")) out.security = [{ Session: [] }, {}];
 
@@ -729,6 +733,11 @@ export function buildOperation(entry, derived) {
   for (const name of [...derived.headers].sort()) {
     if (name === "Idempotency-Key") parameters.push({ name, in: "header", required: true, schema: { type: "string", minLength: 1, maxLength: 128 }, description: "Unique per signed-in person and change; a repeat with the same key and body gets the first answer." });
     else if (!IGNORED.has(name)) parameters.push({ name, in: "header", required: false, schema: { type: "string" } });
+  }
+  if (parameterRules !== undefined) for (const [key, rule] of Object.entries(parameterRules)) {
+    const parameter = parameters.find(p => `${p.in}:${p.name}` === key);
+    if (parameter === undefined) throw new Error(`${entry.method.toUpperCase()} ${entry.path}: rule for unknown parameter ${key}`);
+    Object.assign(parameter, rule);
   }
   if (parameters.length > 0) out.parameters = parameters;
 

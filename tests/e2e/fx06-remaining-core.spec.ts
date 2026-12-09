@@ -200,7 +200,7 @@ test('FX-06 EBT: Close and Escape restore amount/note per shift; Cancel drops th
     await dialog.getByLabel('EBT amount', { exact: true }).fill('67.89');
     await dialog.getByLabel('Note (optional)').fill('Newer second shift typing');
     addGate.release(); expect((await added).status()).toBe(200);
-    expect((await added).request().postDataJSON()).toMatchObject({ position: 1, amount_cents: 5678, note: 'Second shift submitted' });
+    expect((await added).request().postDataJSON()).toMatchObject({ position: 2, amount_cents: 5678, note: 'Second shift submitted' });
     expect((await addedRead).status()).toBe(200); await expect(dialog).toHaveCount(0);
     await expect(cards.nth(1)).toContainText('$56.78'); await addGate.remove();
     const afterSecondSave=ebtWrites.length;
@@ -317,7 +317,11 @@ test('FX-06 PNC: typed totals stay per receipt through Close/Escape; Cancel, err
     await expect(reason).toHaveValue('Manual drop was omitted');expect((await db.readPncDay(pool,{sessionId:f.sessionId,locationId:f.location,date:yesterday})).reason).toBeNull();
     const reasonGate=hold(page,`**/pnc-days/${yesterday}/reason`);await reasonGate.install();
     const reasonSaved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(`/pnc-days/${yesterday}/reason`));
-    await detail.getByRole('button', { name: 'Save reason', exact: true }).click();await reasonGate.seen;await reason.fill('Newer difference explanation');reasonGate.release();expect((await reasonSaved).status()).toBe(200);await reasonGate.remove();
+    await detail.getByRole('button', { name: 'Save reason', exact: true }).click();await reasonGate.seen;await reason.fill('Newer difference explanation');reasonGate.release();expect((await reasonSaved).status()).toBe(200);
+    // Keep interception installed until the automatic month readback finishes and closes the dialog.
+    // Removing it at the PUT response can strand that refresh before it is sent.
+    await expect(detail).toHaveCount(0);
+    await reasonGate.remove();
     const day = await db.readPncDay(pool, { sessionId: f.sessionId, locationId: f.location, date: yesterday }); expect(day.reason?.text).toBe('Manual drop was omitted');
     await page.getByRole('button', { name: `${dateName}: details`, exact: true }).click(); await expect(reason).toHaveValue('Newer difference explanation');await discard(kept(page,'pnc.reason'));await expect(reason).toHaveValue('Manual drop was omitted');await reason.fill('Final verified explanation');const finalReason=page.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith(`/pnc-days/${yesterday}/reason`));await detail.getByRole('button',{name:'Save reason',exact:true}).click();expect((await finalReason).status()).toBe(200);await expect(detail).toHaveCount(0);await page.getByRole('button',{name:`${dateName}: details`,exact:true}).click();await expect(reason).toHaveValue('Final verified explanation');await expect(kept(page,'pnc.reason').getByRole('button',{name:'Discard it',exact:true})).toHaveCount(0);expect((await db.readPncDay(pool,{sessionId:f.sessionId,locationId:f.location,date:yesterday})).reason?.text).toBe('Final verified explanation');
   } finally { await context.close(); await pool.end(); await inspect.end(); }

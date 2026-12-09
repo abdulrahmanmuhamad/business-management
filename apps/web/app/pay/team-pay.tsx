@@ -1,6 +1,6 @@
 "use client";
 
-import { KeptNotice, useKeptForm } from "../form-session";
+import { KeptNotice, useKeptForm, writeFields } from "../form-session";
 import type { PayAdvance, PayAdvances, PayFrequency, PayLocation, PayPerson, PayRow, PaySettings, PayTeam } from "@bm/database";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ModalDialog } from "../modal-dialog";
@@ -42,6 +42,11 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
   // FX-06: unsent typing is kept in this app session only (private pay values are never drafted online). Close keeps it; Cancel discards.
   const formRef = useRef<HTMLFormElement>(null);
   const kept = useKeptForm(formRef, { kind: "pay.record", path: `/api/v1/locations/${row.location_id}`, date: row.period_end, record: row.employee_location_id, label: `Pay ${row.name}` });
+  const chooseAmount = (value: string) => {
+    setAmount(value);
+    // Capture the chip's choice now: Escape can unmount the form before its deferred click capture runs.
+    if (formRef.current !== null) writeFields(formRef.current, { amount: value });
+  };
   useEffect(() => {
     if (!owner || row.advance_left_minor === null || row.advance_left_minor === "0") return;
     let live = true;
@@ -76,8 +81,8 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
       <div className="pay-sum"><span>{hoursText(row.paid_seconds)} × {rateText(row.rate)}{Number(row.overtime_seconds) > 0 ? ` + overtime` : ""}</span><span>{dollars(row.earned_minor)}</span>
         <span>Already paid</span><span>{dollars(row.paid_minor)}</span><strong>Still due</strong><strong>{dollars(row.due_minor)}</strong></div>
       <label className="form-field"><span>Amount to pay now</span><input name="amount" data-request-field="amount_minor" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
-      <div className="pay-chips"><button type="button" className="pay-chip" onClick={() => setAmount(plainAmount(row.due_minor))}>All due · {dollars(row.due_minor)}</button>
-        <button type="button" className="pay-chip" onClick={() => setAmount(plainAmount(String(BigInt(row.due_minor) / 2n)))}>Half · {dollars(String(BigInt(row.due_minor) / 2n))}</button></div>
+      <div className="pay-chips"><button type="button" className="pay-chip" onClick={() => chooseAmount(plainAmount(row.due_minor))}>All due · {dollars(row.due_minor)}</button>
+        <button type="button" className="pay-chip" onClick={() => chooseAmount(plainAmount(String(BigInt(row.due_minor) / 2n)))}>Half · {dollars(String(BigInt(row.due_minor) / 2n))}</button></div>
       {owner && advances.map((advance) => <label key={advance.id} className="pay-advance-take">
         <input type="checkbox" name="advance" value={advance.id} checked={takeBack?.id === advance.id} onChange={(event) => setTakeBack(event.target.checked ? { id: advance.id, amount: plainAmount(advance.left_minor) } : null)} />
         <span>Take money back for the advance from {advance.decided_at ? shortDate(advance.decided_at.slice(0, 10)) : shortDate(advance.requested_date)}<small>Advance {dollars(advance.given_minor)} · {dollars(advance.left_minor)} left to pay back · owner only</small></span>
@@ -105,14 +110,19 @@ function SetupForm({ row, detail, onSaved }: { readonly row: PayRow; readonly de
   const kept = useKeptForm(formRef, { kind: "pay.person-setup", path: `/api/v1/locations/${row.location_id}`, record: row.employee_location_id, label: `Pay setup for ${row.name}` });
   const [own, setOwn] = useState(detail.own_schedule !== null);
   const [frequency, setFrequency] = useState<PayFrequency>(detail.own_schedule?.frequency ?? "weekly");
+  // A rate can commit before a separate schedule command is refused. Retrying that
+  // schedule must not append the already acknowledged rate to history again.
+  const acknowledgedRate = useRef<{ rate: string; effective_from: string } | null>(null);
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget), rate = String(form.get("rate") ?? "").trim(), from = String(form.get("from") ?? "");
     setBusy(true); setProblem(null);
     try {
-      if (rate !== "" && (detail.rates?.[0]?.rate === undefined || Number(rate) !== Number(detail.rates[0].rate) || from !== detail.rates[0].effective_from)) {
+      const currentRate = acknowledgedRate.current ?? detail.rates?.[0];
+      if (rate !== "" && (currentRate?.rate === undefined || Number(rate) !== Number(currentRate.rate) || from !== currentRate.effective_from)) {
         if (!/^\d{1,5}(\.\d{1,4})?$/u.test(rate)) throw new Error("Enter the hourly rate, like 14.50.");
         await apiSend("/api/v1/pay/rate", "POST", { employee_location_id: row.employee_location_id, hourly_rate: rate, effective_from: from }, idempotencyKey("pay-rate"));
+        acknowledgedRate.current = { rate, effective_from: from };
       }
       const weekday = Number(form.get("weekday") ?? 0) || null, anchor = String(form.get("anchor") ?? "") || null;
       await apiSend("/api/v1/pay/schedule", "POST", { employee_location_ids: [row.employee_location_id], frequency: own ? frequency : null,
@@ -120,7 +130,7 @@ function SetupForm({ row, detail, onSaved }: { readonly row: PayRow; readonly de
       kept.saved();
       toast.success(`Pay setup saved for ${row.name}.`);
       onSaved();
-    } catch (error) { setProblem(problemText(error, "The pay setup was not saved.")); }
+    } catch (error) { setProblem(`${acknowledgedRate.current ? "Hourly rate saved. " : ""}${problemText(error, "The pay schedule was not saved.")}`); }
     finally { setBusy(false); }
   };
   return <form ref={formRef} className="module-stack pay-setup" onSubmit={(event) => void save(event)} aria-label="Pay setup">
@@ -319,6 +329,20 @@ function AdvancesPanel({ onChanged }: { readonly onChanged: () => void }) {
   const repaymentForm = useRef<HTMLFormElement>(null);
   const keptRepayment = useKeptForm(repaymentForm, { kind: "pay.advance-back", path: `/api/v1/locations/${back?.location_id ?? ""}`, record: back?.id ?? "none", label: "Advance repayment" });
   const line = (advance: PayAdvance) => `${advance.name} · ${advance.location_name}`;
+  const openRepayment = async (id: string) => {
+    setBusy(true); setError(null); setProblem(null);
+    try {
+      // A just-confirmed repayment may precede the panel's background refresh.
+      // Establish its current balance before mounting a form whose Discard defaults
+      // must reflect the confirmed ledger rather than an older list snapshot.
+      const fresh = await apiGet<PayAdvances>("/api/v1/pay/advances");
+      const advance = fresh.open.find(item => item.id === id);
+      setData(fresh);
+      if (advance === undefined) throw new Error("This advance is no longer open. Refresh the list.");
+      setBack(advance);
+    } catch (error) { setError(problemText(error, "The current advance could not be loaded.")); }
+    finally { setBusy(false); }
+  };
   return <section className="module-stack" aria-label="Advances">
     {error && <p role="alert">{error}</p>}
     {data === null && error === null && <p role="status">Loading advances…</p>}
@@ -335,7 +359,7 @@ function AdvancesPanel({ onChanged }: { readonly onChanged: () => void }) {
           <div className="pay-total-line"><strong>{line(advance)}</strong><strong>{dollars(advance.left_minor)} left</strong></div>
           <p className="field-note">{dollars(advance.given_minor)} given {advance.decided_at ? shortDate(advance.decided_at.slice(0, 10), true) : ""}{advance.repaid_minor !== "0" ? ` · ${dollars(advance.repaid_minor)} paid back` : ""}</p>
           {advance.repayments.length > 0 && <ul className="vendors-payouts">{advance.repayments.map((item) => <li key={item.id}><span>{shortDate(item.date.slice(0, 10), true)} · {item.how === "pay" ? "taken out of pay" : "handed back"}{item.note ? ` · ${item.note}` : ""}</span><span>{dollars(item.amount_minor)}</span></li>)}</ul>}
-          <button type="button" className="module-button module-button--secondary" onClick={() => { setProblem(null); setBack(advance); }}>Record money paid back</button></div>)}
+          <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void openRepayment(advance.id)}>Record money paid back</button></div>)}
       </section>
       {data.closed.length > 0 && <section className="pnc-section" aria-label="Paid back"><h2>Paid back</h2>{data.closed.map((advance) => <p key={advance.id} className="pay-total-line"><span>{line(advance)} · {dollars(advance.given_minor)}</span><span>Paid back</span></p>)}</section>}
     </>}

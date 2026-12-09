@@ -37,6 +37,7 @@ import type { WorkerConfig } from "./config.js";
 import { processOneEvidenceVerificationWork } from "./evidence-verification.js";
 import { saveDueFuelReconciliations } from "./fuel-reconciliation.js";
 import { sendDueQuickbooks } from "./quickbooks.js";
+import { processOneCustomerExport } from "./customer-exports.js";
 
 export function createWorkerRuntime(config: WorkerConfig) {
   // Delivery failures retain QA-06 semantics; database recovery cannot clear them.
@@ -108,6 +109,9 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let licenseReading:Promise<unknown>|undefined;
   let licenseDelivery:Promise<unknown>|undefined;
   let fuelSaving:Promise<unknown>|undefined;
+  let customerExporting: Promise<unknown> | undefined;
+  const customerExportStorage = config.enabled
+    ? createLocalPrivateObjectStorage(config.privateObjectStorageRoot, { maximumByteSize: 50*1024*1024 }) : undefined;
   // QuickBooks (migration 172): closed months go to connected companies by themselves, checked every 10 minutes beside the loop.
   const quickbooksSecret=config.enabled?config.quickbooksSecret:undefined;
   const quickbooksUrls=quickbooksSecret!==undefined?quickbooksEndpoints(process.env):undefined;
@@ -277,6 +281,15 @@ export function createWorkerRuntime(config: WorkerConfig) {
         invoiceReading=isolated("fuel_invoices",()=>processOneFuelInvoiceReading(pool,invoiceReader,evidenceStorage),idle)
           .catch((error:unknown)=>{failDatabase("fuel_invoice_reading_failed",error);return idle;}).finally(()=>{invoiceReading=undefined;});
       }
+      if (config.enabled && customerExportStorage!==undefined && customerExporting===undefined && !stopped) {
+        // Capture/package beside the poll loop. Shared database leases bound
+        // exports across replicas; normal clocks, entries and jobs keep polling.
+        customerExporting=isolated("customer_exports",()=>processOneCustomerExport(pool,customerExportStorage,config.privateObjectStorageRoot,{
+          ...(config.customerExportMaximumBytes===undefined?{}:{maximumBytes:config.customerExportMaximumBytes}),
+          ...(config.customerExportMinimumFreeBytes===undefined?{}:{minimumFreeBytes:config.customerExportMinimumFreeBytes}),
+          release:process.env.BM_RELEASE_SHA??process.env.RENDER_GIT_COMMIT??"unknown"
+        }),idle).catch((error:unknown)=>{failDatabase("customer_export_failed",error);return idle;}).finally(()=>{customerExporting=undefined;});
+      }
       const busy = [foundation, notification, dispatch, enqueue, verificationEnqueue, verification, evidence, reconciliation, ...reportingResults, ...pncResults]
         .some((result) => (result as { status?: unknown }).status !== "idle");
       quietTicks = busy ? 0 : quietTicks + 1;
@@ -357,6 +370,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
     await licenseDelivery;
     await fuelSaving;
     await quickbooksSending;
+    await customerExporting;
     if(pncAdapter?.kind==='local_image')await pncAdapter.close?.();
     if (server.listening) {
       await new Promise<void>((resolveClose, rejectClose) => {

@@ -2,6 +2,10 @@
 
 Date: 8 December 2026. Pull request: https://github.com/abdulrahmanmuhamad/business-management/pull/301
 
+## Combined integration checkpoint
+
+The final database slice is `07cf4d3f9609b4cb0af4836f60ee382ff26d868b`, based on published309 `2eae4106`. Contiguous migrations001–259 and153/153 real PostgreSQL cases passed across12 files, including original license cases, retained-original archive coverage, tenant isolation, queue privileges and the reproduced PNC/reminder lock inversion. Scoped lint and database/test types passed. The application/contract composition separately preserves exactly five new license operations, five schemas and one added notification kind in two DTOs. The final composed contract validator passed all426 served operations,19 event bindings,212 schema examples and59 semantic examples, including exact code-level agreement. Focused license/export/enrollment contract tests passed55/55, maintained repair and web typechecks passed, and scoped lint/diff checks passed. Current full hosted checks, composed browsers, exact merged source and staging remain required before release acceptance. SMS remains outside this phase.
+
 ## Scope and behavior
 
 The location Documents area links to Licenses & permits. Owners/partners and authorized managers upload a PDF/JPEG/PNG/WebP original or enter fields manually. Printed information is a review candidate until confirmed. The record preserves the exact license number, issuer, issue/effective/expiration dates, explicit no-expiration, licensed business/address and notes.
@@ -9,6 +13,10 @@ The location Documents area links to Licenses & permits. Owners/partners and aut
 **Renewal approach** is user-entered: instructions, online/in-person/other method, HTTPS website and office address. AI reading never supplies or replaces these fields. Original preview and download remain beside the review form; source and old record versions remain permission-protected.
 
 Users choose zero to three distinct reminder offsets and local times, with explicit authorized recipients and independent email/app channel selection. The offered defaults are 30, 15 and 7 days at 09:00. Draft renewals leave the current license/reminders in force. Confirmed renewals replace the current cycle; metadata-only changes do not falsely resolve an existing expiry warning. Acknowledging a notice is not a renewal.
+
+## Original branch evidence
+
+The results below belong to the original unmerged license branch using migration246. They are retained as historical evidence, not relabeled as verification of the later combined schema. The integration record distinguishes the new concurrency, archive, contract and release checks.
 
 ## Evidence executed
 
@@ -42,6 +50,6 @@ Hosted full CI, independent review, merge identity and exact staging deploy/heal
 
 ## Deployment and rollback
 
-The candidate migration head is `246_location_licenses.sql`. Advance the strict build/verifier/release validators and coordinated backup manifest to this head while retaining 245 as a recognized historical recovery head. Apply the migration before new web/worker startup. License metadata is in the coordinated database backup and originals use the existing private object store included in the coordinated file backup.
+The original branch candidate head was `246_location_licenses.sql`. Integration preserves the existing onboarding246 migration and derives the final approved head from the complete contiguous tracked source inventory. Build, migration verification, backup manifests and recovery records must retain their exact source identities. Apply the complete inventory before new web/worker startup. License metadata is in the coordinated database backup and originals use the existing private object store included in the coordinated file backup.
 
 Retain the additive schema, history, queue receipts and originals on rollback. An older application record with a different migration head must not be relabeled or promoted by the rollback wrapper. Prepare a compatible forward remediation if necessary. SMS remains disabled and is a separate follow-up; its sender, phone/consent storage, authenticated callback receiver and live rehearsal are not claimed complete here.

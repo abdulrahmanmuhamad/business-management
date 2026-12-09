@@ -5,27 +5,18 @@ real server, DNS, Resend, GitHub, Cloudflare, or any account requires separate
 human authorization. The package does not perform first-business bootstrap as
 part of deployment.
 
-License release preparation (2026-12-08): the current candidate migration head is
-`246_location_licenses.sql`; migrations 001–245 remain immutable. Build,
-migration verification and release-record validation require exact head 246.
-The previous candidate `245_intent_where_author_worked.sql` remains readable in
-recovery mode and its coordinated backups retain that exact identity. This does
-not expand the separately reviewed historical-restore allowlist or authorize a
-SQL downgrade. Take the coordinated database/object backup before migrating;
-migrations remain forward-only.
+License release preparation (2026-12-08): the current candidate migration head
+is `259_location_licenses.sql`. Migrations001–258 retain their published bytes;
+256–258 contain the reviewed resource, archive and cancellation corrections.
+Onboarding246 retains its original name; the unmerged license246 filename was
+never a valid historical release identity. Build, verification and backup/release
+records derive the exact candidate head from the complete tracked source inventory.
+Take the coordinated database/object backup before migrating; migrations remain
+forward-only, and prior backup/release identities must never be relabeled.
 
-The existing full database dump includes license metadata, immutable history,
-reading state, reminder schedules and delivery receipts. License originals reuse
-`bm.document_objects` and the private evidence store, so the coordinated file
-archive and authoritative restored-evidence reconciliation include current and
-retained originals without a separate storage location or backup exclusion.
-Restore verification must still match the manifest's recorded migration head,
-checksums and complete object inventory before a release can be promoted.
-
-Historical frontend release preparation (2026-10-30): that candidate migration
-head was `094_retained_personal_timekeeping.sql`. Migrations 093 and 094 are new relative
-to main at `528ef053c2a835ab942fbc8da2b2fbb26404f7bd`; 001–092 remain immutable.
-At that checkpoint, the candidate build, backup and migration-status tools enforced that head.
+Historical phase1/1b/1c preparation (2026-11-03) used head245; historical frontend
+preparation (2026-10-30) used head094. Their earlier upgrade examples are retained
+as history. Current tools enforce the actual approved source inventory.
 The historical upgrade examples below describe earlier releases, not the current
 database state. Inspect the live release and ledger before choosing an upgrade
 path. A populated upgrade requires a coordinated DB/object backup and measured
@@ -35,6 +26,8 @@ an older application record after this schema upgrade. Prepare a compatible
 forward-remediation package before deployment. Production target/access,
 BM-028/029/030 acceptance, recovery evidence and genuine Linux image validation
 remain separate release prerequisites.
+
+License integration (8 December 2026): the approved candidate migration head is derived from its complete tracked source inventory, as documented in [source release migrations](source-release-migrations.md). License metadata, immutable history, reminder schedules and delivery receipts remain in the coordinated database backup. Retained license originals reuse the private document object catalog and coordinated file archive; restore verification must match the recorded source head, checksums and complete object inventory. An older release record must not be relabeled after this forward schema upgrade.
 
 ## Fixed topology and trust boundary
 
@@ -187,7 +180,7 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
    first deployment skips the nonexistent backup. Role provisioning is idempotent, migrations
    acquire the repository advisory lock, validate stored checksums and safely skip
    previously applied files. There is no reset and no bootstrap invocation.
-6. Migration `246_location_licenses.sql` must be the verified candidate head before
+6. Migration `259_location_licenses.sql` must be the verified candidate head before
    web/worker start. Both depend on successful completion of the migration job,
    not a sleep.
 7. The candidate remains `pending.env` until start, read-only migration-head
@@ -351,7 +344,7 @@ warnings at 30/14/7 days. Run status/health at a reviewed cadence and alert on:
 
 - unhealthy/restarting PostgreSQL, web, worker or Caddy;
 - worker `/ready` failure or queue backlog/failure growth;
-- migration head other than candidate `246_location_licenses.sql` after migration, or any checksum mismatch;
+- migration head other than candidate `259_location_licenses.sql` after migration, or any checksum mismatch;
 - evidence write probe failure or evidence filesystem >80%;
 - backup job failure, missing daily manifest, failed checksum/restore drill, or
   missing off-host receipt;

@@ -19,11 +19,25 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --prod --frozen-l
 
 FROM postgres:18.6-bookworm@sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af AS runtime
 ARG VCS_REF=unknown
+ARG TARGETARCH
 LABEL org.opencontainers.image.source="https://github.com/abdulrahmanmuhamad/business-management" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.version="${VCS_REF}"
-RUN apt-get update && apt-get install --yes --no-install-recommends age ca-certificates curl xz-utils && \
-    rm -rf /var/lib/apt/lists/*
+# Official FiloSottile/age v1.2.1 release assets; exact downloaded bytes and
+# provenance are recorded in docs/runbooks/tenant-selective-recovery.md.
+RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates curl xz-utils && \
+    rm -rf /var/lib/apt/lists/* && \
+    case "$TARGETARCH" in \
+      amd64) age_sha256=7df45a6cc87d4da11cc03a539a7470c15b1041ab2b396af088fe9990f7c79d50 ;; \
+      arm64) age_sha256=57fd79a7ece5fe501f351b9dd51a82fbee1ea8db65a8839db17f5c080245e99f ;; \
+      *) echo 'Unsupported reviewed age architecture.' >&2; exit 1 ;; \
+    esac && \
+    curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+      "https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-linux-${TARGETARCH}.tar.gz" --output /tmp/age.tar.gz && \
+    printf '%s  /tmp/age.tar.gz\n' "$age_sha256" | sha256sum --check --strict && \
+    tar --extract --gzip --file /tmp/age.tar.gz --directory /tmp --no-same-owner && \
+    install --mode=0755 /tmp/age/age /tmp/age/age-keygen /usr/local/bin/ && \
+    test "$(age --version)" = v1.2.1 && rm -rf /tmp/age /tmp/age.tar.gz
 COPY --from=dependencies /usr/local/bin/node /usr/local/bin/node
 COPY --from=dependencies /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s /usr/local/lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack

@@ -246,10 +246,9 @@ describe("V1 staging deployment package", () => {
   });
 
   it("keeps current build and migration verification strict while preflight binds checkout and images", () => {
-    const head = "246_location_licenses.sql";
-    expect(read("infra/staging/bin/build.sh")).toContain(`test "$migration_head" = "${head}"`);
-    expect(read("infra/staging/ops/verify-migrations.mjs")).toContain(`process.env.BM_MIGRATION_HEAD ?? "${head}"`);
-    expect(read("infra/staging/ops/backup.sh")).toContain(`${head}) ;;`);
+    expect(read("infra/staging/bin/build.sh")).toContain('test "$migration_head" = "$(node "$STAGING_DIR/ops/source-migration-head.mjs" head)"');
+    expect(read("infra/staging/ops/verify-migrations.mjs")).toContain("process.env.BM_MIGRATION_HEAD ?? sourceMigrationInventory().head");
+    expect(read("infra/staging/ops/backup.sh")).toContain('source-migration-head.mjs program-head "$');
     expect(read("infra/staging/bin/preflight.sh")).toContain('test "$actual_head" = "$migration_head"');
     expect(read("infra/staging/bin/preflight.sh")).toContain('test "$(git -C "$REPO_ROOT" rev-parse HEAD)" = "$release_sha"');
     expect(read("infra/staging/bin/preflight.sh")).toContain('validate_release_images "$RELEASE_FILE"');
@@ -289,11 +288,7 @@ describe("V1 staging deployment package", () => {
       expect(run("057_v1_operations_admin_ux_qa_remediation.sql").status).not.toBe(0);
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "093_pos_void_lock_compatibility.sql" }));
       expect(run("093_pos_void_lock_compatibility.sql").status).toBe(0);
-      // A head-245 backup remains its own recovery identity, never relabelled as the candidate.
-      writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "245_intent_where_author_worked.sql" }));
-      expect(run("245_intent_where_author_worked.sql").status).toBe(0);
-      expect(run("246_location_licenses.sql").status).not.toBe(0);
-      const currentHead = "246_location_licenses.sql";
+      const currentHead = readdirSync("packages/database/migrations").filter(name => /^\d{3}_[a-z0-9_]+\.sql$/u.test(name)).sort().at(-1) ?? "";
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: currentHead }));
       expect(run(currentHead).status).toBe(0);
       const wrongHead = run("052_v1_controlled_user_enrollment.sql");
@@ -304,6 +299,14 @@ describe("V1 staging deployment package", () => {
       });
       expect(wrongSha.status).not.toBe(0);
       expect(wrongSha.stderr).toContain("Backup release does not match the expected release.");
+      // The unmerged license246 filename was never a historical release head.
+      // Only the actual tracked onboarding246 and final license259 are valid.
+      writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "246_location_licenses.sql" }));
+      const unappliedLicenseHead = run();
+      expect(unappliedLicenseHead.status).not.toBe(0);
+      expect(unappliedLicenseHead.stderr).toContain("Backup release identity is invalid.");
+      writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "246_customer_onboarding_and_lifecycle.sql" }));
+      expect(run("246_customer_onboarding_and_lifecycle.sql").status).toBe(0);
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "073_pnc_genuine_image_adapter.sql" }));
       const unsupported = run();
       expect(unsupported.status).not.toBe(0);
@@ -344,6 +347,8 @@ describe("V1 staging deployment package", () => {
     const names = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
     const previous = names[names.length - 2];
     const record = readFileSync("infra/staging/ops/validate-release-record.mjs", "utf8");
-    expect(record).toContain(`"${previous}"`);
+    if (Number(previous?.slice(0, 3)) >= 246) {
+      expect(spawnSync(process.execPath, ["infra/staging/ops/source-migration-head.mjs", "program-head", previous ?? ""], { encoding: "utf8" }).status).toBe(0);
+    } else expect(record).toContain(`"${previous}"`);
   });
 });

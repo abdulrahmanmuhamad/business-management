@@ -23,7 +23,7 @@ const zoneOptions = (current: string): string[] => {
   return all.includes(current) ? all : [current, ...all];
 };
 const proposalOf = (s: LocationSettings): Proposal => ({ name: s.name, timezone: s.timezone, business_day_cutoff: s.business_day_cutoff, pnc_cutoff: s.pnc_cutoff });
-export function SettingsClient({ locationId, canConfigureOperations }: { readonly locationId: string; readonly canConfigureOperations: boolean }) {
+export function SettingsClient({ locationId, canConfigureOperations, canExportCustomer = false }: { readonly locationId: string; readonly canConfigureOperations: boolean; readonly canExportCustomer?: boolean }) {
   const router = useRouter();
   const authority = useSupportAuthority();
   // Owner, 18 Nov 2026: the whole page was redrawn every 30 seconds. Now: when you come back to it, and every
@@ -96,7 +96,8 @@ export function SettingsClient({ locationId, canConfigureOperations }: { readonl
     // Owner, 6 Dec 2026: the store's register sends its sales live (Settings → Register connection).
     ['Register connection', 'Live sales from the register through a store computer', `/settings/register?location=${locationId}`],
     // Owner, 21 Nov 2026: the Intuit app keys for the accountant's QuickBooks Online companies.
-    ['QuickBooks', 'Your accountant sends closed months to QuickBooks', '/settings/quickbooks']
+    ['QuickBooks', 'Your accountant sends closed months to QuickBooks', '/settings/quickbooks'],
+    ...(canExportCustomer ? [['Customer data export', 'Complete business history and private original files', '/settings/customer-export'] as const] : [])
   ];
   return <div className="module-stack"><header className="owner-heading"><p className="module-eyebrow">Make it yours</p><h1>Location settings</h1><p>{visible ? `${today} · ${visible.name}` : 'Changes apply to future work.'}</p></header>
     {read.loading && <p role="status">Loading current settings…</p>}{read.error && <p role="alert">{read.error}</p>}{message && <p role="status">{message}</p>}

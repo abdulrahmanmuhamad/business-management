@@ -1,0 +1,27 @@
+{
+  "parent_blob": "efbdb4aa643abd5e1ed8a14f8b9d4bbe1862d2eb:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "34929a5abaf5ab14de0075ef6ad30d3c0eeaac64205a8fa7e62b8a1fb1124989",
+  "operations": {
+    "get /me/unscheduled-work": {
+      "before": "bc7113a2e8b1917321ccce918cc16c9ded2f132cf91a994f1e6d9f089aea3756",
+      "after": "c0ac892af7fc18fc4f6d9725a8f7c9551f5d91fafcdec23f4093c8e6e5ab6a72"
+    },
+    "get /me/unscheduled-work/{exceptionId}": {
+      "before": "4ae3878565b156762ca8545d37a9766e48b8331341d34125160e7e3c4c4b1eb6",
+      "after": "1c93d02232e867c97256c7488cb2ca71b28a4413db8ae379d41fb5b6efc205f7"
+    },
+    "post /me/unscheduled-work/{exceptionId}/corrections": {
+      "before": "219598188176922fd3bd463bfdda6506c7bf60e6c09c7f03dc680811c987211c",
+      "after": "f2599bb4cf7cf40e4cff488dbfc2e9a47276d2246e21c850e332cd25a3eb3d2b"
+    },
+    "post /unscheduled-work/{exceptionId}/corrections": {
+      "before": "1b388616d3e260e2e2f4da587a1275706ac976a23794b278043916fcd1f4e7a2",
+      "after": "0281095223806fa5e5553fc67bd6f75d55641187ac734d0f5673386b4e0dc493"
+    }
+  },
+  "definitions": {
+    "parent_blob": "efbdb4aa643abd5e1ed8a14f8b9d4bbe1862d2eb:docs/m0/contracts/schemas.json",
+    "before": "2223787db42a30c51b56c6af38e8086de6f820fd690d5c5f9598b43e4e2bb3a8",
+    "after": "ee3c7c16eea3d3046c245219feb26d0d19556a1da3c024742576cd13f10a6ff0"
+  }
+}

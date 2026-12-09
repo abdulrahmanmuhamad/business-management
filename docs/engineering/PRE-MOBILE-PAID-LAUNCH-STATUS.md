@@ -1,9 +1,89 @@
 # Pre-mobile and paid-web launch evidence
 
+## Incremental verification — December 8, 2026
+
+This update supersedes older candidate facts below; historical intake facts are
+retained as history. Full program acceptance is still open.
+
+| Requirement | Implementation / verification | Commit / PR | Staging / operational evidence | Remaining gate | Responsible person / next action |
+|---|---|---|---|---|---|
+| A + B web/recovery batch | Reviewed integration preserving current main; PR and merged-main required quality gates succeeded | #304; merged `57ea333bce97c7c3f2342d604b8563cd188a3821`; PR CI 48176632297, main CI 48182440006 | Receive 48191413379, build 48191674807 and preflight 48194067911 succeeded; deployment 48194725757 in progress, health not yet verified | Exact staged release plus remaining FX-06 matrix and independent final review | Release lead continues supported staging sequence |
+| SV-01 + SV-05 database foundation | Verified enrollment, atomic provisioning, default-unlimited customer budgets and accountant resource context implemented; focused real DB coverage and hosted checks retained | #297, #302–305 | No new migrations deployed yet | Runtime enrollment UI, lifecycle/billing enforcement, full quota producer coverage and capacity measurements | Foundation + lead continue engineering |
+| SV-02 / SV-05 export admission | Six existing download families use shared customer admission. Normal business switching reproduced an initial split lease/charge mismatch; corrected admission binds canonical customer/access and acquires/charges in one transaction. Fresh PostgreSQL: 27/27; focused unit/contracts: 28/28; independent superset: 34/34; web/test types, lint, diff check pass | #307; binding source `4739894d` + `de116f1e` independently approved, publication pending stream fix | Not deployed; no customer disclosure observed in the reproduced quota mismatch | Hosted old-head run 48186906059 failed 12 export browser cases (`lease_lost` during response streaming); request-context diagnosis/fix in progress. Fresh hosted verification, generic quota context-after-wait, full API/OCR/storage coverage and workload remain open | Lead publishes bound-admission fix; QA reviews |
+| A release blocker | Hosted 302 run 48185798473: 391 browser tests passed, one financial-save/notification deadlock failed, two pre-existing skips. Older POS/Void deadlock logs belong to expected historical-parent migration093 regression fixtures; that completed fix is preserved | #302 current head `a3a2dcd37a18d949b830be8fdebd247bf651ef4d`; failure retained | Not a runtime verification pass | Additive migration255 `9b00fc67` passed two deterministic real-PG cases and independent review; final hosted/browser/staging still required | Foundation composes reviewed255 with the current stream fix; release lead reruns complete checks |
+| OP-03 selective recovery | Actual isolated PostgreSQL/age restore-forward and unrelated-customer invariant probes implemented and writer-verified; independent 14/14 focused cases passed | PR #308 head `c55ce10d98b6f79e93fb29ec0938cab27cbdf2cc`; reviewed sources `e8fa2653` + `eb3be392`, composed tree `96f93c8` | No live/separate-server full-service or RPO/RTO proof | Both review blockers and directory durability corrected; scoped review/composition approved. Hosted/container checks plus live/separate-server/full-service and measured recovery evidence remain required | Recovery implements coherent streaming capacity; release lead completes hosted/staging gates |
+| SV-03 complete customer export | Fixed-format async export, complete classified data/history and immutable private versions under implementation; actual archive/checksum tests and availability checks in progress | Migration254 source `948023c1`, independently reviewed; canonical contract composition and publication pending | Ready export artifact now included in recovery snapshot probe; transport/producer capacity mismatch remains open | Actual isolated PG5/5 and HTTP7/7 plus types/lint passed. Remaining: canonical contract composition, lease-only verification/transfer and cancellation, bounded DB snapshot materialization, coherent large-artifact backup profile, lifecycle enforcement and offboarding | Foundation freezes availability truth; Recovery implements bounded streaming profile |
+
+No production deployment, live billing activation, purchase, real customer message
+or destructive customer retention has been performed. Paid-web and native
+readiness remain unestablished while engineering and operational gates are open.
+
 Updated 2026-12-08. Program owner: BM Lead. Business owner: Abdul-Rahman Ibrahim.
 This register distinguishes source implementation, local verification, hosted CI,
 staging deployment, operational proof and production acceptance. A checked-in
 procedure is not an observed result. No sale-ready or native-ready claim is made.
+
+## Latest verification corrections — December 8, 2026
+
+- Frozen #298 hosted run48166850720 failed one EBT browser assertion (391 passed,
+  two skipped; the run is **failed**, not a release gate pass). Its trace showed
+  the exact PATCH2345/version2 acknowledgement but the next GET had no response
+  while interception was removed. Followup remote`f6ac865a8f73e030cd8648f8381a3b2cf2c27f81`
+  preserves the first-card/newer34.56/database2345 checks and now observes exact
+  request, refreshed GET and rendered value before removing interception. Scoped
+  QA approved; rebuilt focused EBT1 and24 contract exchanges passed. New hosted
+  and combined gates remain required. The interception-boundary cause is an
+  inference from the trace, not proof of a production browser defect.
+- An isolated held-clock test **reproduced** stale Force Clock Out authority:
+  suspension committed while the actor waited, yet the old command still stopped
+  the clock. Additive252 followup`68ec798aeb8e2e8b3a414b0e58d4eab416340265`
+  rechecks locked current actor/session/membership/schedule authority and current
+  time after waits. Writer69 real-PG cases pass; final review/browser/hosted gates
+  remain open. This is a final-web blocker until verified in the combined candidate.
+- Separate draft #301 currently claims migration246 for location licenses, which
+  collides with customer onboarding in #297. Both branches are preserved; a PR
+  coordination comment identifies the collision before merge/application. No
+  license schema is included in this web/operations integration candidate.
+
+## Current engineering checkpoint
+
+This checkpoint supersedes the intake implementation column below; intake facts
+remain attributed to their original candidate. PRs remain separate review units.
+The repository requires a current-main combined quality result. After #295 moved
+main, #296's successful head was behind; its merge was refused rather than
+bypassing the rule. The web/operations integration candidate contains current
+main and the exact reviewed component commits, with original parent ancestry.
+It requires independent composition review and its own full hosted gate before
+merge/staging. It is a partial program checkpoint, not a final launch candidate.
+
+| Requirement | Concrete implementation / review | Actual verification | PR / deployment / next action |
+|---|---|---|---|
+| J / acceptance and evidence | Real-device/study/seven-location/two-close/payroll/two-external-pilot kit, blank observation sheets, draft help and this register | QA reviewed all five files; CSV and diff checks passed; full hosted `48163717997` success | [#295](https://github.com/abdulrahmanmuhamad/business-management/pull/295) merged as `ca7e00be`; no participant result claimed |
+| B / OP-01,04 and retention | Runtime login/role graph and FORCE RLS audit, truthful provider/receipt states, newer retained verified recovery-successor prerequisite, current status recovery inventory | Writer full 1,297 units; independent 9 recovery cases and real PG18.6 safe/four-unsafe-state probe with complete rollback; full hosted `48166566502` success | [#296](https://github.com/abdulrahmanmuhamad/business-management/pull/296), head `36ac0844`; QA approved, combined current-main gate pending; no deployed role proof yet |
+| B / OP-02,03 engineering | Runnable encrypted online supervisor/SSH receiver/held alerts/failure heartbeat; both evidence and private document originals in same snapshot; file and database deadline cancellation | Independent 43 Node cases and actual PG18.6/age1.2.1 nine-artifact/two-source snapshot/restore probe; Lead actual in-flight query cancellation; lint/range diff checks | [#299](https://github.com/abdulrahmanmuhamad/business-management/pull/299), head `0c47cde9`; QA approved, hosted pending; Spaces, reader OS permissions, actual selective repair, production profile and live operational gates remain open |
+| A / dedicated FX-06 core | Operations correction, EBT shift and PNC total/reason real-fixture proof; Close/Escape keep and explicit Cancel discards | Three actual browser cases passed on PG18.6, pinned toolchain/Playwright with local Chromium158; independent scoped source/assertion review | [#298](https://github.com/abdulrahmanmuhamad/business-management/pull/298), head `1f7cae4a`; required pinned hosted check pending; remaining form/lifecycle matrix still open |
+| A / dependencies | Only ExcelJS transitive unzipper updated to patched 0.12.4; parent ExcelJS unchanged; two moderate exposure dispositions recorded | Frozen install/policy, lint/types, 1,295 units including real workbook round trips and all workspace builds; independent 45 renderer/export cases; production audit 0 high/critical, 2 moderate | [#300](https://github.com/abdulrahmanmuhamad/business-management/pull/300), head `ba4d0640`; QA approved, hosted pending; no scanner suppression |
+| C / SV-01 and E foundation | Separate verified owner intent/acceptance and atomic idempotent unrelated-customer provision; explicit non-destructive lifecycle metadata/history | Eight real PG18.6 cases plus seven focused boundary/rule units; exact seven-path/two-schema contract addition with all prior contracts preserved; independent review | [#297](https://github.com/abdulrahmanmuhamad/business-management/pull/297), corrected head `88a450d0`; original gate failed old whole-contract checksum, strict addition guard fixed and 11 focused cases passed; new hosted gate pending. Owner/operator UI, browser enrollment, enforcement and full export still engineering work |
+| G / SV-05 foundation | Additive 247 atomic resource counters/reservations and fenced shared export leases; additive 250 canonical accountant resource scope independent of selected membership | 19 combined onboarding/quota PG cases; 15 accountant/shared-quota PG cases; renew/admit and expired-receipt races tested; independent scoped review | Source `eb80140a` / `b73cda2c`, reviewed but not deployed. Producer/API/UI integration, referenced/historical storage coverage and 100-user/interference measurements remain open |
+| A / advance Notes loss | Additive 248/249 carry employee/manager accepted Notes into canonical command intent/hash and immutable first revision, preserving legacy receipt compatibility | Five own-note and four manager-note regressions, 26 combined PG tests; employee note confirmed in actual UI; independent scoped review | Source `06b04461` / `74a828a0`, reviewed but unmerged/undeployed; no invented historical note backfill |
+| A / full remaining forms | Hours/Schedule/Pay/shared-form follow-up in progress; browser found approved temporary-coverage Force clock-out mismatch, now Foundation 251 work | Per-form held-save, refusal, remount and payload checks in development; failures remain failures | BM UI/QA + Foundation finish exact matrix and full gate; no FX-06 closure |
+
+Local baseline reference: 151 integration files / 1,485 tests passed; three OCR
+configuration failures occurred because that run lacked the required paths. The
+configured pinned-runtime OCR file then passed all seven cases. The initial unit
+run had two `/run/lock` fixture failures, corrected in #296. These are separate
+runs, not a fabricated aggregate pass. Later concurrent local tests hit timeouts;
+heavy gates are now serialized. No final whole-program `pnpm check` is claimed.
+
+Still independent engineering, **not owner-only blockers**: complete FX-06 matrix
+and final web review; actual enrollment UI/browser; full commercial isolation;
+lifecycle enforcement and complete asynchronous data/private-evidence export;
+durable signed billing/reconciliation/entitlements and UI; quotas at producers
+and measured 100-user capacity; customer tickets/support/retries; portable client
+and native authentication/session harness; Spaces transport, actual selective
+repair, production target automation and approved publication flows. External
+keys/resources, real devices/participants/close cycles/pilots and business/legal
+approval remain separate from these unfinished implementation tasks.
 
 ## Candidate and observed deployment
 

@@ -848,7 +848,10 @@
         "occurred_at": "2026-09-10T21:00:00Z",
         "shift_assignment_id": null,
         "category": "PNC Safe",
-        "amount": { "currency": "USD", "minor_units": "90000" }
+        "amount": {
+          "currency": "USD",
+          "minor_units": "90000"
+        }
       }
     },
     {
@@ -859,7 +862,10 @@
         "occurred_at": "2026-09-10T21:00:00Z",
         "shift_assignment_id": null,
         "category": "PNC Safe",
-        "amount": { "currency": "USD", "minor_units": "90000" },
+        "amount": {
+          "currency": "USD",
+          "minor_units": "90000"
+        },
         "pnc_machine_id": "different-location-hint"
       }
     },
@@ -1470,7 +1476,8 @@
         "reviewed_by": null,
         "reviewed_at": null,
         "approved_time_log_id": null,
-        "grants_live_access": false
+        "grants_live_access": false,
+        "cancellation_notes": null
       }
     },
     {
@@ -1494,7 +1501,8 @@
         "reviewed_by": null,
         "reviewed_at": null,
         "approved_time_log_id": null,
-        "grants_live_access": true
+        "grants_live_access": true,
+        "cancellation_notes": null
       }
     },
     {
@@ -1518,7 +1526,8 @@
         "reviewed_by": null,
         "reviewed_at": null,
         "approved_time_log_id": null,
-        "grants_live_access": false
+        "grants_live_access": false,
+        "cancellation_notes": null
       }
     },
     {
@@ -1542,7 +1551,8 @@
         "reviewed_by": "00000000-0000-4000-8000-000000000015",
         "reviewed_at": "2026-09-10T22:00:00Z",
         "approved_time_log_id": "00000000-0000-4000-8000-000000000016",
-        "grants_live_access": false
+        "grants_live_access": false,
+        "cancellation_notes": null
       }
     },
     {
@@ -8765,8 +8775,7 @@
         "id": "10000000-0000-4000-8000-000000000001",
         "version": 1
       }
-    }
-  ,
+    },
     {
       "name": "BM-027 aggregate greater than signed bigint",
       "schema": "ReportAggregateMoney",
@@ -8825,6 +8834,105 @@
         "items": [],
         "next_cursor": null,
         "total": 1
+      }
+    },
+    {
+      "name": "cancelled exception keeps its original reason and independent cancellation note",
+      "schema": "UnscheduledWork",
+      "valid": true,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "starts_at": "2026-09-10T18:00:00Z",
+        "ends_at": "2026-09-10T19:00:30Z",
+        "breaks": [],
+        "reason": "Synthetic unscheduled coverage request",
+        "id": "00000000-0000-4000-8000-000000000014",
+        "version": 1,
+        "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "original_author_id": "00000000-0000-4000-8000-000000000001",
+        "created_at": "2026-09-10T21:00:00Z",
+        "editable_until": "2026-09-12T09:00:00Z",
+        "state": "cancelled",
+        "reviewed_by": null,
+        "reviewed_at": null,
+        "approved_time_log_id": null,
+        "grants_live_access": false,
+        "cancellation_notes": "Duplicate request"
+      }
+    },
+    {
+      "name": "cancellation note must be text or null",
+      "schema": "UnscheduledWork",
+      "valid": false,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "starts_at": "2026-09-10T18:00:00Z",
+        "ends_at": "2026-09-10T19:00:30Z",
+        "breaks": [],
+        "reason": "Synthetic unscheduled coverage request",
+        "id": "00000000-0000-4000-8000-000000000014",
+        "version": 1,
+        "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "original_author_id": "00000000-0000-4000-8000-000000000001",
+        "created_at": "2026-09-10T21:00:00Z",
+        "editable_until": "2026-09-12T09:00:00Z",
+        "state": "pending",
+        "reviewed_by": null,
+        "reviewed_at": null,
+        "approved_time_log_id": null,
+        "grants_live_access": false,
+        "cancellation_notes": 7
+      }
+    },
+    {
+      "name": "cancellation note is bounded to 4000 characters",
+      "schema": "UnscheduledWork",
+      "valid": false,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "starts_at": "2026-09-10T18:00:00Z",
+        "ends_at": "2026-09-10T19:00:30Z",
+        "breaks": [],
+        "reason": "Synthetic unscheduled coverage request",
+        "id": "00000000-0000-4000-8000-000000000014",
+        "version": 1,
+        "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "original_author_id": "00000000-0000-4000-8000-000000000001",
+        "created_at": "2026-09-10T21:00:00Z",
+        "editable_until": "2026-09-12T09:00:00Z",
+        "state": "pending",
+        "reviewed_by": null,
+        "reviewed_at": null,
+        "approved_time_log_id": null,
+        "grants_live_access": false,
+        "cancellation_notes": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    {
+      "name": "cancellation note is explicit even for historical exceptions",
+      "schema": "UnscheduledWork",
+      "valid": false,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "starts_at": "2026-09-10T18:00:00Z",
+        "ends_at": "2026-09-10T19:00:30Z",
+        "breaks": [],
+        "reason": "Synthetic unscheduled coverage request",
+        "id": "00000000-0000-4000-8000-000000000014",
+        "version": 1,
+        "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "original_author_id": "00000000-0000-4000-8000-000000000001",
+        "created_at": "2026-09-10T21:00:00Z",
+        "editable_until": "2026-09-12T09:00:00Z",
+        "state": "pending",
+        "reviewed_by": null,
+        "reviewed_at": null,
+        "approved_time_log_id": null,
+        "grants_live_access": false
       }
     }
   ],

@@ -1,3 +1,4 @@
+import { withCustomerExportBudget } from "../../../../../lib/customer-export-budget";
 import { listMonthCopies, readAccountantMe, readMonthCopy, recordAccountantActivity, type MonthCopy } from "@bm/database";
 import { accountantScopeKey, guardedZipBody } from "../../../../../lib/accountant-package";
 import { provenanceLine } from "../../../../../lib/month-copy-wording";
@@ -6,6 +7,7 @@ import { copyFiles, fileNames, frozenFiles } from "../../../../../lib/accountant
 import { workbook } from "../../../../../lib/accountant-export";
 import { checkCancelled, checkRows, exportRefusedResponse, withExportBudget } from "../../../../../lib/export-budget";
 import { uniqueNames, zipChunks, type ZipEntry } from "../../../../../lib/zip-stream";
+import { requireSameOriginRead } from "../../../../../lib/api-security";
 
 export const runtime = "nodejs";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
@@ -18,7 +20,8 @@ const headers = { "cache-control": "no-store, private", "x-content-type-options"
  * gets the files of his own view.
  */
 export async function GET(request: Request) {
-  const fail = (status: number, message: string) => Response.json({ message }, { status, headers });
+  const fail = (status: number, message: string) => Response.json({ message, error: { code: `BM${status}`, message } }, { status, headers });
+  if (!requireSameOriginRead(request)) return fail(403, "This download must be requested from the app.");
   const current = await authenticatedContext();
   if (current === null) return fail(401, "Sign in first.");
   const sessionId = current.session.session.id, p = new URL(request.url).searchParams;
@@ -27,7 +30,8 @@ export async function GET(request: Request) {
   let copy: MonthCopy;
   // Post-#252 audit CP05: an accountant's download is made for the whole access it was asked with.
   const scopeNow = async () => accountantScopeKey(await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const })));
-  const scope = await scopeNow();
+  const originalAccountant = await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const }));
+  const scope = accountantScopeKey(originalAccountant);
   try {
     if (version === null) return Response.json(await listMonthCopies(policyPool(), sessionId, location, month), { headers });
     copy = await readMonthCopy(policyPool(), sessionId, location, month, Number(version));
@@ -37,17 +41,25 @@ export async function GET(request: Request) {
       : fail(503, "The copy could not be read. Try again in a moment.");
   }
   if (!copy.intact) return fail(409, "This copy failed its integrity check. Ask the owner to contact support.");
+  const allowed = async () => (!copy.accountant || await scopeNow() === scope)
+    && (await listMonthCopies(policyPool(), sessionId, location, month).catch(() => ({ items: [] }))).items.some((i) => i.version === copy.version);
 
+  const expectedScope = copy.accountant
+    ? originalAccountant.accountant && originalAccountant.access_id !== undefined
+      ? { scope: "accountant" as const, expectedAccountantAccessId: originalAccountant.access_id } : null
+    : current.policy.tenantId === undefined ? null : { expectedTenantId: current.policy.tenantId };
+  if (expectedScope === null) return fail(403, "This month is not yours to see.");
+  return withCustomerExportBudget(policyPool(), { sessionId, actorId: current.session.user.id, ...expectedScope, revalidate: allowed }, request.signal, async (budgetSignal, localPersonKey) => {
   const label = new Date(`${copy.month}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", year: "numeric" });
   const files = frozenFiles(copy.files, label), unique = uniqueNames(), excel: ZipEntry[] = [];
   try {
     // Audit PERF-EXPORT-01: built inside the export budget.
-    await withExportBudget(current.session.user.id, request.signal, async () => {
+    await withExportBudget(localPersonKey, budgetSignal, async () => {
       let rows = 0;
       for (const [key, made] of Object.entries(copyFiles)) {
         if (!(key in copy.files)) continue;
         for (const f of made) {
-          checkCancelled(request.signal);
+          checkCancelled(budgetSignal);
           const sheets = await files.sheets(f);
           // Post-#227 audit F07: the same row cap as every other export, before the workbook is built.
           rows += sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0);
@@ -76,9 +88,8 @@ export async function GET(request: Request) {
   }
   // Post-#252 audit CP05: every chunk is sent only while this version is still the caller's to download (it is still
   // listed for them) and, for an accountant, while their access is the one it was made for.
-  const allowed = async () => (!copy.accountant || await scopeNow() === scope)
-    && (await listMonthCopies(policyPool(), sessionId, location, month).catch(() => ({ items: [] }))).items.some((i) => i.version === copy.version);
   if (!(await allowed())) return fail(403, "This month is not yours to see.");
   const body = guardedZipBody(zipChunks(entries()), allowed);
   return new Response(body, { status: 200, headers: { ...headers, "content-type": "application/zip", "content-disposition": `attachment; filename="${base}.zip"` } });
+  });
 }

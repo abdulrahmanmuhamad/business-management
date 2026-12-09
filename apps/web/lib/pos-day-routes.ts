@@ -1,3 +1,5 @@
+import { checkCancelled } from "./export-budget";
+import { withCustomerExportBudget } from "./customer-export-budget";
 import {
   databaseErrorCode, databaseErrorConstraint, decidePosDoc, fixPosDoc, readMyWork, readPosReadStates, readPosDayGallons, readPosDoc, readPosPage, readPosRange, readPosSetup, reviewPosDoc, savePosFuelNames,
   savePosSetup, submitPosDoc, type PosGrade, type PosRegister, type PosValues
@@ -239,12 +241,26 @@ export async function posReportExportGET(request: Request, { params }: Params) {
   const place = (query.get("place") ?? "").replace(/[\u0000-\u001f]/gu, "").slice(0, 80) || "Store";
   // Audit PERF-EXPORT-01: at most 400 days per file, inside the export budget.
   if (Date.parse(`${through}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`) > 399 * 86_400_000) return exportRefusedResponse(new ExportRefused("too_large")) ?? invalid();
-  try { return await withExportBudget(current.session.user.id, request.signal, async () => {
-    const range = await readPosRange(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, from, through });
+  let range: Awaited<ReturnType<typeof readPosRange>>;
+  try { range = await readPosRange(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, from, through }); }
+  catch (e) { return refused(e); }
+  const revalidate = async () => {
+    const fresh = await authenticatedContext(request.headers);
+    if (fresh === null || fresh.session.session.id !== ctx.sessionId || fresh.policy.tenantId !== current.policy.tenantId
+      || fresh.policy.supportGrantId !== undefined || !authorize(fresh.policy, { locationId: ctx.locationId, feature: "financial_reports", action: "export", fields: ["reports.*"] }).allowed) return false;
+    await readPosRange(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, from, through }); return true;
+  };
+  if(current.policy.tenantId===undefined)return error("NOT_FOUND",404);
+  return withCustomerExportBudget(policyPool(), { sessionId: ctx.sessionId,actorId: current.session.user.id,expectedTenantId: current.policy.tenantId,revalidate }, request.signal, async (budgetSignal, localPersonKey) => {
+  try { return await withExportBudget(localPersonKey, budgetSignal, async () => {
     const table = posReportTable(kind, place, kind === "sales" ? posSalesReport(range, from, through) : posTillsReport(range, from, through));
     const file = format === "xlsx" ? await posReportXlsx(table) : await posReportPdf(table);
+    if (!(await revalidate()))
+      return error("NOT_FOUND", 404, "Report downloads are not available for you here.");
+    checkCancelled(budgetSignal);
     return new Response(new Uint8Array(file), { headers: {
       "content-type": format === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/pdf",
       "content-disposition": `attachment; filename="pos-${kind}-${from}-to-${through}.${format}"`, "cache-control": "no-store, private", "x-content-type-options": "nosniff" } });
   }); } catch (e) { return exportRefusedResponse(e) ?? refused(e); }
+  });
 }

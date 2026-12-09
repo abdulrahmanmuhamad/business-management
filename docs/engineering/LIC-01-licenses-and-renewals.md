@@ -17,7 +17,7 @@ Owner approval: 8 December 2026. Base: `45f0a6a1b3a14b73965274089209ab51178b90cc
 
 ## Implementation boundary
 
-- Additive migration `246_location_licenses.sql`; existing migrations unchanged.
+- Additive migration `259_location_licenses.sql` follows the reviewed resource256, archive257 and cancellation258 fixes. Its original unmerged branch filename was `246_location_licenses.sql`; onboarding246 and all other existing migration bytes remain unchanged. See `LIC-01-final-database-259.md` for final database evidence.
 - Database ownership: Foundation. Extraction/delivery/runtime: Ingestion. Web routes, UI and contract: Lead. Independent review: QA.
 - Page: `/documents/licenses?location=<id>&license=<optional-id>`; Documents links to the register for managers and owners.
 - API: location-scoped license collection GET/POST, record GET/PATCH, and retained-original GET. Responses are private and uncached. Same-origin writes, server-authenticated membership, command receipts and expected versions apply.
@@ -35,9 +35,9 @@ Draft saves do not cancel current reminders. Renewal intent is persisted so a dr
 
 ## Configuration and release
 
-Apply migration 246 before starting the new web/worker versions. Existing `PRIVATE_OBJECT_STORAGE_ROOT`, Haiku API configuration and externally enabled notification email/push settings are reused. Manual license recording remains available without Haiku; external delivery status remains distinct from the persistent inbox. No SMS channel is advertised as working during stages 1–2.
+Apply the complete approved source migration inventory, including the license migration, before starting the new web/worker versions. Existing `PRIVATE_OBJECT_STORAGE_ROOT`, Haiku API configuration and externally enabled notification email/push settings are reused. Manual license recording remains available without Haiku; external delivery status remains distinct from the persistent inbox. No SMS channel is advertised as working during stages 1–2.
 
-Retain the additive schema, source objects and history during recovery. The release wrapper requires equal migration heads and must reject a prior head-245 release record after the head-246 upgrade; do not relabel it. Prepare reviewed forward remediation or an explicitly validated head-246-compatible application release. Existing notification clients safely display unknown notice titles. Inspect queued license deliveries and source access before promotion; do not drop customer history.
+Retain the additive schema, source objects and history during recovery. The release wrapper requires equal migration heads and must reject an incompatible older release record after the schema upgrade; do not relabel it. Prepare reviewed forward remediation or an explicitly validated application release matching the current source inventory. Existing notification clients safely display unknown notice titles. Inspect queued license deliveries and source access before promotion; do not drop customer history.
 
 ## Verification record
 

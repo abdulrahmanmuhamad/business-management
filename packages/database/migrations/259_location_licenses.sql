@@ -390,6 +390,9 @@ BEGIN
     UPDATE bm.license_reminder_events SET status='cancelled' WHERE tenant_id=e.tenant_id AND id=e.id;
     RETURN jsonb_build_object('status','processed');
   END IF;
+  -- Match canonical financial writers and notification fanout: location FK
+  -- protection must precede every recipient inbox advisory lock.
+  PERFORM location.id FROM bm.locations location WHERE location.tenant_id=l.tenant_id AND location.id=l.location_id FOR KEY SHARE;
   FOR recipient IN SELECT * FROM jsonb_array_elements(l.current_recipients) LOOP
     IF NOT bm.license_record_allowed(l.tenant_id,(recipient->>'membership_id')::uuid,l.id) THEN CONTINUE; END IF;
     IF (recipient->>'email')::boolean THEN
@@ -569,3 +572,23 @@ GRANT EXECUTE ON FUNCTION bm.license_list(uuid,uuid),bm.license_get(uuid,uuid,uu
 GRANT EXECUTE ON FUNCTION bm.license_read_claim(),bm.license_read_authorize(uuid,uuid),bm.license_read_settle(uuid,uuid,jsonb),bm.license_reminders_schedule(),
   bm.license_delivery_claim(),bm.license_delivery_authorize(uuid,uuid),bm.license_delivery_settle(uuid,uuid,text),bm.license_delivery_healthy() TO bm_worker;
 REVOKE CREATE ON SCHEMA bm FROM bm_queue_executor;
+
+-- Customer portability must classify every newly introduced relation and column.
+-- License data and retained outcomes are business history; worker capabilities
+-- and service-principal bindings never belong in a customer archive. Original
+-- license bytes already participate through the retained document catalog.
+INSERT INTO bm.customer_export_registry(schema_name,table_name,columns,row_scope,actor_column,excluded_fields,reason) VALUES
+  ('bm','location_licenses',ARRAY['tenant_id','id','location_id','version','cycle','current_fields','current_document_id','current_reminders','current_recipients','confirmed_at','draft_renewal','draft_fields','draft_document_id','draft_reminders','draft_recipients','created_by','created_at','updated_at']::text[],'tenant',NULL,ARRAY[]::text[],'License records, current confirmed fields, pending renewal review and source references.'),
+  ('bm','license_history',ARRAY['tenant_id','license_id','version','action','fields','document_id','reminders','recipients','created_by','created_at']::text[],'tenant',NULL,ARRAY[]::text[],'Immutable license versions, renewal instructions and retained original document references.'),
+  ('bm','license_readings',ARRAY['tenant_id','id','license_id','document_id','expected_version','status','fields','problem','attempts','token','principal','lease_expires_at','available_at','created_by','created_at']::text[],'tenant',NULL,ARRAY['token','principal']::text[],'License reading candidates and outcomes; worker lease capabilities and service binding excluded.'),
+  ('bm','license_reminder_events',ARRAY['tenant_id','id','license_id','cycle','license_version','days_before','scheduled_at','status','created_at']::text[],'tenant',NULL,ARRAY[]::text[],'Configured license reminder occasions and preserved processing state.'),
+  ('bm','license_deliveries',ARRAY['tenant_id','id','event_id','recipient_id','channel','subscription_id','status','attempts','retry_count','token','principal','lease_expires_at','available_at','outcome']::text[],'tenant',NULL,ARRAY['token','principal']::text[],'Recipient/channel delivery outcomes without worker lease capabilities or service binding.'),
+  ('bm','license_delivery_attempts',ARRAY['tenant_id','delivery_id','attempt','token','principal','started_at','outcome']::text[],'tenant',NULL,ARRAY['token','principal']::text[],'Retained delivery-attempt history without worker lease capabilities or service binding.');
+DO $license_export$
+DECLARE table_name text;
+BEGIN
+  FOREACH table_name IN ARRAY ARRAY['location_licenses','license_history','license_readings','license_reminder_events','license_deliveries','license_delivery_attempts'] LOOP
+    EXECUTE format('GRANT SELECT ON bm.%I TO bm_bootstrap_owner',table_name);
+    EXECUTE format('CREATE POLICY customer_export_reader ON bm.%I FOR SELECT TO bm_bootstrap_owner USING(tenant_id=NULLIF(current_setting(''app.customer_export_tenant'',true),'''')::uuid)',table_name);
+  END LOOP;
+END $license_export$;

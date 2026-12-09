@@ -147,10 +147,10 @@ function EbtDialog({ root, locationId, day, shift, entry, onClose, onSaved }: {
     catch (error) { setMessage(errorText(error)); setConfirming(false); }
     finally { setBusy(false); }
   }
-  return <dialog ref={ref} className="fuel-ledger__dialog ebt-dialog" aria-labelledby="ebt-dialog-h" onCancel={(event) => { event.preventDefault(); kept.cancel(); onClose(); }}>
+  return <dialog ref={ref} className="fuel-ledger__dialog ebt-dialog" aria-labelledby="ebt-dialog-h" onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <div className="fuel-ledger__dialog-head">
       <div><h2 id="ebt-dialog-h">{entry === null ? "Add EBT" : "Change EBT"}</h2><p className="field-note">{shiftTitle(shift)} · {longDate(day.business_date)}</p></div>
-      <button type="button" className="module-button module-button--secondary fuel-ledger__close" aria-label="Close" onClick={() => { kept.cancel(); onClose(); }}>
+      <button type="button" className="module-button module-button--secondary fuel-ledger__close" aria-label="Close" onClick={onClose}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg>
       </button>
     </div>

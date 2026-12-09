@@ -58,6 +58,7 @@ COPY --from=build --chown=bm:bm /out ./
 USER 10001:10001
 # Fails the real image build if this user cannot load any library/model/script.
 RUN --network=none node --version && \
+    tar --version >/dev/null && gzip --version >/dev/null && \
     /usr/local/bin/python3.12 -I -B /scripts/pnc-rapidocr.py /opt/pnc-ocr/packages --verify
 EXPOSE 3001
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=4 \

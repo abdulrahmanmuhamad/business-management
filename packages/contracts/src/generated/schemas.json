@@ -9998,6 +9998,13 @@
         },
         "grants_live_access": {
           "const": false
+        },
+        "cancellation_notes": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 4000
         }
       },
       "required": [
@@ -10017,7 +10024,8 @@
         "reviewed_by",
         "reviewed_at",
         "approved_time_log_id",
-        "grants_live_access"
+        "grants_live_access",
+        "cancellation_notes"
       ],
       "description": "Pending exception is reviewable evidence, not an approved payroll/work record. Approval uses original identity/save time and never grants live access; changed intervals require re-review. After approved-work correction, return to pending, retain former approved link in immutable revision and suspend that log from earnings until re-review; repeated approval restores/updates the same linked log, not a new economic record.",
       "allOf": [

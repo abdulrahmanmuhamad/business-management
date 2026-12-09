@@ -1,4 +1,5 @@
 import pg from "pg";
+import { auditRuntimeRoles } from "./audit-runtime-roles.mjs";
 
 const databaseUrl = process.env.MIGRATION_DATABASE_URL;
 if (typeof databaseUrl !== "string" || databaseUrl.length < 16) {
@@ -29,6 +30,7 @@ const pool = new pg.Pool({ connectionString: databaseUrl, max: 1, connectionTime
 const client = await pool.connect();
 try {
   await client.query("BEGIN");
+  await auditRuntimeRoles(client);
   for (const statement of grants) await client.query(statement);
   const schema = await client.query("SELECT has_schema_privilege('bm_web_runtime', 'bm_auth', 'USAGE') AS allowed");
   if (schema.rows[0]?.allowed !== true) throw new Error("Auth schema grant verification failed.");

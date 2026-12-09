@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { actorContext, createHttpTenant, inspectionPool, runtimePool } from './bm013-http-helpers';
+import { actorContext, createHttpTenant, inspectionPool, runtimePool, withInspectionTenant } from './bm013-http-helpers';
 
 // FX-06/07 online-draft race (reviewer task, 8 Dec 2026): the first draft PUT is still pending (revision unknown) when the
 // person discards the typing or the entry is saved. Two orderings: the PUT is held before it reaches the server, or the
@@ -101,8 +101,8 @@ for (const ordering of ['held before the server', 'committed, answer held'] as c
       await page.reload();
       await expect(amount(page)).toHaveValue('55.55');
       expect((await drafts(inspect, target.tenantId)).map((row) => [row.form_kind, row.amount])).toEqual([['operations.safe-drop', '55.55']]);
-      const entries = await inspect.query("SELECT count(*)::int AS n FROM bm.operational_records WHERE tenant_id=$1", [target.tenantId]).catch(() => null);
-      if (entries !== null) expect(entries.rows[0]?.n).toBe(1);
+      const entries = await withInspectionTenant(inspect,target.tenantId,client=>client.query("SELECT r.current_version,r.current_state,s.amount_minor_units::text AS amount FROM bm.operation_records r JOIN bm.safe_drop_revisions s ON s.tenant_id=r.tenant_id AND s.operation_revision_id=r.current_revision_id WHERE r.tenant_id=$1 AND r.kind='safe_drop'",[target.tenantId]));
+      expect(entries.rows).toEqual([{current_version:1,current_state:'active',amount:'4444'}]);
     } finally { await context.close(); await pool.end(); await inspect.end(); }
   });
 }

@@ -4,7 +4,7 @@ import {
   applyLocationOperationsPreset, claimPosReading, delegatePermission, inviteAccountant, provisionIdentity, redeemEnrollmentInvitation, revokePermission, commitEntryPhotoContent, configureLottery, createDatabasePool, createManagerAdvance, createScheduleVersion, failPosReading, publishScheduleVersion,
   getCalendarPattern, readFuelLedger, recordFuelLedgerDelivery, saveCashStart, setCalendarPattern, saveFuelLedgerSettings, setFuelLedgerStart, startEntryPhotoIntake,
   settlePosReading, type PosReading
-} from '../../packages/database/dist/index.js';
+} from '@bm/database';
 import { actorContext, createHttpTenant, createSupportActor, createTenantActor, inspectionPool, mutationHeaders, runtimePool, withInspectionTenant, type HttpActor } from './bm013-http-helpers';
 
 // FX-06 final (reviewer task, 8 Dec 2026): a dedicated browser case for every kept subform that was "source review" only.

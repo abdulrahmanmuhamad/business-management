@@ -4,13 +4,13 @@
   "issue": 310,
   "scope": "Finish PR309, then PR301, then verify exact staging. Stop before SMS.",
   "owner": {
-    "status": "active",
+    "status": "surrendered",
     "token": "gas-station-310-continuation-20261209T072935Z-c21874ab",
     "session": "continuation:20261209T072935Z;workspace:/workspace/scratch/90fea9107891",
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
   "active_task": "PR309",
-  "phase": "waiting_required_ci_and_independent_review",
+  "phase": "blocked_independent_review",
   "source": {
     "main": "976dd5a20488abef9c14d6698c170bfc08dedbf7",
     "pr309": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
@@ -37,7 +37,33 @@
     "previous_pull_request": {
       "run": 48240088278,
       "conclusion": "success"
-    }
+    },
+    "pr309_push_conclusion": "success",
+    "pr309_pull_request_conclusion": "success",
+    "pr309_push_jobs": [
+      {
+        "id": 148100701737,
+        "name": "Full repository validation",
+        "conclusion": "success"
+      },
+      {
+        "id": 148116581831,
+        "name": "BM required quality gate",
+        "conclusion": "success"
+      }
+    ],
+    "pr309_pull_request_jobs": [
+      {
+        "id": 148100729011,
+        "name": "Full repository validation",
+        "conclusion": "success"
+      },
+      {
+        "id": 148119257146,
+        "name": "BM required quality gate",
+        "conclusion": "success"
+      }
+    ]
   },
   "queue": [
     "PR309 required CI and authorized merge",
@@ -105,9 +131,39 @@
       "event": "continuation_claim",
       "token": "gas-station-310-continuation-20261209T072935Z-c21874ab",
       "observed_parent": "aab707b786680053d7fb282008ea49ea2b737f43"
+    },
+    {
+      "event": "required_ci_complete",
+      "source": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
+      "runs": [
+        48244858890,
+        48244866896
+      ],
+      "quality_jobs": [
+        148100701737,
+        148100729011
+      ],
+      "gate_jobs": [
+        148116581831,
+        148119257146
+      ],
+      "conclusion": "success"
+    },
+    {
+      "event": "blocked_review_continuation_paused",
+      "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d",
+      "issue_comment": 7543814696,
+      "evidence": "Independent Lead/QA current-head acceptance absent. Same authoring continuation cannot manufacture independence; no new worker launch permitted."
+    },
+    {
+      "event": "continuation_positive_surrender",
+      "token": "gas-station-310-continuation-20261209T072935Z-c21874ab",
+      "parent": "c6b75f00ba835f6e0e24123aebae22fcfccbe344",
+      "source": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
+      "evidence": "All read/admin calls complete; no source publication/merge/deploy or local test process in flight. Green CI retained across surrender. No engineering after surrender."
     }
   ],
-  "next_dependency_gate": "Both current-head push/PR full required jobs/gates green AND applicable independent Lead/QA acceptance of final2161e98b repair; guarded normal merge PR309, then merged-main full gate before PR301 writes.",
+  "next_dependency_gate": "Independent Lead/QA acceptance covering exact2161e98b7f47660ff6ab5b446ec1af1dd20071b4/tree d5b26facaa2198f213c5f348d7c5206e57d5f059 and follow-up range from2e9c4ca8. Then resume same saved continuation, refresh owner/source/main/all checks and SHA-guarded normal merge PR309; merged-main full gate before PR301 writes.",
   "continuation": {
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d",
     "source_worktree": "/workspace/scratch/90fea9107891/pr309-pnc-sync",
@@ -118,12 +174,14 @@
       "docs/engineering/PR301-309-INTEGRATION.md"
     ],
     "local_checks": "Scoped ESLint, maintained repair-test TypeScript, diff checks passed. No full local app/browser pass claimed.",
-    "review": "Implementing coordinator's source review only. Existing Lead review6254832967 anchors2e9c4ca8; current repair still needs applicable independent acceptance.",
-    "external_effects": "Source update verified by exact branch readback; issue310 comment7542661158 confirmed. Both new CI runs and job IDs observed. No merge/deploy in flight.",
+    "review": "Only stored Lead review6254832967 anchors2e9c4ca8. Both later Pay and PNC repairs require applicable independent acceptance. Review packet prepared in issue310 comment7543814696; exact four-file compare, source/tree, green check IDs and boundary recorded.",
+    "external_effects": "Issue310 comment7543814696 created. Saved automation Automation_e0761c3dbc348191a8c4a4e96fb29b8d update returned is_enabled=false/schedule_status=paused. PR309 remains open at2161e98b, no merge attempted. No source or deploy mutation this run, no local test process. No uncertain external effect.",
     "artifact": {
       "id": 16255458845,
       "sha256": "bc1f8d9646977ddc4f199f64da204628121506e29a536bcf5ad1e0ec03211955",
       "failure": "PNC reason PUT200 followed by interceptor removal569664.400–569669.207ms overlapping unstarted month GET569665.451ms. Added default-deadline dialog-close assertion before removing interceptor; all prior assertions retained."
-    }
+    },
+    "automation_status": "paused",
+    "pause_reason": "Both current-head event families green; no independent acceptance of final repairs, no authorized independent reviewer launch under no-subagents rule. Implementing continuation cannot self-certify independence by new invocation."
   }
 }

@@ -87,3 +87,41 @@ Scoped lint, web/maintained repair types and21 focused workforce/pay unit cases
 passed. These are source/focused checks; a new full hosted gate and the unchanged
 behavioral browser assertions remain required before merging. No local browser
 pass is claimed by this record.
+
+### Hours interception lifetime
+
+The next reviewed form revision made the EBT, partial-rate and repayment browsers
+pass, but the two Hours browsers still failed. Inspection of the original af88
+artifact established that the status remained Loading workforce records; success
+had not yet been assigned. The trace recorded interception removal at
+558874.290–558875.800ms, overlapping four refresh GETs beginning at
+558875.007/.139/.167/.189ms with send/wait/receive all unstarted. The other three
+refresh GETs completed in20–22ms. There was no denied page. This is evidence for a
+test interception teardown race; it does not prove the earlier capability-object
+hypothesis as that observed failure's cause.
+
+Both correction interceptors now remain installed until the existing success
+assertion proves readback completed, then are removed. This follows the existing
+EBT browser's explicit interception lifetime rule. The five-second assertion,
+exact payload, saved history, newer-typing and teardown checks are unchanged.
+Independent QA reviewed this ordering against the trace; fresh hosted browser
+execution remains the required proof. A temporary component diagnostic did not
+launch a browser because the local Chromium launcher had no installed executable;
+its mock setup is not acceptance evidence.
+
+### Duplicate-record completion acknowledgement
+
+The completed00b89 gates passed1345 unit and1574 PostgreSQL cases. Its push
+browser run passed409 cases with the own-Hours interception failure; the PR
+browser run passed407 with both Hours failures and an intermittent duplicate-work
+record acknowledgement failure. The previously failing EBT, pay-stage retry,
+repayment, assignment-storage and V1 workflow cases passed.
+
+The duplicate-record trace proved work-record-end200 followed by authoritative
+access-setup200. Its card stored the success message locally but unmounted when
+only one active record remained. The acknowledgement now belongs to the parent
+access panel, retaining exact server-reported removed/kept counts after the card
+disappears. Failed readback preserves the committed acknowledgement and asks for
+a current-access refresh. The existing browser's exact receipt text, inactive
+assignment and vanished duplicate-card assertions remain unchanged. Scoped lint
+and web types passed; fresh full hosted/browser validation remains required.

@@ -4,9 +4,9 @@
   "issue": 310,
   "scope": "Finish PR309, then PR301, then verify exact staging. Stop before SMS.",
   "owner": {
-    "status": "surrendered",
-    "token": "gas-station-310-foreground-20261209T0753Z-90fea9107891",
-    "session": "foreground:20261209T0753Z;workspace:/workspace/scratch/90fea9107891",
+    "status": "active",
+    "token": "gas-station-310-continuation-20261209T082943Z-90fea-a71943",
+    "session": "continuation:20261209T082943Z;workspace:/workspace/scratch/90fea9107891",
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
   "active_task": "PR309 merged-main gate, then PR301",
@@ -191,6 +191,11 @@
       "token": "gas-station-310-foreground-20261209T0753Z-90fea9107891",
       "parent": "918e37cec9a387220964bc2247511c1780126188",
       "evidence": "All reads/admin calls complete, no source write/merge/deploy/test process in flight. Merged-main gate in progress; saved continuation owns no source until it claims exact surrendered state. No engineering after surrender."
+    },
+    {
+      "event": "continuation_claim",
+      "token": "gas-station-310-continuation-20261209T082943Z-90fea-a71943",
+      "observed_parent": "d9d2322968652c448e9d8e7d8efb1072dbd17a1f"
     }
   ],
   "next_dependency_gate": "PR309 merged-main full gate48255506220 must succeed before PR301 writes; then compose existing PR301 with accepted main and complete required independent review/full current-head CI before merge and exact staging. Stop before SMS.",

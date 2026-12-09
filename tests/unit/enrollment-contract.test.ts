@@ -143,7 +143,35 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("6538aa40020ffb848c17e0f529c7c67f5ac40261809f4d967ffc7e3cc93da785");
+      .toBe("ea26bde6e78d69c02a46fd95fcbe0e09c827cdb242cf1a5dd8db520b7426e47c");
+    // SV-01 adds only seven explicitly authorized customer operations and their
+    // two new Code* schemas. Every pre-existing contract byte/semantic guard
+    // below still applies to the unchanged baseline after this exact delta.
+    const sv01Parent=execFileSync('git',['show','45f0a6a1b3a14b73965274089209ab51178b90cc:docs/m0/contracts/openapi.json'],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(sv01Parent).digest('hex')).toBe('6538aa40020ffb848c17e0f529c7c67f5ac40261809f4d967ffc7e3cc93da785');
+    const sv01Paths:Record<string,string[]>={
+      '/customer/lifecycle':['get'],
+      '/platform/customer-setups':['post'],
+      '/platform/customer-setups/{setupId}':['get'],
+      '/platform/customer-setups/{setupId}/provision':['post'],
+      '/platform/customers/{tenantId}/lifecycle':['post'],
+      '/me/customer-setups':['get'],
+      '/me/customer-setups/{setupId}/accept':['post']
+    };
+    const sv01Schemas=['CodeCustomerLifecycle','CodeCustomerSetup'];
+    {
+      type Document={paths:Record<string,Record<string,unknown>>;components:{schemas:Record<string,unknown>}};
+      const current=JSON.parse(canonical.toString('utf8')) as Document;
+      const parent=JSON.parse(sv01Parent.toString('utf8')) as Document;
+      expect(Object.keys(current.paths).filter(path=>!(path in parent.paths)).sort()).toEqual(Object.keys(sv01Paths).sort());
+      expect(Object.keys(current.components.schemas).filter(name=>!(name in parent.components.schemas)).sort()).toEqual(sv01Schemas);
+      for(const[path,methods]of Object.entries(sv01Paths)){
+        expect(Object.keys(current.paths[path]??{}).sort()).toEqual(methods);
+        Reflect.deleteProperty(current.paths,path);
+      }
+      for(const name of sv01Schemas)Reflect.deleteProperty(current.components.schemas,name);
+      expect(current).toEqual(parent);
+    }
     // Owner, 6 Dec 2026: live register connection (Settings → Register connection, POS → Live sales, /connector/*).
     // FX-04 (5 Dec 2026): the session switch also answers 503 when the database is unavailable.
     // Plan W12 (29 Nov 2026) is the only change since 950c85f: the 207 inventory-level entries are written from the route
@@ -154,6 +182,8 @@ describe("controlled enrollment OpenAPI contract", () => {
     {
       type Operation={'x-bm-contract-level'?:string;'x-bm-adopted-from-design'?:boolean;operationId?:string};
       const current=JSON.parse(canonical.toString('utf8')) as {paths:Record<string,Record<string,Operation>>;components:{schemas:Record<string,unknown>}};
+      for(const path of Object.keys(sv01Paths))Reflect.deleteProperty(current.paths,path);
+      for(const name of sv01Schemas)Reflect.deleteProperty(current.components.schemas,name);
       const parent=JSON.parse(w12Parent.toString('utf8')) as typeof current;
       const changed=new Set<string>();
       for (const [path,item] of Object.entries(current.paths)) for (const [method,operation] of Object.entries(item)) {

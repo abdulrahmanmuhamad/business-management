@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
-import * as db from '../../packages/database/dist/index.js';
+import * as db from '@bm/database';
 import { pncFixture } from '../support/pnc-ingestion-fixture';
-import { configureEbt, getCalendarPattern, readEbtDay, setCalendarPattern } from '../../packages/database/dist/index.js';
+import { configureEbt, getCalendarPattern, readEbtDay, setCalendarPattern } from '@bm/database';
 import { actorContext, createHttpTenant, inspectionPool, withInspectionTenant, mutationHeaders, runtimePool } from './bm013-http-helpers';
 
 test.use({ actionTimeout: 15_000 });
@@ -125,6 +125,7 @@ test('FX-06 EBT: Close and Escape restore amount/note per shift; Cancel drops th
     await setCalendarPattern(pool, { sessionId: target.owner.sessionId, locationId: location, effectiveFrom: today, expectedVersion: 0,
       shifts: [{ label: 'Morning', start: '00:00', end: '12:00', staff_needed: 1, duties: [] }, { label: 'Evening', start: '12:00', end: '00:00', staff_needed: 1, duties: [] }] });
     const page = await context.newPage(); await page.goto(`/operations?location=${location}&module=ebt`);
+    const ebtWrites:string[]=[];page.on('request',request=>{if(['POST','PATCH','DELETE'].includes(request.method())&&new URL(request.url()).pathname.includes('/ebt-entries'))ebtWrites.push(request.method());});
     const ebt = page.getByRole('region', { name: 'EBT', exact: true }), cards = ebt.getByRole('article');
     const dialog = page.getByRole('dialog', { name: 'Add EBT', exact: true });
     await expect(cards).toHaveCount(2); await cards.first().getByRole('button', { name: /Add EBT/u }).click();
@@ -141,6 +142,7 @@ test('FX-06 EBT: Close and Escape restore amount/note per shift; Cancel drops th
     await expect(dialog.getByRole('button', { name: 'Save EBT', exact: true })).toBeDisabled();
     await expect(dialog.getByLabel('EBT slip: choose photos', { exact: true })).toHaveValue('');
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    expect(ebtWrites).toEqual([]);
     await cards.first().getByRole('button', { name: /Add EBT/u }).click(); await expect(dialog.getByLabel('EBT amount', { exact: true })).toHaveValue('');
     await expect(dialog.getByLabel('Note (optional)')).toHaveValue('');
     await dialog.getByLabel('EBT amount', { exact: true }).fill('12.34');
@@ -156,6 +158,12 @@ test('FX-06 EBT: Close and Escape restore amount/note per shift; Cancel drops th
     await expect(dialog).toHaveCount(0); await expect(cards.first()).toContainText('$12.34');
     const day = await readEbtDay(pool, { sessionId: target.owner.sessionId, locationId: location, businessDate: today });
     expect(day.shifts.flatMap(shift => shift.entries).map(entry => entry.amount_cents)).toEqual([1234]);
+    await cards.first().getByRole('button', { name: /Add EBT/u }).click();
+    await expect(dialog.getByLabel('EBT amount', { exact: true })).toHaveValue('');
+    await expect(dialog.getByLabel('Note (optional)')).toHaveValue('');
+    await expect(dialog.locator('form')).toHaveAttribute('data-kept-form',/^ebt\.entry:/u);
+    await expect(dialog.locator('.kept-notice')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     await cards.first().getByRole('button', { name: 'Change EBT $12.34', exact: true }).click();
     const change = page.getByRole('dialog', { name: 'Change EBT', exact: true });
     await expect(change.getByLabel('Note (optional)')).toHaveValue('');
@@ -177,6 +185,75 @@ test('FX-06 EBT: Close and Escape restore amount/note per shift; Cancel drops th
     await cards.first().getByRole('button', { name: 'Change EBT $23.45', exact: true }).click();
     await expect(change.getByLabel('EBT amount', { exact: true })).toHaveValue('34.56');
     expect((await readEbtDay(pool, { sessionId: target.owner.sessionId, locationId: location, businessDate: today })).shifts.flatMap(shift => shift.entries).map(value => value.amount_cents)).toEqual([2345]);
+    await change.getByRole('button', { name: 'Close', exact: true }).click();
+
+    // Add and Change are distinct editor scopes. A second real entry also proves accepted newer Add typing.
+    await cards.nth(1).getByRole('button', { name: /Add EBT/u }).click();
+    await dialog.getByLabel('EBT amount', { exact: true }).fill('56.78');
+    await dialog.getByLabel('Note (optional)').fill('Second shift submitted');
+    await dialog.getByLabel('EBT slip: choose photos', { exact: true }).setInputFiles({ name: 'second-ebt.jpg', mimeType: 'image/jpeg', buffer: await jpeg(page, 'Synthetic second EBT') });
+    await expect(dialog.getByRole('status').filter({ hasText: '✓ Ready' })).toHaveCount(1, { timeout: 60_000 });
+    const addGate = hold(page, pattern); await addGate.install();
+    const added = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/ebt-entries'));
+    const addedRead = page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/ebt-entries') && new URL(r.url()).searchParams.get('business_date') === today);
+    await dialog.getByRole('button', { name: 'Save EBT', exact: true }).click(); await addGate.seen;
+    await dialog.getByLabel('EBT amount', { exact: true }).fill('67.89');
+    await dialog.getByLabel('Note (optional)').fill('Newer second shift typing');
+    addGate.release(); expect((await added).status()).toBe(200);
+    expect((await added).request().postDataJSON()).toMatchObject({ position: 1, amount_cents: 5678, note: 'Second shift submitted' });
+    expect((await addedRead).status()).toBe(200); await expect(dialog).toHaveCount(0);
+    await expect(cards.nth(1)).toContainText('$56.78'); await addGate.remove();
+    const afterSecondSave=ebtWrites.length;
+    await cards.nth(1).getByRole('button', { name: /Add EBT/u }).click();
+    await expect(dialog.getByLabel('EBT amount', { exact: true })).toHaveValue('67.89');
+    await expect(dialog.getByLabel('Note (optional)')).toHaveValue('Newer second shift typing');
+    await expect(dialog.getByLabel('EBT slip: choose photos', { exact: true })).toHaveValue('');
+    await expect(dialog.getByRole('button', { name: 'Save EBT', exact: true })).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await cards.nth(1).getByRole('button', { name: /Add EBT/u }).click();
+    await expect(dialog.getByLabel('EBT amount', { exact: true })).toHaveValue('');
+    await expect(dialog.getByLabel('Note (optional)')).toHaveValue('');
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    expect(ebtWrites).toHaveLength(afterSecondSave);
+
+    await cards.nth(1).getByRole('button', { name: 'Change EBT $56.78', exact: true }).click();
+    await expect(change.getByLabel('EBT amount', { exact: true })).toHaveValue('56.78');
+    await expect(change.getByLabel('Note (optional)')).toHaveValue('Second shift submitted');
+    await change.getByLabel('EBT amount', { exact: true }).fill('78.90');
+    await change.getByLabel('Note (optional)').fill('Other entry draft'); await page.keyboard.press('Escape');
+    await cards.first().getByRole('button', { name: 'Change EBT $23.45', exact: true }).click();
+    await expect(change.getByLabel('EBT amount', { exact: true })).toHaveValue('34.56');
+    await change.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await cards.first().getByRole('button', { name: 'Change EBT $23.45', exact: true }).click();
+    await expect(change.getByLabel('EBT amount', { exact: true })).toHaveValue('23.45');
+    await expect(change.getByLabel('Note (optional)')).toHaveValue('');
+    await change.getByLabel('EBT amount', { exact: true }).fill('45.67');
+    await change.getByLabel('Note (optional)').fill('Confirmed change');
+    await refuse(page, `**/ebt-entries/${entry.id}`, () => change.getByRole('button', { name: 'Save EBT', exact: true }).click(), 'Synthetic Change EBT refusal');
+    await expect(change.getByLabel('EBT amount', { exact: true })).toHaveValue('45.67');
+    const unchanged = await readEbtDay(pool, { sessionId: target.owner.sessionId, locationId: location, businessDate: today });
+    expect(unchanged.shifts.flatMap(shift => shift.entries).map(value => value.amount_cents)).toEqual([2345, 5678]);
+    const finalChange = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith(`/ebt-entries/${entry.id}`));
+    await change.getByRole('button', { name: 'Save EBT', exact: true }).click(); expect((await finalChange).status()).toBe(200);
+    expect((await finalChange).request().postDataJSON()).toMatchObject({ expected_version: 2, amount_cents: 4567, note: 'Confirmed change' });
+    await expect(change).toHaveCount(0); await expect(cards.first()).toContainText('$45.67');
+    await cards.first().getByRole('button', { name: 'Change EBT $45.67', exact: true }).click();
+    await expect(change.getByLabel('EBT amount', { exact: true })).toHaveValue('45.67');
+    await expect(change.getByLabel('Note (optional)')).toHaveValue('Confirmed change');
+    await expect(change.locator('form')).toHaveAttribute('data-kept-form',/^ebt\.entry:/u);
+    await expect(change.locator('.kept-notice')).toHaveCount(0);
+    await change.getByRole('button', { name: 'Close', exact: true }).click();
+    await cards.nth(1).getByRole('button', { name: 'Change EBT $56.78', exact: true }).click();
+    await expect(change.getByLabel('EBT amount', { exact: true })).toHaveValue('78.90');
+    await expect(change.getByLabel('Note (optional)')).toHaveValue('Other entry draft');
+    await change.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await cards.nth(1).getByRole('button', { name: 'Change EBT $56.78', exact: true }).click();
+    await expect(change.getByLabel('EBT amount', { exact: true })).toHaveValue('56.78');
+    await expect(change.getByLabel('Note (optional)')).toHaveValue('Second shift submitted');
+    expect((await readEbtDay(pool, { sessionId: target.owner.sessionId, locationId: location, businessDate: today })).shifts.flatMap(shift => shift.entries).map(value => ({ id: value.id, amount: value.amount_cents, note: value.note }))).toEqual([
+      { id: entry.id, amount: 4567, note: 'Confirmed change' },
+      expect.objectContaining({ amount: 5678, note: 'Second shift submitted' })
+    ]);
   } finally { await context.close(); await pool.end(); }
 });
 

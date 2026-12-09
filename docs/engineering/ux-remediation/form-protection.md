@@ -231,15 +231,33 @@ was exposed. Sweep-only references below are partial evidence, not lifecycle com
 
 ### Dedicated lifecycle audit: current partial checkpoint
 
-**FX-06 remains open.** Twenty dedicated cases exist in `fx06-remaining-core` and `fx06-remaining`; source presence is not
+**FX-06 remains open.** The frozen `1b7a308e` partial checkpoint has twenty dedicated cases in `fx06-remaining-core` and
+`fx06-remaining`; source presence is not
 execution evidence. The latest source also strengthens time request/response timestamps and force-stop time/history.
 Those latest assertions still require execution. The table separates earlier focused observations from remaining work.
+
+The next assertion increment is authored but unexecuted. It adds a separate person rate/schedule partial-refusal case
+(twenty-one dedicated cases total), distinct Add/Change EBT lifecycles with two real entries, a second requested-advance
+cancellation editor and exact immutable cancellation note, an ordinary manager review correction, exact own-extra
+cancellation target/history, and work-location creation with accepted newer member/date choices. None of those new
+assertions closes a row until observed. In particular, the person setup retry currently compares the original loaded rate
+after an acknowledged rate write; the new case checks that retrying the failed schedule does not repeat that confirmed
+immutable rate write. This is an authored concern awaiting execution, separate from the pay-settings checkbox concern.
+
+Local resource diagnostics remain failed evidence: Gate 38 passed package builds but fresh default Next Turbopack
+compilation was killed with exit 137 despite one worker, one Rayon thread and a 1536 MiB Node heap. No browser started.
+Gate 39 used an ignored Next development runner with the same auth, routes, database fixtures and checkbox test; webpack
+failed to bundle the instrumentation-to-Postgres `fs` import before the browser started and was stopped with exit 130.
+Neither run supplies checkbox or Hours browser proof. The hosted default build and complete check remain required.
+The twenty-one-case assertion increment passes the focused two-spec ESLint check, the maintained repair-test program
+with both dedicated specs explicitly included locally (Gate 40, 512 MiB heap), and range `git diff --check`. These are
+source checks and do not replace the missing browser execution.
 
 | Form / actor | Earlier focused observations | Remaining proof or defect |
 |---|---|---|
 | Operations Safe Drop correction / owner | Two records; Close; Discard/no POST; refusal with unchanged record; submitted effect; held newer typing; ordinary acknowledgement | Frozen synchronization patch `f01ec08a` executed in hosted #308; broader current-head execution is pending. Payout and My Entries corrections are separate rows below |
-| EBT Add / owner | Two shifts; Close/Escape; Cancel; photo exclusion; refusal and exact creation | Held accepted-newer or remount-safe pending-lock policy for Add |
-| EBT Change / owner | Exact 2345 request/refresh/readback; newer 3456 restores | Change-specific second entry, Close/Escape, Cancel, refusal and ordinary acknowledgement clearing |
+| EBT Add / owner | Two shifts; Close/Escape; Cancel; photo exclusion; refusal and exact creation | Follow-up authors held accepted-newer Add typing, photo exclusion and explicit ordinary acknowledgement clearing; execution pending |
+| EBT Change / owner | Exact 2345 request/refresh/readback; newer 3456 restores | Follow-up authors Change-specific second entry, Close/Escape, Cancel, refusal and ordinary acknowledgement clearing; execution pending |
 | PNC receipt total / authorized manager fixture | Two receipts; Close/Escape; Cancel; refusal/no saved total; pending remount locks/unlocks with visible failure; exact date/total | Latest source execution, including every locked control |
 | PNC day reason / authorized manager fixture | Close/Escape across two actual days; Discard; refusal; held newer reason; ordinary acknowledgement/readback | Latest source execution |
 | Own time and own extra entry / employee | Visible restore/Close/Escape; Discard; invalid interval/no request; extra refusal/no row; ordinary acknowledgement; held newer values; reads | Latest explicit own-time server-refusal/timestamp assertions and work-location probe execution |
@@ -247,19 +265,19 @@ Those latest assertions still require execution. The table separates earlier foc
 | Manager extra entry / owner and delegated manager | Owner fixture: restore/Discard/refusal/held newer/normal acknowledgement and stored rows; delegated manager API creation observed | Actual delegated-manager A/B editor and submitted B effect after the capability change; authored probe awaits execution |
 | Own/owner-selected time corrections; delegated-manager scalar correction | Two time records; Close; Discard; refusal/no revision change; held newer notes; ordinary acknowledgement; restored added breaks committed with immutable 3600→2700/2400-second history | Latest execution; break-row actor was owner for selected-employee correction, not a claimed delegated-manager break study |
 | Own-extra correction / employee | Second request scope; restored break interval; refusal; held newer reason; ordinary acknowledgement; immutable 3600→2700-second revision | Latest execution |
-| Manager review-exception correction / delegated manager | Second request scope; reason refusal; held newer reason; Discard and exact approved work reason | Separate ordinary no-newer correction acknowledgement, reopen and no restored residue |
+| Manager review-exception correction / delegated manager | Second request scope; reason refusal; held newer reason; Discard and exact approved work reason | Separate ordinary no-newer correction acknowledgement/reopen/no residue is authored; execution pending |
 | Review decision / delegated manager | Two request editors; restore/Discard; pending refusal/remount policy; exact submitted decision/note and immutable review note | Latest all-control locking execution |
-| Own Hours cancellation / employee | Two request drafts; canceled confirmation; Discard; pending refusal/remount; acknowledged canceled state | Exact target after refusal; exact submitted/stored cancellation note and immutable history. **Canonical accepted-note loss confirmed** below |
+| Own Hours cancellation / employee | Two request drafts; canceled confirmation; Discard; pending refusal/remount; acknowledged canceled state | Exact target after refusal, submitted note and immutable history are authored; execution pending. Stored cancellation note awaits the fix for **canonical accepted-note loss** below |
 | Force clock-out / delegated manager | Two running clocks; Close/Escape; Cancel; pending refusal/remount; exact stop actor/reason and retained log | Latest explicit end-time request/history assertions and every locked control |
 | Schedule template / owner | Actual A/B legacy editors; restore/Discard; refusal; held newer name; ordinary save and persisted templates | Latest source execution |
 | Shift removal / owner | Two actual future shifts; real location unmount; Cancel isolation; refusal; pending remount; retained revoked assignment/reason | Latest source execution |
 | Own advance request / employee | Refusal/no waiting row; held newer note; exact selected assignment; ordinary 201 empties amount/note/no notice; owner receives note | Latest source execution; customer/user scope rules remain separate from its business-wide work-location choice |
-| Own advance cancellation / employee | One target restore/Discard; pending refusal/remount; exact canceled state | Second requested advance; canceled confirmation; exact submitted and immutable cancellation note |
+| Own advance cancellation / employee | One target restore/Discard; pending refusal/remount; exact canceled state | Second requested advance, canceled confirmation, exact submitted note and immutable actor/history are authored; execution pending |
 | Pay settings / owner and rate manager | Two loaded location editors; blocked B read never exposes A form; controlled bulk choices; manager flag; refusal; held newer text; ordinary ack; exact settings/schedule effects; partial-command retry; rate-manager path | New `apply_to` choices while a save is held + failed refresh is **authored, not executed**; unconditional Set clearing is a source concern, not an observed browser result |
-| Person rate/schedule / owner | Conditional biweekly restore and real schedule POST/history; refusal; held newer rate; normal ack; two people/location editors | Rate POST 200 followed by schedule POST refusal/retry still needs its own probe |
+| Person rate/schedule / owner | Conditional biweekly restore and real schedule POST/history; refusal; held newer rate; normal ack; two people/location editors | Rate POST 200 followed by schedule refusal/retry now has its own authored probe, including no repeated acknowledged rate; execution pending |
 | Payment / advance allocation / owner | Refusal/no payment allocation; Half and allocation/check fields; Cancel/photo exclusion; held newer amount; ordinary acknowledgement; exact amounts; person/location/period scopes | Latest source execution |
 | Advance repayment / owner | Two advance IDs; radio/date/note; Discard; refusal/no balance change; held newer note; ordinary ack; accumulated repayment; no phantom beforeunload/navigation guard | Latest source execution |
-| Hours work-location create/settings / owner | Two settings records and locations; canonical defaults/group preservation; separate create/settings; refusal/no row; acknowledged create; settings newer choice and ordinary ack | Create held-request newer member/date or pending-lock policy; latest source execution |
+| Hours work-location create/settings / owner | Two settings records and locations; canonical defaults/group preservation; separate create/settings; refusal/no row; acknowledged create; settings newer choice and ordinary ack | Create held-request newer member/date and subsequent acknowledged target are authored; latest source execution pending |
 
 ### Confirmed cancellation-note defect
 

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { configureEbt, configureLottery, getCalendarPattern, saveCashStart, setCalendarPattern } from '../../packages/database/dist/index.js';
+import { configureEbt, configureLottery, getCalendarPattern, saveCashStart, setCalendarPattern } from '@bm/database';
 import { actorContext, createHttpTenant, createTenantActor, runtimePool } from './bm013-http-helpers';
 
 // FX-06 sweep (reviewer task, 8 Dec 2026): every form that registers itself as kept (`data-kept-form`, set by the shared

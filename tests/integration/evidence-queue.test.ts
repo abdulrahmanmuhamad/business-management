@@ -639,20 +639,33 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
     expect(rls.rows).toHaveLength(queueTables.length);
     expect(rls.rows.every((row) => row.relrowsecurity && row.relforcerowsecurity)).toBe(true);
 
-    const policies = await inspectorPool.query<{ tablename: string; policyname: string; roles: string[] }>(
-      "SELECT tablename, policyname, roles FROM pg_policies " +
+    const policies = await inspectorPool.query<{
+      tablename: string; policyname: string; roles: string[]; cmd: string; qual: string | null; with_check: string | null;
+    }>(
+      "SELECT tablename, policyname, roles::text[] AS roles, cmd, qual, with_check FROM pg_policies " +
       "WHERE schemaname = 'bm' AND tablename = ANY($1::text[]) ORDER BY tablename, policyname",
       [queueTables]
     );
     expect(policies.rows.some((row) => row.roles.includes("public") || row.roles.includes("bm_worker"))).toBe(false);
     expect(policies.rows.map((row) => row.policyname).sort()).toEqual([
       "consumer_effects_app_read", "consumer_effects_executor_access",
+      // Migration 254 gives the closed customer archive reader tenant-filtered
+      // SELECT on all six queues, without granting worker table access.
+      "customer_export_reader", "customer_export_reader", "customer_export_reader",
+      "customer_export_reader", "customer_export_reader", "customer_export_reader",
       "first_business_bootstrap_outbox_owner_insert",
       "outbox_deliveries_app_access", "outbox_deliveries_executor_access",
       "outbox_events_app_access", "outbox_events_executor_read", "outbox_events_foundation_insert",
       "queue_executor_command_access", "queue_executor_command_access",
       "queue_executor_command_access"
     ].sort());
+    expect(policies.rows.filter((row) => row.policyname === "customer_export_reader")).toEqual(
+      queueTables.map((tablename) => ({
+        tablename, policyname: "customer_export_reader", roles: ["bm_bootstrap_owner"], cmd: "SELECT",
+        qual: "(tenant_id = (NULLIF(current_setting('app.customer_export_tenant'::text, true), ''::text))::uuid)",
+        with_check: null
+      }))
+    );
 
     const tableAcl = await inspectorPool.query<{
       relname: string; select_allowed: boolean; insert_allowed: boolean;
@@ -690,6 +703,7 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "FROM pg_proc AS procedure JOIN pg_namespace AS namespace ON namespace.oid = procedure.pronamespace " +
       "JOIN pg_roles AS owner ON owner.oid = procedure.proowner " +
       "WHERE namespace.nspname = 'bm' AND (procedure.proname LIKE 'queue_%' " +
+      "OR procedure.proname IN ('customer_export_chunk','customer_export_claim','customer_export_fail','customer_export_file_page','customer_export_finish','customer_export_heartbeat','customer_export_snapshot') " +
       "OR procedure.proname IN ('accountant_cash','accountant_fuel','accountant_lottery','accountant_pay','accountant_payouts','accountant_sales','accountant_summary','month_copy_claim','month_copy_derive','month_copy_save','accountant_mail_claim','accountant_mail_final','accountant_mail_recheck','accountant_mail_settle','calendar_autocopy','cash_weekend_autoconvert','delivery_channels_report','doc_fuel_due','doc_fuel_save','fuel_invoice_read_claim','fuel_invoice_read_fail','fuel_invoice_read_settle','guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job','pos_read_claim','pos_read_fail','pos_read_settle','qb_entry_saved','qb_send_end','qb_tokens_saved','qb_worker_due','qb_worker_month','qb_worker_send_plan'," +
       "'notification_dispatch_claim','notification_dispatch_healthy','notification_dispatch_settle','notification_process_event','notification_schedule_pos_reminders','notification_schedule_void'," +
       "'reporting_claim','reporting_schedule','reporting_settle','work_clock_autostop','worker_unresolved_failures')) ORDER BY procedure.proname"
@@ -703,6 +717,9 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       // Cash reconciliation: weekend money joins PNC on Monday at 9 PM (owner, 16 Nov 2026).
       "calendar_autocopy",
       "cash_weekend_autoconvert",
+      // Complete customer archives use only these fixed-purpose worker commands (migration 254).
+      "customer_export_chunk", "customer_export_claim", "customer_export_fail", "customer_export_file_page",
+      "customer_export_finish", "customer_export_heartbeat", "customer_export_snapshot",
       // The worker says which delivery channels it can send (owner, 23 Nov 2026; Codex NTF-04).
       "delivery_channels_report",
       // Documents: the monthly fuel reconciliation (owner, 16 Nov 2026).
@@ -732,10 +749,15 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       // Readiness reads the jobs still failed (post-#252 audit CP16, migration 229).
       "worker_unresolved_failures"
     ]);
+    const archiveWorkerRoutines = new Set([
+      "customer_export_chunk", "customer_export_claim", "customer_export_fail", "customer_export_file_page",
+      "customer_export_finish", "customer_export_heartbeat", "customer_export_snapshot"
+    ]);
     for (const routine of routines.rows) {
       expect(routine).toMatchObject({
         prosecdef: true, proconfig: ["search_path=pg_catalog"],
-        owner: "bm_queue_executor", public_execute: false
+        owner: archiveWorkerRoutines.has(routine.proname) ? "bm_bootstrap_owner" : "bm_queue_executor",
+        public_execute: false
       });
       expect(routine.worker_execute).toBe(routine.proname !== "queue_worker_principal");
       expect(routine.arguments).not.toMatch(/tenant|service|consumer|handler|regclass|\bname\b|schema|table/iu);

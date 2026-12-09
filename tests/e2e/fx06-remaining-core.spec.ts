@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
-import * as db from '../../packages/database/dist/index.js';
+import * as db from '@bm/database';
 import { pncFixture } from '../support/pnc-ingestion-fixture';
-import { configureEbt, getCalendarPattern, readEbtDay, setCalendarPattern } from '../../packages/database/dist/index.js';
+import { configureEbt, getCalendarPattern, readEbtDay, setCalendarPattern } from '@bm/database';
 import { actorContext, createHttpTenant, inspectionPool, withInspectionTenant, mutationHeaders, runtimePool } from './bm013-http-helpers';
 
 test.use({ actionTimeout: 15_000 });

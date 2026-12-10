@@ -22,8 +22,8 @@
     "staging_repair_pr311": "9b2b1a3ada78731273d8ba04639917c8ab8e613c",
     "staging_repair_tree": "f57b8426cd52218d8adb616b162f7bf08a4e5088",
     "pr311_merge": "64268c96db681764221e31ed615b1553db5443e0",
-    "telnyx_sms_pr312": "54337381e2b4c6268cbf77292a25ec6149617dad",
-    "telnyx_sms_tree": "9cdf792afa72a8f26d620b97d5a8bc63c3684bb4"
+    "telnyx_sms_pr312": "771e28a388ab40e16d0452eed4b1bc9f7acbb052",
+    "telnyx_sms_tree": "6549e18cadf0c136768c0de133d1ccf16c9f70b8"
   },
   "checks": {
     "pr309_push": 48244858890,
@@ -142,9 +142,9 @@
       "conclusion": "success"
     },
     "pr312": {
-      "source": "54337381e2b4c6268cbf77292a25ec6149617dad",
-      "tree": "9cdf792afa72a8f26d620b97d5a8bc63c3684bb4",
-      "unit_passed": 1482,
+      "source": "771e28a388ab40e16d0452eed4b1bc9f7acbb052",
+      "tree": "6549e18cadf0c136768c0de133d1ccf16c9f70b8",
+      "unit_passed": 1484,
       "focused_postgres_passed": 59,
       "full_postgres_passed": 1597,
       "full_postgres_failures": "1 exact worker inventory corrected and retested;3 absent local OCR runtime",
@@ -154,13 +154,13 @@
       "contracts": "passed434/19/212/59",
       "build": "passed",
       "push": {
-        "run": 48489093153,
-        "status": "in_progress"
+        "status": "pending_on_revised_head"
       },
       "pull_request": {
-        "run": 48489127131,
-        "status": "in_progress"
-      }
+        "status": "pending_on_revised_head"
+      },
+      "startup_focused_passed": 62,
+      "first_ci_failure": "Pre-build config imported unbuilt integrations. Fixed by keeping runtime imports in config limited to Node; isolated source-only startup and equivalent web/worker gate regressions passed."
     }
   },
   "queue": [],
@@ -176,7 +176,7 @@
     "live_billing_authorized": false,
     "purchases_authorized": false,
     "customer_messages_authorized": false,
-    "read_only_reviewer_exception": "User explicitly authorized one read-only reviewer, completed and inactive; no writer overlap, no further agents.",
+    "read_only_reviewer_exception": "User explicitly authorized one read-only reviewer for PR312 after concrete candidate publication; no source writer may overlap this review. All other no_subagents restrictions remain.",
     "sms_implementation_authorized": true
   },
   "history": [
@@ -388,6 +388,12 @@
       "source": "54337381e2b4c6268cbf77292a25ec6149617dad",
       "tree": "9cdf792afa72a8f26d620b97d5a8bc63c3684bb4",
       "evidence": "35-file exact local/remote tree;1482 unit tests,lint,type/build/contracts passed;59 focused PostgreSQL tests passed. Browser blocked locally before pages. Hosted push/PR CI in progress; independent reviewer exception requested, not assumed."
+    },
+    {
+      "event": "owner_authorized_PR312_read_only_review",
+      "source": "771e28a388ab40e16d0452eed4b1bc9f7acbb052",
+      "tree": "6549e18cadf0c136768c0de133d1ccf16c9f70b8",
+      "evidence": "User: Allow one read-only reviewer for PR312. Startup fix published and1484 unit tests green; all source edits complete before reviewer launch."
     }
   ],
   "next_dependency_gate": "Hosted quality/browser checks and independent PR312 acceptance. Live activation separately blocked on AMI formation/EIN, provider registration and owner-approved allowlisted staging send.",
@@ -420,11 +426,11 @@
     "status": "completed"
   },
   "review": {
-    "status": "pending",
-    "source": "54337381e2b4c6268cbf77292a25ec6149617dad",
-    "tree": "9cdf792afa72a8f26d620b97d5a8bc63c3684bb4",
+    "status": "authorized_read_only_pending_launch",
+    "source": "771e28a388ab40e16d0452eed4b1bc9f7acbb052",
+    "tree": "6549e18cadf0c136768c0de133d1ccf16c9f70b8",
     "pr": 312,
-    "evidence": "One additional read-only reviewer permission requested after concrete PR publication. Existing no_subagents rule remains. No reviewer launched; no merge authorized without current-head independent acceptance and green required checks."
+    "evidence": "User explicitly allowed one read-only reviewer for PR312. Source edits and local processes complete; one reviewer may run now. No other agents, no writer overlap."
   },
   "live_rehearsal": {
     "release": "2224c45804ff7c0771abb5e913bf0bcdd1572d31",
@@ -461,8 +467,8 @@
     "branch": "codex/telnyx-license-sms-20261210",
     "worktree": "/workspace/scratch/90fea9107891/telnyx-sms",
     "pr": 312,
-    "source": "54337381e2b4c6268cbf77292a25ec6149617dad",
-    "tree": "9cdf792afa72a8f26d620b97d5a8bc63c3684bb4",
+    "source": "771e28a388ab40e16d0452eed4b1bc9f7acbb052",
+    "tree": "6549e18cadf0c136768c0de133d1ccf16c9f70b8",
     "sms_enabled": false,
     "operator": "AMI Tech Solutions formation in progress",
     "support_email": "syn2velis@gmail.com",

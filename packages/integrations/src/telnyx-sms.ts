@@ -100,7 +100,7 @@ export function verifyTelnyxWebhook(raw: string, signature: string | null, times
 export type TelnyxSmsEvent = {
   readonly eventId: string; readonly messageId: string; readonly occurredAt: string;
   readonly profileId: string; readonly from: string; readonly to: string;
-  readonly kind: 'status'; readonly status: 'sent' | 'delivered' | 'delivery_failed'; readonly errorCode: string | null;
+  readonly kind: 'status'; readonly callbackUrl: string | null; readonly status: 'sent' | 'delivered' | 'delivery_failed'; readonly errorCode: string | null;
 } | {
   readonly eventId: string; readonly messageId: string; readonly occurredAt: string;
   readonly profileId: string; readonly from: string; readonly to: string;
@@ -126,5 +126,5 @@ export function parseTelnyxSmsEvent(body: unknown): TelnyxSmsEvent | null {
   if (data.event_type === 'message.sent' && status !== 'sent') return null;
   const first = Array.isArray(p.errors) && object(p.errors[0]) ? p.errors[0] : null;
   const errorCode = first && /^(?:[0-9]{1,8})$/u.test(String(first.code)) ? String(first.code) : null;
-  return { ...base, kind: 'status', status, errorCode };
+  return { ...base, kind: 'status', callbackUrl: typeof p.webhook_url === 'string' && p.webhook_url.length <= 2048 ? p.webhook_url : null, status, errorCode };
 }

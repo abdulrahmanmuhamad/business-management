@@ -103,10 +103,19 @@ export async function telnyxWebhook(request: Request) {
   let body: unknown; try { body = JSON.parse(raw); } catch { return failure(400, 'Invalid callback.'); }
   const event = parseTelnyxSmsEvent(body);
   if (!event || event.profileId !== profile || (event.kind === 'status' ? event.from : event.to) !== from) return reply({ received: true });
-  const query = new URL(request.url).searchParams;
-  const deliveryId = event.kind === 'status' ? uuidString(query.get('delivery_id')) : null;
-  if (event.kind === 'status' && new URL(request.url).pathname.endsWith('/verification')) return reply({ received: true });
-  if (event.kind === 'status' && !deliveryId) return failure(400, 'Invalid callback correlation.');
+  let deliveryId: string | null = null;
+  if (event.kind === 'status') {
+    // Telnyx signs the payload's original per-message webhook_url together with its
+    // provider message ID. Bind through that authenticated URL, never the request query alone.
+    const actual = new URL(request.url), expectedOrigin = process.env.APP_ORIGIN ?? process.env.BETTER_AUTH_URL;
+    let signed: URL;
+    try { signed = new URL(event.callbackUrl ?? ''); } catch { return failure(400, 'Invalid callback correlation.'); }
+    deliveryId = uuidString(signed.searchParams.get('delivery_id'));
+    if (!expectedOrigin || signed.origin !== expectedOrigin || signed.protocol !== 'https:' || signed.username || signed.password || signed.hash
+      || signed.pathname !== actual.pathname || signed.searchParams.size !== 1 || actual.searchParams.size !== 1
+      || !deliveryId || actual.searchParams.get('delivery_id') !== deliveryId) return failure(400, 'Invalid callback correlation.');
+    if (actual.pathname.endsWith('/verification')) return reply({ received: true });
+  }
   try {
     await receiveLicenseSmsEvent(policyPool(), { ...event, deliveryId, status: event.kind === 'status' ? event.status : null, errorCode: event.kind === 'status' ? event.errorCode : null });
     return reply({ received: true });

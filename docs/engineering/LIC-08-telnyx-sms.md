@@ -67,7 +67,7 @@ planned program and explain its pending status without rewriting the existing ap
 
 ## Deployment and rollback
 
-Do not merge until independent current-head acceptance and required CI are green. Apply 260
+Do not merge until independent current-head acceptance and required CI are green. Apply 260 and 261
 before web/worker deployment. Leave all SMS enable/approval flags false until the operator
 completes formation, registration and profile configuration, then separately authorizes an
 allowlisted staging send. Configure Telnyx inbound webhook, STOP/HELP automatic responses,
@@ -76,3 +76,23 @@ and US-only destination countries; +1 syntax alone is not a country check.
 Disable SMS on both processes to roll back delivery, retaining credentials for signed STOP and
 status callbacks. Keep migration and all consent/delivery history. Existing email/app channels
 continue independently. A late opt-out cannot recall a provider submission already in flight.
+
+## Independent review corrections
+
+The sole user-authorized reviewer requested current-context checks after waiting database
+operations and authenticated callback correlation. Migration 261 preserves migration 260
+and refreshes the original tenant/actor/membership after contact/license row waits and
+before return. License settings also refresh retained-source authority. Normal waiting
+commands now cancel when the session expires, management access changes or the user switches
+business. Ownership confirmation cannot record consent under a stale session.
+
+Outbound status correlation now comes from Telnyx's original per-message `webhook_url`
+inside the Ed25519-signed payload, alongside the provider ID. The handler matches that
+signed URL's origin/path/delivery ID to the actual callback before the first association.
+Unsigned query parameters alone cannot establish that association. The provider's documented
+signed payload includes this URL; a live allowlisted registration rehearsal must confirm it.
+
+After these corrections, the SMS, original license and queue-capability suites passed
+all 78 real PostgreSQL tests. The targeted signed-callback/adapter tests passed15 cases;
+full type checks and the unchanged API contract derivation passed. Independent acceptance
+and final-source hosted browser evidence remain required.

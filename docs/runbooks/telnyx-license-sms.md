@@ -85,11 +85,13 @@ Outgoing reminders carry a per-attempt `delivery_id` URL query; verification cod
 `/api/v1/webhooks/telnyx/verification`. Both verify the raw Ed25519 signature and timestamp
 before parsing. Keyword handling is delegated to the provider; do not enable the keywords
 flag until the configured replies have been reviewed. Ensure the reverse proxy preserves
-raw bodies, signature headers and correlation query parameters.
+raw bodies, signature headers and correlation query parameters. The callback handler requires the original per-message
+`webhook_url` inside the signed outbound payload and matches its delivery ID to the
+request address before accepting an initial provider-message association.
 
 ## Database, delivery and rollback
 
-Apply migration 260 using the migration principal before releasing web/worker together.
+Apply migrations 260 and 261 using the migration principal before releasing web/worker together.
 All new tenant tables force RLS; the app/worker receive function execution only. Per-license
 SMS selections use an independent revision and the current license version. Current role,
 source access, cycle, selected membership, verified phone version and consent are checked
@@ -107,7 +109,7 @@ failures. Email/app channels retain their existing independent delivery behavior
 As with any external send, an opt-out arriving after the final authorization and during the
 network request cannot recall a submitted message. Provider STOP blocking is a second layer.
 Disable `LICENSE_SMS_ENABLED` on both services for rollback; continue accepting signed STOP
-and delivery callbacks. Keep migration 260 and delivery/consent history; never drop or rewrite
+and delivery callbacks. Keep migrations 260/261 and delivery/consent history; never drop or rewrite
 those tables to roll back the application.
 
 ## Sources checked 10 December 2026

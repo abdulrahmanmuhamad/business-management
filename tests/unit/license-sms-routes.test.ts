@@ -56,7 +56,7 @@ function callback(body: string, signature?: string) {
   const ts = String(Math.floor(Date.now() / 1000));
   return new Request(`${origin}/api/v1/webhooks/telnyx?delivery_id=${delivery}`, { method: 'POST', headers: { 'telnyx-timestamp': ts, 'telnyx-signature-ed25519': signature ?? sign(null, Buffer.from(`${ts}|${body}`), pair.privateKey).toString('base64') }, body });
 }
-function event() { return { data: { id: randomUUID(), event_type: 'message.finalized', occurred_at: new Date().toISOString(), payload: { id: randomUUID(), messaging_profile_id: profile, direction: 'outbound', type: 'SMS', from: { phone_number: '+12025550101' }, to: [{ phone_number: '+12025550102', status: 'delivery_failed' }], errors: [{ code: '40010', detail: 'private provider text' }], text: 'private license text' } } }; }
+function event() { return { data: { id: randomUUID(), event_type: 'message.finalized', occurred_at: new Date().toISOString(), payload: { id: randomUUID(), messaging_profile_id: profile, direction: 'outbound', type: 'SMS', webhook_url: `${origin}/api/v1/webhooks/telnyx?delivery_id=${delivery}`, from: { phone_number: '+12025550101' }, to: [{ phone_number: '+12025550102', status: 'delivery_failed' }], errors: [{ code: '40010', detail: 'private provider text' }], text: 'private license text' } } }; }
 it('accepts only signed, bounded callbacks with exact profile/sender and minimal correlated delivery facts', async () => {
   enable(); const body = JSON.stringify(event());
   expect((await telnyxWebhook(callback(body, 'bad'))).status).toBe(401); expect(calls.callback).not.toHaveBeenCalled();
@@ -64,4 +64,14 @@ it('accepts only signed, bounded callbacks with exact profile/sender and minimal
   const other = event(); other.data.payload.messaging_profile_id = randomUUID(); expect((await telnyxWebhook(callback(JSON.stringify(other)))).status).toBe(200); expect(calls.callback).not.toHaveBeenCalled();
   expect((await telnyxWebhook(callback(body))).status).toBe(200); const parsed = calls.callback.mock.calls[0]?.[1]; expect(parsed).toMatchObject({ kind: 'status', deliveryId: delivery, status: 'delivery_failed', errorCode: '40010' }); expect(JSON.stringify(parsed)).not.toMatch(/private/);
   calls.callback.mockRejectedValue(Error('private diagnostic')); const unavailable = await telnyxWebhook(callback(body)); expect(unavailable.status).toBe(503); expect(await unavailable.text()).not.toContain('private diagnostic');
+});
+
+it('requires the authenticated per-message callback address before associating a delivery', async () => {
+  enable(); const valid = event(), body = JSON.stringify(valid);
+  const redirected = callback(body); const changed = new URL(redirected.url); changed.searchParams.set('delivery_id', randomUUID());
+  expect((await telnyxWebhook(new Request(changed, redirected))).status).toBe(400); expect(calls.callback).not.toHaveBeenCalled();
+  const missing = event(); missing.data.payload.webhook_url = '';
+  expect((await telnyxWebhook(callback(JSON.stringify(missing)))).status).toBe(400); expect(calls.callback).not.toHaveBeenCalled();
+  const foreign = event(); foreign.data.payload.webhook_url = `https://other.example.invalid/api/v1/webhooks/telnyx?delivery_id=${delivery}`;
+  expect((await telnyxWebhook(callback(JSON.stringify(foreign)))).status).toBe(400); expect(calls.callback).not.toHaveBeenCalled();
 });

@@ -145,3 +145,72 @@ it('rechecks current location authority and suppresses an old reminder cycle aft
   await saveLicense(pool, { sessionId: owner, locationId: location, licenseId: current.id, expectedVersion: current.version, documentId: null, fields: { ...fields, expiry_date: '2031-12-31' }, reminders: [{ days_before: 1, time: '09:00' }], recipients: [], confirm: true, renewal: true, key: randomUUID() });
   expect(await authorizeLicenseSms(worker, second.id, second.token)).toMatchObject({ status: 'suppressed' });
 });
+
+// These are isolated transaction-consistency fixtures. Normal queued commands
+// must cancel if their signed-in context changes while waiting for their row.
+async function guardedWrite(kind: 'contact' | 'license', id: string, sql: string, args: readonly unknown[], changeContext: (c: PoolClient) => Promise<unknown>) {
+  const holder = await admin.connect(), writer = await pool.connect();
+  let waiting: Promise<{ error: unknown; result: unknown }> | undefined;
+  try {
+    await holder.query('BEGIN; SET LOCAL ROLE bm_queue_executor');
+    await holder.query(kind === 'contact' ? 'SELECT membership_id FROM bm.license_sms_contacts WHERE tenant_id=$1 AND membership_id=$2 FOR UPDATE' : 'SELECT id FROM bm.location_licenses WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [tenant, id]);
+    await writer.query('BEGIN; SET LOCAL ROLE bm_app');
+    const pid = (await writer.query<{ pid: number }>('SELECT pg_backend_pid() pid')).rows[0]?.pid;
+    if (!pid) throw Error('Missing transaction identity');
+    waiting = writer.query(sql, [...args]).then(result => ({ error: null, result }), (error: unknown) => ({ error, result: null }));
+    let observed = false;
+    for (let i = 0; i < 500; i++) {
+      const row = (await admin.query<{ blocked: boolean }>('SELECT cardinality(pg_blocking_pids($1))>0 blocked', [pid])).rows[0];
+      if (row?.blocked) { observed = true; break; }
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+    expect(observed).toBe(true); await changeContext(holder); await holder.query('COMMIT');
+    const outcome = await waiting; expect(outcome.error).toMatchObject({ code: 'BM404' });
+  } finally {
+    await holder.query('ROLLBACK').catch(() => undefined);
+    await waiting; await writer.query('ROLLBACK').catch(() => undefined); holder.release(); writer.release();
+  }
+}
+it('cancels waiting contact changes after session expiry without changing phone or consent', async () => {
+  for (const action of ['request', 'confirm', 'disable'] as const) {
+    await enroll();
+    const challenge = randomUUID();
+    if (action === 'confirm') {
+      await fixture(c => c.query('UPDATE bm.license_sms_contacts SET requested_at=NULL,request_count=0 WHERE tenant_id=$1 AND membership_id=$2', [tenant, ownerId]));
+      await requestLicenseSmsPhone(pool, owner, number, challenge, 'a'.repeat(64));
+    }
+    const before = await fixture(async c => (await c.query('SELECT version,phone,verified_at,consented_at,challenge_id FROM bm.license_sms_contacts WHERE tenant_id=$1 AND membership_id=$2', [tenant, ownerId])).rows[0]);
+    const sql = action === 'request' ? 'SELECT bm.license_sms_request($1,$2,$3,$4)' : action === 'confirm' ? 'SELECT bm.license_sms_confirm($1,$2,$3)' : 'SELECT bm.license_sms_disable($1)';
+    const args = action === 'request' ? [owner, number, randomUUID(), 'b'.repeat(64)] : action === 'confirm' ? [owner, challenge, 'a'.repeat(64)] : [owner];
+    try {
+      await guardedWrite('contact', ownerId, sql, args, async c => { await c.query('RESET ROLE'); await c.query("UPDATE bm_auth.sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [owner]); });
+    } finally { await pool.query("UPDATE bm_auth.sessions SET expires_at=clock_timestamp()+interval '4 hours' WHERE id=$1", [owner]); }
+    const after = await fixture(async c => (await c.query('SELECT version,phone,verified_at,consented_at,challenge_id FROM bm.license_sms_contacts WHERE tenant_id=$1 AND membership_id=$2', [tenant, ownerId])).rows[0]);
+    expect(after).toEqual(before);
+  }
+});
+it('cancels waiting settings reads and writes after management access changes', async () => {
+  await enroll(); const l = await license();
+  for (const write of [false, true]) {
+    await fixture(c => c.query("UPDATE bm.employee_location_assignments SET status='active' WHERE tenant_id=$1 AND employee_membership_id=$2", [tenant, managerId]));
+    const before = await licenseSmsSettings(pool, { sessionId: owner, locationId: location, licenseId: l.id });
+    try {
+      await guardedWrite('license', l.id, 'SELECT bm.license_sms_settings($1,$2,$3,$4,$5::jsonb,$6)', [manager, location, l.id, write ? before.version : null, write ? '[]' : null, write ? before.revision : null],
+        c => c.query("UPDATE bm.employee_location_assignments SET status='inactive' WHERE tenant_id=$1 AND employee_membership_id=$2", [tenant, managerId]));
+      const after = await licenseSmsSettings(pool, { sessionId: owner, locationId: location, licenseId: l.id });
+      expect(after).toMatchObject({ version: before.version, revision: before.revision, deliveries: before.deliveries });
+      expect(after.recipients.filter(p => p.selected)).toEqual(before.recipients.filter(p => p.selected));
+      expect(after.recipients.some(p => p.membership_id === managerId)).toBe(false);
+    } finally { await fixture(c => c.query("UPDATE bm.employee_location_assignments SET status='active' WHERE tenant_id=$1 AND employee_membership_id=$2", [tenant, managerId])); }
+  }
+});
+it('keeps a waiting contact command bound to its original business', async () => {
+  await enroll(); const other = randomUUID();
+  await withTenantTransaction(pool, other, c => c.query("INSERT INTO bm.tenants(id,name) VALUES($1,'Synthetic alternate SMS business')", [other]));
+  await provisionTenantPrimaryOwner(pool, other, ownerUser);
+  const before = await licenseSmsContact(pool, owner);
+  try {
+    await guardedWrite('contact', ownerId, 'SELECT bm.license_sms_disable($1)', [owner], async c => { await c.query('RESET ROLE'); await c.query('UPDATE bm_auth.sessions SET selected_tenant_id=$1 WHERE id=$2', [other, owner]); });
+  } finally { await pool.query('UPDATE bm_auth.sessions SET selected_tenant_id=$1 WHERE id=$2', [tenant, owner]); }
+  expect(await licenseSmsContact(pool, owner)).toEqual(before);
+});

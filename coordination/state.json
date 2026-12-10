@@ -4,15 +4,16 @@
   "issue": 310,
   "scope": "Implement Telnyx license reminder SMS and registration packet; keep delivery disabled until separately approved provider setup. No purchases, production or new features.",
   "owner": {
-    "status": "active",
-    "token": "gas-station-sms-telnyx-20261210-90fea9107891",
-    "session": "foreground Telnyx SMS implementation",
-    "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
+    "status": "surrendered",
+    "token": null,
+    "session": null,
+    "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d",
+    "last_token": "gas-station-sms-telnyx-20261210-90fea9107891"
   },
-  "active_task": "Implement Telnyx license reminder SMS, consent, opt-out, delivery tracking and registration packet; no paid actions or real sends until provider approval.",
-  "phase": "telnyx_candidate_hosted_ci_and_independent_review",
+  "active_task": "LIC-08 engineering merged and reviewed; await owner provider setup, no new feature.",
+  "phase": "telnyx_sms_engineering_merged_provider_setup_pending",
   "source": {
-    "main": "64268c96db681764221e31ed615b1553db5443e0",
+    "main": "f04dd45ca0fe53f66569e19cb1dce1a1cce30829",
     "pr309": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
     "pr301": "63454a62ca37bacda1a793bb9d3a06536eaa4d14",
     "pr309_tree": "d5b26facaa2198f213c5f348d7c5206e57d5f059",
@@ -23,7 +24,8 @@
     "staging_repair_tree": "f57b8426cd52218d8adb616b162f7bf08a4e5088",
     "pr311_merge": "64268c96db681764221e31ed615b1553db5443e0",
     "telnyx_sms_pr312": "c3f8d2f190f52d180b22ca0f71932e8f1c0b9928",
-    "telnyx_sms_tree": "028c31a3c72b93103d137f5607f5aeb616ec07c3"
+    "telnyx_sms_tree": "028c31a3c72b93103d137f5607f5aeb616ec07c3",
+    "telnyx_sms_merge": "f04dd45ca0fe53f66569e19cb1dce1a1cce30829"
   },
   "checks": {
     "pr309_push": 48244858890,
@@ -149,43 +151,49 @@
       "full_postgres_passed": 1606,
       "full_postgres_failures": null,
       "local_browser": "blocked at Chrome socket() before pages; no browser pass claimed",
-      "lint": "Changed Pay browser fixture passed",
-      "typecheck": "repair-tests passed",
-      "contracts": "passed434/19/212/59",
-      "build": "passed",
+      "lint": "hosted passed",
+      "typecheck": "hosted passed",
+      "contracts": "hosted passed:434operations/19bindings/212schemaexamples/59semanticcases",
+      "build": "hosted passed",
       "push": {
-        "workflow_runs": [
+        "run": 48506288770,
+        "status": "completed",
+        "conclusion": "success",
+        "jobs": [
           {
-            "id": 48506288770,
-            "name": "BM quality",
-            "status": "in_progress",
-            "conclusion": null,
-            "run_number": 1100,
-            "jobs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48506288770/jobs",
-            "logs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48506288770/logs",
-            "workflow_id": 355696853
+            "id": 149012910557,
+            "name": "Full repository validation",
+            "conclusion": "success"
+          },
+          {
+            "id": 149030266359,
+            "name": "BM required quality gate",
+            "conclusion": "success"
           }
         ]
       },
       "pull_request": {
-        "workflow_runs": [
+        "run": 48506296260,
+        "status": "completed",
+        "conclusion": "success",
+        "jobs": [
           {
-            "id": 48506296260,
-            "name": "BM quality",
-            "status": "in_progress",
-            "conclusion": null,
-            "run_number": 1101,
-            "jobs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48506296260/jobs",
-            "logs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48506296260/logs",
-            "workflow_id": 355696853
+            "id": 149012933620,
+            "name": "Full repository validation",
+            "conclusion": "success"
+          },
+          {
+            "id": 149029967971,
+            "name": "BM required quality gate",
+            "conclusion": "success"
           }
         ]
       },
       "startup_focused_passed": 62,
       "first_ci_failure": "Pre-build config imported unbuilt integrations. Fixed by keeping runtime imports in config limited to Node; isolated source-only startup and equivalent web/worker gate regressions passed.",
       "review_corrections": "Append-only migration261 current-context refresh after waits; signed-payload callback URL binds first provider association;78 realDB and1485 unit checks passed.",
-      "unit_source": "043674fcded8161d0d7cf6e6cb10a6ef126f8171",
-      "full_postgres_source": "043674fcded8161d0d7cf6e6cb10a6ef126f8171",
+      "unit_source": "c3f8d2f190f52d180b22ca0f71932e8f1c0b9928",
+      "full_postgres_source": "c3f8d2f190f52d180b22ca0f71932e8f1c0b9928",
       "previous_browser": {
         "source": "043674fcded8161d0d7cf6e6cb10a6ef126f8171",
         "passed": 413,
@@ -198,7 +206,20 @@
         "pr_run": 48500738458
       },
       "focused_unit_passed": 7,
-      "focused_unit_source": "043674fcded8161d0d7cf6e6cb10a6ef126f8171"
+      "focused_unit_source": "043674fcded8161d0d7cf6e6cb10a6ef126f8171",
+      "browser_passed": 414,
+      "browser_failed": 0,
+      "browser_skipped": 2,
+      "browser_source": "c3f8d2f190f52d180b22ca0f71932e8f1c0b9928",
+      "tracked_drift": "passed"
+    },
+    "pr312_merged_main": {
+      "run": 48511487071,
+      "head": "f04dd45ca0fe53f66569e19cb1dce1a1cce30829",
+      "tree": "028c31a3c72b93103d137f5607f5aeb616ec07c3",
+      "status": "in_progress",
+      "conclusion": null,
+      "evidence": "GitHub automatic post-merge push run started; not claimed green. Merged Git tree exactly equals accepted, twice-hosted-validated candidate."
     }
   },
   "queue": [],
@@ -456,9 +477,24 @@
       "source": "c3f8d2f190f52d180b22ca0f71932e8f1c0b9928",
       "tree": "028c31a3c72b93103d137f5607f5aeb616ec07c3",
       "evidence": "Both043 runs passed1487 unit/1606DB and SMS browser cases;413browserpassed,1Payfailed,2skipped. SHAverifiedtrace records unfinished confirmation during interceptor removal. Test now awaits200 confirmation before unroute; all assertions kept. Lint/types and sole approved reviewer acceptance passed. Newpush48506288770/PR48506296260 running."
+    },
+    {
+      "event": "PR312_reviewed_and_green_merge",
+      "source": "c3f8d2f190f52d180b22ca0f71932e8f1c0b9928",
+      "tree": "028c31a3c72b93103d137f5607f5aeb616ec07c3",
+      "merge": "f04dd45ca0fe53f66569e19cb1dce1a1cce30829",
+      "push": 48506288770,
+      "pull_request": 48506296260,
+      "evidence": "Both required gates green;1487unit/1606DB/414browserpassed,2skipped. Pay and SMS cases pass. Verified main exact tree. Main post-merge run48511487071 started, pending."
+    },
+    {
+      "event": "foreground_positive_surrender",
+      "token": "gas-station-sms-telnyx-20261210-90fea9107891",
+      "parent": "3fd65d8c7c7efae73385fdad4ce8a7f3aa436e2c",
+      "evidence": "Authorized LIC-08 engineering complete and merged. All mutation calls reconciled; no local writer/reviewer/test/browser process or uncertain external effect in flight. Automatic main CI has a known recorded run and remains pending; no staging SMS activation or live delivery claimed. Automation remains paused; no new feature. No engineering after surrender."
     }
   ],
-  "next_dependency_gate": "Same-source hosted runs and sole approved reviewer acceptance before merge; SMS disabled.",
+  "next_dependency_gate": "Owner finishes AMI formation/EIN and Telnyx brand/campaign approval, then private provider/profile configuration and separately authorized allowlisted staging delivery/STOP/link verification. No new feature or dispatcher continuation.",
   "continuation": {
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d",
     "source_worktree": "/workspace/scratch/90fea9107891/pr301-compose",
@@ -493,7 +529,7 @@
     "source": "c3f8d2f190f52d180b22ca0f71932e8f1c0b9928",
     "tree": "028c31a3c72b93103d137f5607f5aeb616ec07c3",
     "pr": 312,
-    "evidence": "Same sole user-authorized reviewer continued acceptance of c3f8d2f tree028c. Test now waits for confirmed receipt completion before removing interception, preserves all financial/retained-typing assertions. No application change warranted by supplied evidence. Reviewer done, no tracked changes/processes. Hosted browser confirmation pending."
+    "evidence": "Sole authorized reviewer accepted exact c3f8d2f/tree028c. Both final-source hosted runs subsequently passed all1487unit/1606DB/414browser with2skipped plus required gates. No further reviewer or writer/test processes active."
   },
   "live_rehearsal": {
     "release": "2224c45804ff7c0771abb5e913bf0bcdd1572d31",
@@ -535,6 +571,9 @@
     "sms_enabled": false,
     "operator": "AMI Tech Solutions formation in progress",
     "support_email": "syn2velis@gmail.com",
-    "external_effects": "Candidate published only; no credentials, applications, paid actions or live messages. Existing continuation remains paused."
+    "external_effects": "PR312 merged only. No SMS deployment/activation, credentials, applications, paid actions, real messages or production changes. Existing finite license staging release remains64268c. Continuation remains paused.",
+    "merge": "f04dd45ca0fe53f66569e19cb1dce1a1cce30829",
+    "engineering_status": "merged_after_independent_acceptance_and_both_green_hosted_runs",
+    "real_delivery": "blocked_pending_provider_registration_not_verified"
   }
 }

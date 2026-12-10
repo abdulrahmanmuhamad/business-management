@@ -1,8 +1,10 @@
 import { isAbsolute } from "node:path";
+import type { TelnyxSmsConfig } from "@bm/integrations";
 
 export type WorkerConfig = {
   readonly port: number;
   readonly pollInterval: number;
+  readonly licenseSms?: TelnyxSmsConfig;
   readonly customerExportMaximumBytes?: bigint;
   readonly customerExportMinimumFreeBytes?: bigint;
 } & (
@@ -76,5 +78,28 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
  // Owner, 21 Nov 2026: QuickBooks tokens are encrypted with the web app's secret (given to the worker under its own name).
  const quickbooksSecret=env.QUICKBOOKS_KEY_SECRET?.trim()||undefined;
  if(quickbooksSecret!==undefined&&quickbooksSecret.length<16)throw Error('QUICKBOOKS_KEY_SECRET is too short.');
- return { ...common, ...exportLimits, enabled: true, databaseUrl,...(quickbooksSecret?{quickbooksSecret}:{}), privateObjectStorageRoot, ...(pncClaudeApiKey?{pncClaudeApiKey}:{}), ...(notificationEmail?{notificationEmail}:{}),...(licenseReminderEmail?{licenseReminderEmail}:{}),...(accountantMail?{accountantMail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
+ // This module is also executed by pre-build environment checks. Keep its runtime
+ // dependencies limited to Node built-ins; the SMS adapter is loaded only by runtime.ts.
+ // The web/worker equivalence test guards these shared deployment requirements.
+ for (const name of ['LICENSE_SMS_ENABLED', 'TELNYX_REGISTRATION_APPROVED']) {
+   if (env[name] !== undefined && !['true', 'false'].includes(env[name] ?? '')) throw Error('Invalid SMS delivery mode.');
+ }
+ let licenseSms: TelnyxSmsConfig = { enabled: false };
+ if (env.LICENSE_SMS_ENABLED === 'true') {
+   const allowedRecipients = env.LICENSE_SMS_ALLOWED_RECIPIENTS?.split(',').map(x => x.trim()).filter(Boolean);
+   const phone = (value: string | undefined) => /^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/u.test(value ?? '');
+   if (!['staging', 'production'].includes(env.BM_ENV ?? '') || env.TELNYX_REGISTRATION_APPROVED !== 'true'
+     || !/^https:\/\/[a-z0-9.-]+$/u.test(env.APP_ORIGIN ?? '') || !env.TELNYX_API_KEY?.trim()
+     || !phone(env.TELNYX_FROM_NUMBER) || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u.test(env.TELNYX_MESSAGING_PROFILE_ID ?? '')
+     || !/^[A-Za-z0-9+/]{43}=$/u.test(env.TELNYX_PUBLIC_KEY ?? '')
+     || env.TELNYX_KEYWORDS_CONFIGURED !== 'true' || !env.SMS_BUSINESS_LEGAL_NAME?.trim()
+     || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(env.SMS_SUPPORT_EMAIL ?? '')
+     || env.BM_ENV === 'staging' && !allowedRecipients?.length || allowedRecipients?.some(x => !phone(x))) {
+     throw Error('SMS requires approved registration, complete private server configuration and a staging recipient allowlist.');
+   }
+   licenseSms = { enabled: true, registrationApproved: true, apiKey: env.TELNYX_API_KEY,
+     from: env.TELNYX_FROM_NUMBER ?? '', messagingProfileId: env.TELNYX_MESSAGING_PROFILE_ID ?? '',
+     callbackUrl: `${env.APP_ORIGIN}/api/v1/webhooks/telnyx`, ...(allowedRecipients === undefined ? {} : { allowedRecipients }) };
+ }
+ return { ...common, ...exportLimits, ...(licenseSms.enabled ? { licenseSms } : {}), enabled: true, databaseUrl,...(quickbooksSecret?{quickbooksSecret}:{}), privateObjectStorageRoot, ...(pncClaudeApiKey?{pncClaudeApiKey}:{}), ...(notificationEmail?{notificationEmail}:{}),...(licenseReminderEmail?{licenseReminderEmail}:{}),...(accountantMail?{accountantMail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
 }

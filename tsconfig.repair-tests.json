@@ -72,6 +72,10 @@
     "tests/integration/resource-context-after-wait.test.ts",
     "tests/integration/unscheduled-cancellation-notes.test.ts",
     "tests/integration/licenses.test.ts",
-    "tests/integration/license-export-lock-order.test.ts"
+    "tests/integration/license-export-lock-order.test.ts",
+    "tests/unit/telnyx-sms.test.ts",
+    "tests/unit/license-sms-routes.test.ts",
+    "tests/integration/license-sms.test.ts",
+    "tests/e2e/license-sms.spec.ts"
   ]
 }

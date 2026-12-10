@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb");
+      .toBe("5b29be81a26cfa6741e2bbfc7883c525dff8b5d1a474488e85c4be984ba5ffb2");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -223,6 +223,31 @@ describe("controlled enrollment OpenAPI contract", () => {
       Reflect.deleteProperty(field.properties,'cancellation_notes');field.required=field.required.filter(name=>name!=='cancellation_notes');
       expect(after).toEqual(before);
     }
+    // LIC-08 adds only eight explicit operations and one response schema.
+    // Pin the complete delta and preserve every earlier contract guard.
+    const smsDeltaBytes=readFileSync('docs/m0/contracts/license-sms-contract-delta.json');
+    expect(createHash('sha256').update(smsDeltaBytes).digest('hex')).toBe('34137a7284651d714948336809abb5a12b7cca44b7c502dc7e5db4859b13a94e');
+    const smsDelta=JSON.parse(smsDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;sms_operations:Record<string,string>;sms_schemas:Record<string,string>};
+    const smsParentBytes=execFileSync('git',['show',smsDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(smsParentBytes).digest('hex')).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
+    expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
+    const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreSmsBaseline(current:CommercialDocument):void{
+      expect(Object.keys(smsDelta.sms_operations).sort()).toEqual(["get /locations/{locationId}/licenses/{licenseId}/sms", "get /me/license-sms", "patch /me/license-sms", "post /me/license-sms/confirm", "post /me/license-sms/request", "post /webhooks/telnyx", "post /webhooks/telnyx/verification", "put /locations/{locationId}/licenses/{licenseId}/sms"]);
+      for(const[key,hash]of Object.entries(smsDelta.sms_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(smsParent.paths[path],key).toBeUndefined();
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing SMS operation');
+        expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(item,method);
+        if(Object.keys(item).length===0)Reflect.deleteProperty(current.paths,path);
+      }
+      expect(Object.keys(smsDelta.sms_schemas).sort()).toEqual(["CodeLicenseSmsSettings"]);
+      for(const[name,hash]of Object.entries(smsDelta.sms_schemas)){
+        expect(smsParent.components.schemas[name],name).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(current).toEqual(smsParent);
+    }
     // LIC-01 is exactly five operations/five schemas plus one notification
     // kind in two DTOs, layered on the already-reviewed workforce contract.
     const licenseDeltaBytes=readFileSync('docs/m0/contracts/license-contract-delta.json');
@@ -236,6 +261,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(licenseDelta.parent_file_sha256).toBe('bebff89572b98e209655e7a0728306aa5c60ed30b6acb3db1f663c840d1c2b7e');
     const licenseParent=JSON.parse(licenseParentBytes.toString('utf8')) as CommercialDocument;
     function restoreLicenseBaseline(current:CommercialDocument):void{
+      restoreSmsBaseline(current);
       expect(Object.keys(licenseDelta.license_operations).sort()).toEqual(["get /locations/{locationId}/licenses","get /locations/{locationId}/licenses/{licenseId}","get /locations/{locationId}/licenses/{licenseId}/documents/{documentId}/content","patch /locations/{locationId}/licenses/{licenseId}","post /locations/{locationId}/licenses"]);
       for(const[key,hash]of Object.entries(licenseDelta.license_operations)){
         const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { LicenseFields, LicenseRecord, LicenseReminder, LicenseRecipient } from '@bm/database';
 import { apiGet, apiSend, ApiRequestError, idempotencyKey } from '../../module-client-utils';
 import { KeptNotice, useKeptState } from '../../form-session';
+import { MyLicenseSms, LicenseSmsRecipients } from './license-sms';
 import { PdfPages } from '../pdf-pages';
 import '../../landing/landing.css';
 import '../documents.css';
@@ -64,6 +65,7 @@ export function LicensesPage({ locations, locationId, initialLicense }: { readon
     <div className="lc-actions"><a className="dc-btn dc-btn--outline" href={`/documents${locationId ? `?location=${locationId}` : ''}`}>‹ Documents</a>
       <button className="dc-btn dc-btn--outline" type="button" onClick={() => void load()}>Refresh</button></div>
     {notice && <p className="dc-ok" role="status">{notice}</p>}{problem && <p className="dc-error" role="alert">{problem}</p>}
+    <MyLicenseSms />
     <div className="lc-filters"><label>Search licenses<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
       <label>Status<select value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All statuses</option>{Object.entries(labels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label></div>
     {loading && <p role="status">Loading licenses…</p>}
@@ -225,6 +227,7 @@ function LicenseEditor({ location, record, renewal, people, timezone, onBack, on
           <button className="dc-btn dc-btn--outline" type="button" disabled={busy} onClick={() => void save(false)}>Save draft</button></div>}
       </form>
     </div>
+    {current?.confirmed && !editing && <LicenseSmsRecipients key={current.id} locationId={location.id} licenseId={current.id} />}
     {current && <section className="lc-history"><h2>History</h2><ul>{current.history.map(item => <li key={item.version}>Version {item.version} · {item.action} · {new Date(item.created_at).toLocaleString()}
       {item.document_id && <> · <a href={docUrl(location.id, current.id, item.document_id)}>Original document</a></>}</li>)}</ul>
       <h2>Reminder delivery history</h2>{current.deliveries.length === 0 ? <p>No reminders sent yet.</p> : <ul>{current.deliveries.map((item, index) => <li key={index}>{item.recipient_name} · {item.channel} · {item.days_before} days before expiration · {item.status} · {new Date(item.scheduled_at).toLocaleString()}</li>)}</ul>}</section>}

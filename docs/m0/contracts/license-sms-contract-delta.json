@@ -1,0 +1,17 @@
+{
+  "parent_blob": "64268c96db681764221e31ed615b1553db5443e0:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb",
+  "sms_operations": {
+    "get /me/license-sms": "4d6ffadf96f1f7f4b24e006fff47add21f2a2fc3f8d63c6a39a6675c7f411f9f",
+    "patch /me/license-sms": "961aec94bf909568b6b51d70f28c4c7cdf113b097df3e67e5d64f157f2dca544",
+    "post /me/license-sms/request": "c726b84905844f38451e0e138fb7f98084755db53465399da2e43e1dd894132e",
+    "post /me/license-sms/confirm": "a975befad8eaf07152c1bbef22b4276fef7d5cee3e911d84bd285af5ed93027f",
+    "get /locations/{locationId}/licenses/{licenseId}/sms": "a8417daf665951ab19007f268994f1d6725acd374a95e41d0714853ae6467d2a",
+    "put /locations/{locationId}/licenses/{licenseId}/sms": "9e8ce640d09ef1a76f1cae8c357bf7da4538a81a1921dd9f8e4275f06290f750",
+    "post /webhooks/telnyx": "2b5e91774f0ef2fab8e4e123f48635274286a75e7e944f0a332fb6ef751e6ea5",
+    "post /webhooks/telnyx/verification": "c3066d396775d576e8d48ae76550ea41557f5cbe5ae27d9311fc84b8a33a4aad"
+  },
+  "sms_schemas": {
+    "CodeLicenseSmsSettings": "58ac75e922da35a387437d0b15dae593bb553a3aa7548b16777b61d61ddd5cae"
+  }
+}

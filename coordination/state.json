@@ -4,13 +4,13 @@
   "issue": 310,
   "scope": "Fix remaining staging issues; verify license upload, Haiku extraction and email/app reminders end to end; stop before SMS or new features.",
   "owner": {
-    "status": "surrendered",
-    "token": "gas-station-310-final-cleanup-20261210-90fea9107891",
-    "session": "foreground staging/license completion; workspace:/workspace/scratch/90fea9107891",
+    "status": "active",
+    "token": "gas-station-sms-telnyx-20261210-90fea9107891",
+    "session": "foreground Telnyx SMS implementation",
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
-  "active_task": null,
-  "phase": "completed_license_staging_stage_stop_before_sms",
+  "active_task": "Implement Telnyx license reminder SMS, consent, opt-out, delivery tracking and registration packet; no paid actions or real sends until provider approval.",
+  "phase": "telnyx_sms_implementation",
   "source": {
     "main": "64268c96db681764221e31ed615b1553db5443e0",
     "pr309": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
@@ -153,7 +153,8 @@
     "live_billing_authorized": false,
     "purchases_authorized": false,
     "customer_messages_authorized": false,
-    "read_only_reviewer_exception": "User explicitly authorized one read-only reviewer, completed and inactive; no writer overlap, no further agents."
+    "read_only_reviewer_exception": "User explicitly authorized one read-only reviewer, completed and inactive; no writer overlap, no further agents.",
+    "sms_implementation_authorized": true
   },
   "history": [
     {
@@ -353,6 +354,10 @@
       "token": "gas-station-310-final-cleanup-20261210-90fea9107891",
       "parent": "6782d23d8a75d3f9d5d976bfed2098d254430082",
       "evidence": "Finite staging/license stage complete. Cleanup persisted, both live links verified, acceptance and issue/PR comments published. All calls complete; no source/test/browser mutation or uncertain effect in flight. Continuation confirmed paused. Stop before SMS and any new feature; no engineering after surrender."
+    },
+    {
+      "event": "owner_authorized_telnyx_sms",
+      "evidence": "User selected Telnyx and explicitly instructed go ahead and do this. Previous finite stage completed/surrendered. Live delivery blocked40010; no private credentials supplied; registration and paid actions remain owner tasks."
     }
   ],
   "next_dependency_gate": "None within this authorized stage. Stop; await a new owner instruction before SMS or any new feature.",

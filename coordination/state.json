@@ -10,9 +10,9 @@
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
   "active_task": "Fix remaining staging issues; verify license upload, Haiku extraction and email/app reminders end to end; stop before SMS or new features.",
-  "phase": "waiting_PR311_full_CI_with_live_rehearsal_preparation",
+  "phase": "waiting_PR311_merged_main_quality",
   "source": {
-    "main": "2224c45804ff7c0771abb5e913bf0bcdd1572d31",
+    "main": "64268c96db681764221e31ed615b1553db5443e0",
     "pr309": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
     "pr301": "63454a62ca37bacda1a793bb9d3a06536eaa4d14",
     "pr309_tree": "d5b26facaa2198f213c5f348d7c5206e57d5f059",
@@ -20,7 +20,8 @@
     "pr301_original": "af88d9bec602d7d356dd74343ac178ea742cb46c",
     "pr301_tree": "4bd47beebe5905d4301fbda1d471d79c6c2cddc5",
     "staging_repair_pr311": "9b2b1a3ada78731273d8ba04639917c8ab8e613c",
-    "staging_repair_tree": "f57b8426cd52218d8adb616b162f7bf08a4e5088"
+    "staging_repair_tree": "f57b8426cd52218d8adb616b162f7bf08a4e5088",
+    "pr311_merge": "64268c96db681764221e31ed615b1553db5443e0"
   },
   "checks": {
     "pr309_push": 48244858890,
@@ -116,11 +117,27 @@
     },
     "pr311_push": {
       "run": 48449944477,
-      "status": "in_progress"
+      "status": "completed",
+      "conclusion": "success",
+      "jobs": [
+        148823287839,
+        148838911023
+      ]
     },
     "pr311_pr": {
       "run": 48449949613,
-      "status": "in_progress"
+      "status": "completed",
+      "conclusion": "success",
+      "jobs": [
+        148823304505,
+        148836973359
+      ]
+    },
+    "pr311_merged_main": {
+      "run": 48454766124,
+      "head": "64268c96db681764221e31ed615b1553db5443e0",
+      "status": "in_progress",
+      "conclusion": null
     }
   },
   "queue": [
@@ -298,9 +315,26 @@
       "recovery_tests": 67,
       "focused_tests": 106,
       "evidence": "All local commands complete. Full hosted CI in progress. Staging owner login observed. Synthetic979-byte PDF fixture prepared for provider rehearsal; no real license/history overwritten."
+    },
+    {
+      "event": "PR311_merged_after_review_and_both_quality_runs",
+      "merge": "64268c96db681764221e31ed615b1553db5443e0",
+      "source": "9b2b1a3ada78731273d8ba04639917c8ab8e613c",
+      "tree": "f57b8426cd52218d8adb616b162f7bf08a4e5088",
+      "runs": [
+        48449944477,
+        48449949613
+      ],
+      "review": 6272532015,
+      "merged_main_run": 48454766124
+    },
+    {
+      "event": "live_license_provider_rehearsal_partial",
+      "release": "2224c45804ff7c0771abb5e913bf0bcdd1572d31",
+      "evidence": "Actual synthetic upload, retained original preview/download, Haiku extraction, typed renewal instructions, persistence/history and confirmation passed. No reminder recipients selected or messages sent. Provider extraction code unchanged by311."
     }
   ],
-  "next_dependency_gate": "Independent Lead/QA acceptance of exact PR30163454a62/tree4bd47bee and both fresh full CI families48261875720/48261883636 with actual required jobs. Then refresh authority/main/head, guarded normal merge, actual merged-main CI, exact staging receive/build/preflight/deploy/health and authenticated acceptance. Stop before SMS. Resume same saved paused continuation only; no new dispatcher.",
+  "next_dependency_gate": "Merged-source full quality48454766124 must succeed. Then supported exact64268c96 staging receive/build/preflight/deploy/health/recovery-status and final-source authenticated license readback plus actual self-recipient email/app reminder. Stop before SMS/new features. No live billing/production/purchases/customer communications.",
   "continuation": {
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d",
     "source_worktree": "/workspace/scratch/90fea9107891/pr301-compose",
@@ -335,5 +369,17 @@
     "tree": "f57b8426cd52218d8adb616b162f7bf08a4e5088",
     "review_comment": 6272532015,
     "evidence": "Separate user-authorized read-only review,106 focused tests,4 entrypoint tests, exact tree; no blockers. No live-provider or staging acceptance claimed."
+  },
+  "live_rehearsal": {
+    "release": "2224c45804ff7c0771abb5e913bf0bcdd1572d31",
+    "source": "Clearly marked synthetic979-byte PDF; no real license overwritten.",
+    "upload": "passed",
+    "original_preview": "passed",
+    "original_download": "passed",
+    "haiku": "Actual worker/provider extraction returned correct000042-QA, Synthetic Licensing Office,2026-01-01/2026-12-16 and business/address; printed fields were not manually entered.",
+    "renewal_approach": "Human-entered text changed while reading pending and retained after Apply reading and save/reopen.",
+    "history": "Observed draft1, upload2, actual extraction3, persisted review4; confirmed5 with no reminder occasions/recipients.",
+    "reminders": "Not activated yet; final staged release and one current-owner email/app occasion remain.",
+    "screenshot": "Private synthetic-fields screenshot retained; no personal/financial page capture published."
   }
 }

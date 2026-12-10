@@ -144,7 +144,7 @@
     "pr312": {
       "source": "c3f8d2f190f52d180b22ca0f71932e8f1c0b9928",
       "tree": "028c31a3c72b93103d137f5607f5aeb616ec07c3",
-      "unit_passed": 1486,
+      "unit_passed": 1487,
       "focused_postgres_passed": 79,
       "full_postgres_passed": 1606,
       "full_postgres_failures": null,
@@ -450,6 +450,12 @@
       "source": "043674fcded8161d0d7cf6e6cb10a6ef126f8171",
       "tree": "bab1c8b766cfac89ea60235c958b98de8eb3915c",
       "evidence": "Both previous CI runs passed1486 unit/1606DB/413browser; one identical SMS fixture failure. SHA-verified trace proves helper GET403 missing origin, then PUT422 missing versions. Only two tests changed; seven focused tests,types,lint and same-reviewer acceptance passed. Hosted reruns48500738458/48500732126 pending."
+    },
+    {
+      "event": "PR312_Pay_browser_receipt_barrier",
+      "source": "c3f8d2f190f52d180b22ca0f71932e8f1c0b9928",
+      "tree": "028c31a3c72b93103d137f5607f5aeb616ec07c3",
+      "evidence": "Both043 runs passed1487 unit/1606DB and SMS browser cases;413browserpassed,1Payfailed,2skipped. SHAverifiedtrace records unfinished confirmation during interceptor removal. Test now awaits200 confirmation before unroute; all assertions kept. Lint/types and sole approved reviewer acceptance passed. Newpush48506288770/PR48506296260 running."
     }
   ],
   "next_dependency_gate": "Same-source hosted runs and sole approved reviewer acceptance before merge; SMS disabled.",
@@ -524,8 +530,8 @@
     "branch": "codex/telnyx-license-sms-20261210",
     "worktree": "/workspace/scratch/90fea9107891/telnyx-sms",
     "pr": 312,
-    "source": "043674fcded8161d0d7cf6e6cb10a6ef126f8171",
-    "tree": "bab1c8b766cfac89ea60235c958b98de8eb3915c",
+    "source": "c3f8d2f190f52d180b22ca0f71932e8f1c0b9928",
+    "tree": "028c31a3c72b93103d137f5607f5aeb616ec07c3",
     "sms_enabled": false,
     "operator": "AMI Tech Solutions formation in progress",
     "support_email": "syn2velis@gmail.com",

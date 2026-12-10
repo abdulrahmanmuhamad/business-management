@@ -4,13 +4,13 @@
   "issue": 310,
   "scope": "Fix remaining staging issues; verify license upload, Haiku extraction and email/app reminders end to end; stop before SMS or new features.",
   "owner": {
-    "status": "surrendered",
-    "token": "gas-station-310-staging-license-20261210-90fea9107891",
+    "status": "active",
+    "token": "gas-station-310-final-cleanup-20261210-90fea9107891",
     "session": "foreground staging/license completion; workspace:/workspace/scratch/90fea9107891",
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
   "active_task": "Fix remaining staging issues; verify license upload, Haiku extraction and email/app reminders end to end; stop before SMS or new features.",
-  "phase": "live_reminders_passed_waiting_browser_cleanup",
+  "phase": "final_license_reminder_cleanup",
   "source": {
     "main": "64268c96db681764221e31ed615b1553db5443e0",
     "pr309": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
@@ -343,6 +343,12 @@
       "token": "gas-station-310-staging-license-20261210-90fea9107891",
       "parent": "5ff622384f2fda616558f13088833ea4b6b28c35",
       "evidence": "All source/CI/deployment/provider effects reconciled. No local test or mutation in flight. Single synthetic reminder already delivered; final UI cleanup/link remains explicitly pending owner browser context. Saved continuation remains paused. No engineering after surrender."
+    },
+    {
+      "event": "foreground_claim_final_cleanup",
+      "token": "gas-station-310-final-cleanup-20261210-90fea9107891",
+      "observed_parent": "d00f45cbbbed76caf108f3735f18dfa7d67d2609",
+      "evidence": "Owner returned with explicit authorization to finish cleanup/link check and stop. Previous token positively surrendered; same continuation paused."
     }
   ],
   "next_dependency_gate": "Restore owner-authorized Edge browser context, verify synthetic reminder link and email content, disable synthetic schedule/recipients, record stage acceptance and positive surrender. No SMS or new features.",

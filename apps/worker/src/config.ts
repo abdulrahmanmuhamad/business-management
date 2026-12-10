@@ -1,8 +1,10 @@
 import { isAbsolute } from "node:path";
+import { telnyxSmsConfig, type TelnyxSmsConfig } from "@bm/integrations";
 
 export type WorkerConfig = {
   readonly port: number;
   readonly pollInterval: number;
+  readonly licenseSms?: TelnyxSmsConfig;
   readonly customerExportMaximumBytes?: bigint;
   readonly customerExportMinimumFreeBytes?: bigint;
 } & (
@@ -76,5 +78,6 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
  // Owner, 21 Nov 2026: QuickBooks tokens are encrypted with the web app's secret (given to the worker under its own name).
  const quickbooksSecret=env.QUICKBOOKS_KEY_SECRET?.trim()||undefined;
  if(quickbooksSecret!==undefined&&quickbooksSecret.length<16)throw Error('QUICKBOOKS_KEY_SECRET is too short.');
- return { ...common, ...exportLimits, enabled: true, databaseUrl,...(quickbooksSecret?{quickbooksSecret}:{}), privateObjectStorageRoot, ...(pncClaudeApiKey?{pncClaudeApiKey}:{}), ...(notificationEmail?{notificationEmail}:{}),...(licenseReminderEmail?{licenseReminderEmail}:{}),...(accountantMail?{accountantMail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
+ const licenseSms = telnyxSmsConfig(env);
+ return { ...common, ...exportLimits, ...(licenseSms.enabled ? { licenseSms } : {}), enabled: true, databaseUrl,...(quickbooksSecret?{quickbooksSecret}:{}), privateObjectStorageRoot, ...(pncClaudeApiKey?{pncClaudeApiKey}:{}), ...(notificationEmail?{notificationEmail}:{}),...(licenseReminderEmail?{licenseReminderEmail}:{}),...(accountantMail?{accountantMail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
 }

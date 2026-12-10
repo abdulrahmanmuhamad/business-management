@@ -1,3 +1,5 @@
+import { processOneLicenseSms } from './license-sms.js';
+import { createTelnyxSmsTransport } from '@bm/integrations';
 import { processOnePncIngestionWork, syntheticPncAdapter } from './pnc-ingestion.js';
 import { localPncImageAdapter } from './pnc-local-ocr.js';
 import { claudePncImageAdapter } from './pnc-ai-reader.js';
@@ -19,6 +21,7 @@ import {
   scheduleOnePosReportReminder,
   scheduleDueLicenseReminders,
   licenseReminderDeliveryHealthy,
+  licenseSmsHealthy,
   endDueGuests,
   convertDueWeekendCash,
   runCalendarAutocopy,
@@ -60,6 +63,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let nextMonthCopyCheck = 0;
   let nextChannelReport = 0;
   let nextLicenseReminderCheck = 0;
+  let smsDelivery: Promise<unknown> | undefined;
   // Quiet ticks in a row. A worker with nothing to do slows to one check a second so it does not keep the
   // database busy (owner, 17 Nov 2026: the app felt slow); any work brings it straight back to full speed.
   let quietTicks = 0;
@@ -97,6 +101,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   }):notificationTransport;
   // The accountant's email: its own switch, else whatever local capture or notice email is configured.
   const accountantMailTransport=config.enabled&&config.accountantMail?createEmailNotificationTransport(config.accountantMail):notificationTransport;
+  const smsTransport = config.licenseSms?.enabled ? createTelnyxSmsTransport(config.licenseSms) : undefined;
   const accountantMailOrigin=config.enabled&&config.accountantMail?config.accountantMail.origin:'';
   const localReader=config.enabled&&config.pncOcrPython&&config.pncOcrPackages?localPncImageAdapter({pythonExecutable:config.pncOcrPython,packagesDirectory:config.pncOcrPackages}):undefined;
   // Claude Haiku 5.5 reads receipts when a key is configured; the local reader is its backup.
@@ -236,10 +241,16 @@ export function createWorkerRuntime(config: WorkerConfig) {
           .catch((error: unknown) => { failDatabase("license_delivery_failed", error); return idle; })
           .finally(() => { licenseDelivery = undefined; });
       }
+      if (smsTransport !== undefined && smsDelivery === undefined && !stopped) {
+        smsDelivery = isolated("license_sms", () => processOneLicenseSms(pool, smsTransport, process.env.APP_ORIGIN ?? ''), idle)
+          .catch((error: unknown) => { failDatabase("license_sms_failed", error); return idle; })
+          .finally(() => { smsDelivery = undefined; });
+      }
       const dispatch = deliveryEnabled?await isolated("notification_dispatch", () => processOneNotificationDispatch(pool,notificationTransport), {status:'idle'} as Awaited<ReturnType<typeof processOneNotificationDispatch>>):{status:'idle'};
       if(deliveryEnabled||config.accountantMail!==undefined)await isolated("accountant_mail", () => processOneAccountantMail(pool,accountantMailTransport,accountantMailOrigin), {status:'idle'} as Awaited<ReturnType<typeof processOneAccountantMail>>);
       const notificationHealthy=!deliveryEnabled||await notificationDispatchHealthy(pool);
-      const licenseHealthy=!licenseDeliveryEnabled||await licenseReminderDeliveryHealthy(pool);
+      const licenseHealthy=(!licenseDeliveryEnabled||await licenseReminderDeliveryHealthy(pool))
+        && (!config.licenseSms?.enabled||await licenseSmsHealthy(pool));
       licenseDeliveryFailure = licenseHealthy ? undefined : 'license_delivery_unavailable';
       const enqueue = await isolated("evidence_enqueue", () => processOneEvidenceJobEnqueue(pool), idle as Awaited<ReturnType<typeof processOneEvidenceJobEnqueue>>);
       const verificationEnqueue = await isolated("verification_enqueue", () => processOneEvidenceVerificationJobEnqueue(pool), idle as Awaited<ReturnType<typeof processOneEvidenceVerificationJobEnqueue>>);
@@ -374,6 +385,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
     await invoiceReading;
     await licenseReading;
     await licenseDelivery;
+    await smsDelivery;
     await fuelSaving;
     await quickbooksSending;
     await customerExporting;

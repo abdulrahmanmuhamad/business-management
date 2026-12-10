@@ -7,6 +7,7 @@ if (!path) throw new Error("Secrets file path is required.");
 const supplied = parseEnv(readFileSync(path, "utf8"));
 const env = {
   ...supplied,
+  APP_ORIGIN: supplied.BETTER_AUTH_URL,
   BM_ENV: "staging", WEB_PORT: "3000", WORKER_PORT: "3001",
   WORKER_POLL_INTERVAL_MS: "250", WORKER_ENABLED: "true",
   PRIVATE_OBJECT_STORAGE_ROOT: "/var/lib/laila26/private-evidence",

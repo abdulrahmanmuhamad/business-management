@@ -22,8 +22,8 @@
     "staging_repair_pr311": "9b2b1a3ada78731273d8ba04639917c8ab8e613c",
     "staging_repair_tree": "f57b8426cd52218d8adb616b162f7bf08a4e5088",
     "pr311_merge": "64268c96db681764221e31ed615b1553db5443e0",
-    "telnyx_sms_pr312": "771e28a388ab40e16d0452eed4b1bc9f7acbb052",
-    "telnyx_sms_tree": "6549e18cadf0c136768c0de133d1ccf16c9f70b8"
+    "telnyx_sms_pr312": "1704f5e3ef5571876e92f6fae9c882f1606d7012",
+    "telnyx_sms_tree": "3415e75dfb67e9668cf3201b70a70d0d8d72437f"
   },
   "checks": {
     "pr309_push": 48244858890,
@@ -142,10 +142,10 @@
       "conclusion": "success"
     },
     "pr312": {
-      "source": "771e28a388ab40e16d0452eed4b1bc9f7acbb052",
-      "tree": "6549e18cadf0c136768c0de133d1ccf16c9f70b8",
-      "unit_passed": 1484,
-      "focused_postgres_passed": 59,
+      "source": "1704f5e3ef5571876e92f6fae9c882f1606d7012",
+      "tree": "3415e75dfb67e9668cf3201b70a70d0d8d72437f",
+      "unit_passed": 1485,
+      "focused_postgres_passed": 78,
       "full_postgres_passed": 1597,
       "full_postgres_failures": "1 exact worker inventory corrected and retested;3 absent local OCR runtime",
       "local_browser": "blocked at Chrome socket() before pages; no browser pass claimed",
@@ -154,13 +154,36 @@
       "contracts": "passed434/19/212/59",
       "build": "passed",
       "push": {
-        "status": "pending_on_revised_head"
+        "workflow_runs": [
+          {
+            "id": 48491363454,
+            "name": "BM quality",
+            "status": "in_progress",
+            "conclusion": null,
+            "run_number": 1094,
+            "jobs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48491363454/jobs",
+            "logs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48491363454/logs",
+            "workflow_id": 355696853
+          }
+        ]
       },
       "pull_request": {
-        "status": "pending_on_revised_head"
+        "workflow_runs": [
+          {
+            "id": 48491368746,
+            "name": "BM quality",
+            "status": "in_progress",
+            "conclusion": null,
+            "run_number": 1095,
+            "jobs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48491368746/jobs",
+            "logs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48491368746/logs",
+            "workflow_id": 355696853
+          }
+        ]
       },
       "startup_focused_passed": 62,
-      "first_ci_failure": "Pre-build config imported unbuilt integrations. Fixed by keeping runtime imports in config limited to Node; isolated source-only startup and equivalent web/worker gate regressions passed."
+      "first_ci_failure": "Pre-build config imported unbuilt integrations. Fixed by keeping runtime imports in config limited to Node; isolated source-only startup and equivalent web/worker gate regressions passed.",
+      "review_corrections": "Append-only migration261 current-context refresh after waits; signed-payload callback URL binds first provider association;78 realDB and1485 unit checks passed."
     }
   },
   "queue": [],
@@ -394,6 +417,12 @@
       "source": "771e28a388ab40e16d0452eed4b1bc9f7acbb052",
       "tree": "6549e18cadf0c136768c0de133d1ccf16c9f70b8",
       "evidence": "User: Allow one read-only reviewer for PR312. Startup fix published and1484 unit tests green; all source edits complete before reviewer launch."
+    },
+    {
+      "event": "PR312_review_corrections_published",
+      "source": "1704f5e3ef5571876e92f6fae9c882f1606d7012",
+      "tree": "3415e75dfb67e9668cf3201b70a70d0d8d72437f",
+      "evidence": "Preserved260; appended261, new consistency tests and authenticated signed-payload callback URL. All1485 unit,78 focused PostgreSQL,type/lint/build and code-contract checks passed. Same approved reviewer rechecking statically; code writer frozen."
     }
   ],
   "next_dependency_gate": "Hosted quality/browser checks and independent PR312 acceptance. Live activation separately blocked on AMI formation/EIN, provider registration and owner-approved allowlisted staging send.",
@@ -426,11 +455,12 @@
     "status": "completed"
   },
   "review": {
-    "status": "authorized_read_only_pending_launch",
-    "source": "771e28a388ab40e16d0452eed4b1bc9f7acbb052",
-    "tree": "6549e18cadf0c136768c0de133d1ccf16c9f70b8",
+    "status": "same_reviewer_static_followup_in_progress",
+    "reviewer": "/root/review_telnyx_312",
+    "source": "1704f5e3ef5571876e92f6fae9c882f1606d7012",
+    "tree": "3415e75dfb67e9668cf3201b70a70d0d8d72437f",
     "pr": 312,
-    "evidence": "User explicitly allowed one read-only reviewer for PR312. Source edits and local processes complete; one reviewer may run now. No other agents, no writer overlap."
+    "evidence": "Original review requested two current-context corrections and authenticated callback correlation. All corrected; sole reviewer performing source-only follow-up. No writer overlap, extra agents, merge or live sends."
   },
   "live_rehearsal": {
     "release": "2224c45804ff7c0771abb5e913bf0bcdd1572d31",
@@ -467,8 +497,8 @@
     "branch": "codex/telnyx-license-sms-20261210",
     "worktree": "/workspace/scratch/90fea9107891/telnyx-sms",
     "pr": 312,
-    "source": "771e28a388ab40e16d0452eed4b1bc9f7acbb052",
-    "tree": "6549e18cadf0c136768c0de133d1ccf16c9f70b8",
+    "source": "1704f5e3ef5571876e92f6fae9c882f1606d7012",
+    "tree": "3415e75dfb67e9668cf3201b70a70d0d8d72437f",
     "sms_enabled": false,
     "operator": "AMI Tech Solutions formation in progress",
     "support_email": "syn2velis@gmail.com",

@@ -51,6 +51,9 @@ planned program and explain its pending status without rewriting the existing ap
   Python/packages. The fourth was the exact worker-function inventory: updated to include only
   the five new closed-purpose SMS commands. After that fix and added live-authority/cycle
   regression, the SMS and queue-capability suites passed all 59 tests.
+- First hosted CI caught a pre-build configuration import of an unbuilt integration package.
+  Worker configuration now has only Node runtime imports; an isolated source-only Node
+  regression and web/worker configuration equivalence tests passed (62 focused tests).
 - Historical OpenAPI guard: all 11 tests passed after adding the exact SMS contract delta.
   Contract validation passed: 434 served operations, 4 classified outside routes, 19 event
   bindings, 212 schema examples, 59 semantic examples; generated/code-derived contract agrees.

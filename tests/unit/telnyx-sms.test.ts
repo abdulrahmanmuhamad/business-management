@@ -1,4 +1,10 @@
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, copyFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseWorkerConfig } from '../../apps/worker/src/config.js';
 import { expect, it } from 'vitest';
 import { createTelnyxSmsTransport, parseTelnyxSmsEvent, verifyTelnyxWebhook, type SmsEnvelope } from '@bm/integrations';
 
@@ -75,4 +81,22 @@ it('fails closed for incomplete deployment configuration and keeps local testing
     TELNYX_PUBLIC_KEY: publicKey, TELNYX_FROM_NUMBER: config.from, TELNYX_MESSAGING_PROFILE_ID: profile, SMS_SUPPORT_EMAIL: 'help@example.invalid', SMS_BUSINESS_LEGAL_NAME: 'Synthetic Test LLC', LICENSE_SMS_ALLOWED_RECIPIENTS: envelope.to };
   expect(telnyxSmsConfig(env)).toMatchObject({ enabled: true, registrationApproved: true, allowedRecipients: [envelope.to] });
   for (const change of [{ TELNYX_REGISTRATION_APPROVED: 'false' }, { TELNYX_KEYWORDS_CONFIGURED: 'false' }, { SMS_BUSINESS_LEGAL_NAME: '' }, { SMS_SUPPORT_EMAIL: '' }, { BM_ENV: 'test' }, { LICENSE_SMS_ALLOWED_RECIPIENTS: '' }, { TELNYX_PUBLIC_KEY: 'bad' }]) expect(() => telnyxSmsConfig({ ...env, ...change })).toThrow();
+});
+
+it('keeps pre-build configuration checks independent of compiled workspace packages', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bm-sms-config-'));
+  try {
+    const path = join(dir, 'config.ts'); copyFileSync('apps/worker/src/config.ts', path);
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', `import { parseWorkerConfig } from ${JSON.stringify(pathToFileURL(path).href)}; console.log(parseWorkerConfig({WORKER_ENABLED:'false'}).enabled)`], { encoding: 'utf8' });
+    expect(result.status, result.stderr).toBe(0); expect(result.stdout.trim()).toBe('false');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+it('keeps web and worker SMS deployment gates equivalent', async () => {
+  const { telnyxSmsConfig } = await import('@bm/integrations');
+  const env = { WORKER_ENABLED: 'true', WORKER_DATABASE_URL: 'postgresql://synthetic@postgres/synthetic_staging', PRIVATE_OBJECT_STORAGE_ROOT: '/synthetic', PNC_OCR_PYTHON: '/usr/local/bin/python3.12', PNC_OCR_PACKAGES: '/opt/pnc-ocr/packages',
+    LICENSE_SMS_ENABLED: 'true', TELNYX_REGISTRATION_APPROVED: 'true', TELNYX_KEYWORDS_CONFIGURED: 'true', BM_ENV: 'staging', APP_ORIGIN: 'https://app.example.invalid', TELNYX_API_KEY: config.apiKey, TELNYX_PUBLIC_KEY: publicKey, TELNYX_FROM_NUMBER: config.from, TELNYX_MESSAGING_PROFILE_ID: profile, SMS_SUPPORT_EMAIL: 'help@example.invalid', SMS_BUSINESS_LEGAL_NAME: 'Synthetic LLC', LICENSE_SMS_ALLOWED_RECIPIENTS: envelope.to };
+  expect(parseWorkerConfig(env).licenseSms).toEqual(telnyxSmsConfig(env));
+  for (const change of [{ TELNYX_REGISTRATION_APPROVED: 'false' }, { TELNYX_KEYWORDS_CONFIGURED: 'false' }, { SMS_BUSINESS_LEGAL_NAME: '' }, { LICENSE_SMS_ALLOWED_RECIPIENTS: '' }, { TELNYX_PUBLIC_KEY: 'bad' }, { TELNYX_FROM_NUMBER: 'bad' }, { SMS_SUPPORT_EMAIL: '' }]) {
+    expect(() => parseWorkerConfig({ ...env, ...change })).toThrow(); expect(() => telnyxSmsConfig({ ...env, ...change })).toThrow();
+  }
 });

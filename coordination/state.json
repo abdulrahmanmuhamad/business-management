@@ -4,7 +4,7 @@
   "issue": 310,
   "scope": "Fix remaining staging issues; verify license upload, Haiku extraction and email/app reminders end to end; stop before SMS or new features.",
   "owner": {
-    "status": "active",
+    "status": "surrendered",
     "token": "gas-station-310-final-cleanup-20261210-90fea9107891",
     "session": "foreground staging/license completion; workspace:/workspace/scratch/90fea9107891",
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
@@ -347,6 +347,12 @@
       "event": "license_staging_stage_accepted",
       "release": "64268c96db681764221e31ed615b1553db5443e0",
       "evidence": "Cleanup version8 persisted across reload; no occasions/recipients; app and delivered email links opened correct license. All stage checks passed. Saved continuation confirmed disabled with last run completed. No source changes or new tests in this final UI-only pass."
+    },
+    {
+      "event": "foreground_positive_surrender",
+      "token": "gas-station-310-final-cleanup-20261210-90fea9107891",
+      "parent": "6782d23d8a75d3f9d5d976bfed2098d254430082",
+      "evidence": "Finite staging/license stage complete. Cleanup persisted, both live links verified, acceptance and issue/PR comments published. All calls complete; no source/test/browser mutation or uncertain effect in flight. Continuation confirmed paused. Stop before SMS and any new feature; no engineering after surrender."
     }
   ],
   "next_dependency_gate": "None within this authorized stage. Stop; await a new owner instruction before SMS or any new feature.",

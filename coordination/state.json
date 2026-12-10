@@ -10,7 +10,7 @@
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
   "active_task": "Fix remaining staging issues; verify license upload, Haiku extraction and email/app reminders end to end; stop before SMS or new features.",
-  "phase": "waiting_PR311_merged_main_quality",
+  "phase": "live_reminders_passed_waiting_browser_cleanup",
   "source": {
     "main": "64268c96db681764221e31ed615b1553db5443e0",
     "pr309": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
@@ -136,8 +136,8 @@
     "pr311_merged_main": {
       "run": 48454766124,
       "head": "64268c96db681764221e31ed615b1553db5443e0",
-      "status": "in_progress",
-      "conclusion": null
+      "status": "completed",
+      "conclusion": "success"
     }
   },
   "queue": [
@@ -332,9 +332,14 @@
       "event": "live_license_provider_rehearsal_partial",
       "release": "2224c45804ff7c0771abb5e913bf0bcdd1572d31",
       "evidence": "Actual synthetic upload, retained original preview/download, Haiku extraction, typed renewal instructions, persistence/history and confirmation passed. No reminder recipients selected or messages sent. Provider extraction code unchanged by311."
+    },
+    {
+      "event": "staging_deployed_and_actual_reminders_passed",
+      "release": "64268c96db681764221e31ed615b1553db5443e0",
+      "evidence": "All six staging jobs succeeded; final-source readback and actual self-only reminder app inbox plus provider delivered passed. Browser context lost before cleanup/link verification; no unsupported completeness claim."
     }
   ],
-  "next_dependency_gate": "Merged-source full quality48454766124 must succeed. Then supported exact64268c96 staging receive/build/preflight/deploy/health/recovery-status and final-source authenticated license readback plus actual self-recipient email/app reminder. Stop before SMS/new features. No live billing/production/purchases/customer communications.",
+  "next_dependency_gate": "Restore owner-authorized Edge browser context, verify synthetic reminder link and email content, disable synthetic schedule/recipients, record stage acceptance and positive surrender. No SMS or new features.",
   "continuation": {
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d",
     "source_worktree": "/workspace/scratch/90fea9107891/pr301-compose",
@@ -379,7 +384,24 @@
     "haiku": "Actual worker/provider extraction returned correct000042-QA, Synthetic Licensing Office,2026-01-01/2026-12-16 and business/address; printed fields were not manually entered.",
     "renewal_approach": "Human-entered text changed while reading pending and retained after Apply reading and save/reopen.",
     "history": "Observed draft1, upload2, actual extraction3, persisted review4; confirmed5 with no reminder occasions/recipients.",
-    "reminders": "Not activated yet; final staged release and one current-owner email/app occasion remain.",
-    "screenshot": "Private synthetic-fields screenshot retained; no personal/financial page capture published."
+    "reminders": {
+      "schedule": "Synthetic fixture,7 days before2026-12-16,22:05 America/New_York on2026-12-09; self only, app+email; native keyboard persisted correct time",
+      "email": "Application delivery history accepted at22:05; Resend filtered QA TEST result reported delivered, subject License renewal reminder",
+      "app": "Actual self inbox displayed License renewal reminder, synthetic fixture title and22:05:23 timestamp",
+      "cleanup": "PENDING: browser context unavailable after user switched device. Single scheduled occasion is now past; still remove occasion and self selections once browser returns.",
+      "link": "Pending final UI click verification"
+    },
+    "screenshot": "Private synthetic-fields screenshot retained; no personal/financial page capture published.",
+    "final_source_readback": "passed on deployed64268c96: original, extracted fields, human renewal instructions and history retained"
+  },
+  "staging": {
+    "release": "64268c96db681764221e31ed615b1553db5443e0",
+    "receive": 48459231985,
+    "build": 48459359544,
+    "preflight": 48459979738,
+    "deploy": 48460086560,
+    "health": 48460440681,
+    "recovery_status": 48460559939,
+    "conclusion": "success"
   }
 }

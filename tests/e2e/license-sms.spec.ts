@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { confirmLicenseSmsPhone, requestLicenseSmsPhone, saveLicense, type LicenseFields } from '@bm/database';
+import { confirmLicenseSmsPhone, requestLicenseSmsPhone, saveLicense, type LicenseFields, type LicenseSmsSettings } from '@bm/database';
 import { actorContext, createHttpTenant, runtimePool } from './bm013-http-helpers';
 
 const fields: LicenseFields = { name: 'SMS browser permit', number: 'SMS-BROWSER', issuer: null, issue_date: null, effective_date: null, expiry_date: '2030-12-31', no_expiration: false, licensed_business: null, address: null, notes: null, renewal_approach: null, renewal_method: 'other', renewal_url: null, renewal_address: null };
 test('SMS stays off; a fixture-verified recipient can save choices with conflict and unsent-typing protection', async ({ browser }, info) => {
   test.setTimeout(120_000);
+  const sameOrigin = { origin: 'http://localhost:3100' };
   const pool = runtimePool(), tenant = await createHttpTenant(pool, 'SmsBrowser'), location = tenant.locations[0], context = await actorContext(browser, tenant.owner, 'UTC'), page = await context.newPage();
   try {
     // Isolated verification fixture: no provider call and no real phone or text.
@@ -19,12 +20,16 @@ test('SMS stays off; a fixture-verified recipient can save choices with conflict
     await checkbox.check(); await expect(sms.getByRole('button', { name: 'Save SMS recipients' })).toBeEnabled();
     await page.getByRole('button', { name: '‹ Licenses & permits', exact: true }).click();
     await page.getByRole('button', { name: /SMS browser permit.*SMS-BROWSER/u }).click(); await expect(checkbox).toBeChecked();
-    const path = `/api/v1/locations/${location}/licenses/${l.id}/sms`, current = await (await context.request.get(path)).json();
-    const concurrent = await context.request.put(path, { headers: { origin: 'http://localhost:3100' }, data: { version: current.version, revision: current.revision, members: [] } }); expect(concurrent.status()).toBe(200);
+    const path = `/api/v1/locations/${location}/licenses/${l.id}/sms`;
+    const settingsResponse = await context.request.get(path, { headers: sameOrigin }); expect(settingsResponse.status()).toBe(200);
+    const current: LicenseSmsSettings = await settingsResponse.json();
+    const concurrent = await context.request.put(path, { headers: sameOrigin, data: { version: current.version, revision: current.revision, members: [] } }); expect(concurrent.status()).toBe(200);
     await sms.getByRole('button', { name: 'Save SMS recipients' }).click(); await expect(sms.getByRole('alert')).toContainText('The license changed'); await expect(checkbox).toBeChecked();
     await sms.getByRole('button', { name: 'Discard it', exact: true }).click(); await sms.getByRole('button', { name: 'Refresh SMS settings', exact: true }).click();
     await expect(checkbox).not.toBeChecked(); await checkbox.check(); await sms.getByRole('button', { name: 'Save SMS recipients' }).click(); await expect(sms.getByText('SMS recipient choices saved.')).toBeVisible();
-    expect((await (await context.request.get(path)).json()).recipients.find((p: { selected: boolean }) => p.selected).membership_id).toBe(tenant.owner.membershipId);
+    const savedResponse = await context.request.get(path, { headers: sameOrigin }); expect(savedResponse.status()).toBe(200);
+    const saved: LicenseSmsSettings = await savedResponse.json();
+    expect(saved.recipients.filter(p => p.selected).map(p => p.membership_id)).toEqual([tenant.owner.membershipId]);
     await page.screenshot({ path: info.outputPath('license-sms-phone.png'), fullPage: true }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.setViewportSize({ width: 1440, height: 1000 }); await page.screenshot({ path: info.outputPath('license-sms-desktop.png'), fullPage: true });
   } finally { await context.close(); await pool.end(); }

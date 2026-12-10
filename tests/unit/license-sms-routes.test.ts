@@ -75,3 +75,13 @@ it('requires the authenticated per-message callback address before associating a
   const foreign = event(); foreign.data.payload.webhook_url = `https://other.example.invalid/api/v1/webhooks/telnyx?delivery_id=${delivery}`;
   expect((await telnyxWebhook(callback(JSON.stringify(foreign)))).status).toBe(400); expect(calls.callback).not.toHaveBeenCalled();
 });
+
+it('requires origin evidence on protected settings reads before using a settings response', async () => {
+  const params = { params: Promise.resolve({ locationId: location, licenseId: license }) };
+  const missingOrigin = new Request(`${origin}/api/v1/locations/${location}/licenses/${license}/sms`);
+  expect((await smsLicenseSettings(missingOrigin, params)).status).toBe(403);
+  expect(calls.context).not.toHaveBeenCalled(); expect(calls.settings).not.toHaveBeenCalled();
+  calls.settings.mockResolvedValue({ version: 4, revision: 2, recipients: [], deliveries: [] });
+  const result = await smsLicenseSettings(request(`/api/v1/locations/${location}/licenses/${license}/sms`), params);
+  expect(result.status).toBe(200); expect(await result.json()).toMatchObject({ version: 4, revision: 2 });
+});

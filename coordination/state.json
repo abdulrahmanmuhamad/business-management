@@ -22,8 +22,8 @@
     "staging_repair_pr311": "9b2b1a3ada78731273d8ba04639917c8ab8e613c",
     "staging_repair_tree": "f57b8426cd52218d8adb616b162f7bf08a4e5088",
     "pr311_merge": "64268c96db681764221e31ed615b1553db5443e0",
-    "telnyx_sms_pr312": "043674fcded8161d0d7cf6e6cb10a6ef126f8171",
-    "telnyx_sms_tree": "bab1c8b766cfac89ea60235c958b98de8eb3915c"
+    "telnyx_sms_pr312": "c3f8d2f190f52d180b22ca0f71932e8f1c0b9928",
+    "telnyx_sms_tree": "028c31a3c72b93103d137f5607f5aeb616ec07c3"
   },
   "checks": {
     "pr309_push": 48244858890,
@@ -142,27 +142,27 @@
       "conclusion": "success"
     },
     "pr312": {
-      "source": "043674fcded8161d0d7cf6e6cb10a6ef126f8171",
-      "tree": "bab1c8b766cfac89ea60235c958b98de8eb3915c",
+      "source": "c3f8d2f190f52d180b22ca0f71932e8f1c0b9928",
+      "tree": "028c31a3c72b93103d137f5607f5aeb616ec07c3",
       "unit_passed": 1486,
       "focused_postgres_passed": 79,
       "full_postgres_passed": 1606,
       "full_postgres_failures": null,
       "local_browser": "blocked at Chrome socket() before pages; no browser pass claimed",
-      "lint": "two changed test files passed",
-      "typecheck": "repair-tests passed on test-only correction",
+      "lint": "Changed Pay browser fixture passed",
+      "typecheck": "repair-tests passed",
       "contracts": "passed434/19/212/59",
       "build": "passed",
       "push": {
         "workflow_runs": [
           {
-            "id": 48500732126,
+            "id": 48506288770,
             "name": "BM quality",
             "status": "in_progress",
             "conclusion": null,
-            "run_number": 1098,
-            "jobs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48500732126/jobs",
-            "logs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48500732126/logs",
+            "run_number": 1100,
+            "jobs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48506288770/jobs",
+            "logs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48506288770/logs",
             "workflow_id": 355696853
           }
         ]
@@ -170,13 +170,13 @@
       "pull_request": {
         "workflow_runs": [
           {
-            "id": 48500738458,
+            "id": 48506296260,
             "name": "BM quality",
             "status": "in_progress",
             "conclusion": null,
-            "run_number": 1099,
-            "jobs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48500738458/jobs",
-            "logs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48500738458/logs",
+            "run_number": 1101,
+            "jobs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48506296260/jobs",
+            "logs_url": "https://api.github.com/repos/abdulrahmanmuhamad/business-management/actions/runs/48506296260/logs",
             "workflow_id": 355696853
           }
         ]
@@ -184,16 +184,18 @@
       "startup_focused_passed": 62,
       "first_ci_failure": "Pre-build config imported unbuilt integrations. Fixed by keeping runtime imports in config limited to Node; isolated source-only startup and equivalent web/worker gate regressions passed.",
       "review_corrections": "Append-only migration261 current-context refresh after waits; signed-payload callback URL binds first provider association;78 realDB and1485 unit checks passed.",
-      "unit_source": "771c46a4d05488372af0ea8a6ada96f5d463ac4c",
-      "full_postgres_source": "771c46a4d05488372af0ea8a6ada96f5d463ac4c",
+      "unit_source": "043674fcded8161d0d7cf6e6cb10a6ef126f8171",
+      "full_postgres_source": "043674fcded8161d0d7cf6e6cb10a6ef126f8171",
       "previous_browser": {
-        "source": "771c46a4d05488372af0ea8a6ada96f5d463ac4c",
+        "source": "043674fcded8161d0d7cf6e6cb10a6ef126f8171",
         "passed": 413,
         "failed": 1,
         "skipped": 2,
-        "failure": "SMS browser helper GET lacked origin metadata and returned403; following PUT lacked version fields and returned422. Actual browser GETs succeeded200.",
-        "artifact": 16376826593,
-        "artifact_sha256": "f560f080f2e1d18a73151f9c2e877afff0601b53338d5336655feb11b70fd09b"
+        "failure": "Both runs passed SMS browser cases; existing FX06 repayment timed out after unroute left background receipt unfinished and next preparation correctly rejected unresolved scope.",
+        "artifact": 16384265175,
+        "artifact_sha256": "a7001b2251049dbf9e7fb394f3d976158a92284864f8a3bf89530f2384d38fc1",
+        "push_run": 48500732126,
+        "pr_run": 48500738458
       },
       "focused_unit_passed": 7,
       "focused_unit_source": "043674fcded8161d0d7cf6e6cb10a6ef126f8171"
@@ -450,7 +452,7 @@
       "evidence": "Both previous CI runs passed1486 unit/1606DB/413browser; one identical SMS fixture failure. SHA-verified trace proves helper GET403 missing origin, then PUT422 missing versions. Only two tests changed; seven focused tests,types,lint and same-reviewer acceptance passed. Hosted reruns48500738458/48500732126 pending."
     }
   ],
-  "next_dependency_gate": "Both final-source hosted quality/browser runs before merge. Delivery remains disabled pending AMI formation/EIN, approved registration and separately authorized allowlisted staging send.",
+  "next_dependency_gate": "Same-source hosted runs and sole approved reviewer acceptance before merge; SMS disabled.",
   "continuation": {
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d",
     "source_worktree": "/workspace/scratch/90fea9107891/pr301-compose",
@@ -482,10 +484,10 @@
   "review": {
     "status": "accepted_static_followup",
     "reviewer": "/root/review_telnyx_312",
-    "source": "043674fcded8161d0d7cf6e6cb10a6ef126f8171",
-    "tree": "bab1c8b766cfac89ea60235c958b98de8eb3915c",
+    "source": "c3f8d2f190f52d180b22ca0f71932e8f1c0b9928",
+    "tree": "028c31a3c72b93103d137f5607f5aeb616ec07c3",
     "pr": 312,
-    "evidence": "Same sole user-authorized reviewer accepted the two-file test-only correction. Production code byte-identical to accepted771c46. No guards or coverage weakened; explicit read status and exact selected-recipient assertions strengthened. Reviewer done, no changes or processes. Hosted browser result pending."
+    "evidence": "Same sole user-authorized reviewer continued acceptance of c3f8d2f tree028c. Test now waits for confirmed receipt completion before removing interception, preserves all financial/retained-typing assertions. No application change warranted by supplied evidence. Reviewer done, no tracked changes/processes. Hosted browser confirmation pending."
   },
   "live_rehearsal": {
     "release": "2224c45804ff7c0771abb5e913bf0bcdd1572d31",

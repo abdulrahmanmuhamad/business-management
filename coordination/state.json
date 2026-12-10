@@ -10,7 +10,7 @@
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
   "active_task": "Fix remaining staging issues; verify license upload, Haiku extraction and email/app reminders end to end; stop before SMS or new features.",
-  "phase": "staging_checks_remediation_and_license_e2e",
+  "phase": "waiting_PR311_full_CI_with_live_rehearsal_preparation",
   "source": {
     "main": "2224c45804ff7c0771abb5e913bf0bcdd1572d31",
     "pr309": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
@@ -18,7 +18,9 @@
     "pr309_tree": "d5b26facaa2198f213c5f348d7c5206e57d5f059",
     "archive": "76dc23479d65af10060e66f65de0fd67ef569d5c",
     "pr301_original": "af88d9bec602d7d356dd74343ac178ea742cb46c",
-    "pr301_tree": "4bd47beebe5905d4301fbda1d471d79c6c2cddc5"
+    "pr301_tree": "4bd47beebe5905d4301fbda1d471d79c6c2cddc5",
+    "staging_repair_pr311": "9b2b1a3ada78731273d8ba04639917c8ab8e613c",
+    "staging_repair_tree": "f57b8426cd52218d8adb616b162f7bf08a4e5088"
   },
   "checks": {
     "pr309_push": 48244858890,
@@ -111,6 +113,14 @@
           "conclusion": null
         }
       ]
+    },
+    "pr311_push": {
+      "run": 48449944477,
+      "status": "in_progress"
+    },
+    "pr311_pr": {
+      "run": 48449949613,
+      "status": "in_progress"
     }
   },
   "queue": [
@@ -132,7 +142,8 @@
     "production_authorized": false,
     "live_billing_authorized": false,
     "purchases_authorized": false,
-    "customer_messages_authorized": false
+    "customer_messages_authorized": false,
+    "read_only_reviewer_exception": "User explicitly authorized one read-only reviewer, completed and inactive; no writer overlap, no further agents."
   },
   "history": [
     {
@@ -278,6 +289,15 @@
       "token": "gas-station-310-staging-license-20261210-90fea9107891",
       "observed_parent": "32bfb5579602e8f5369197d87e0da4a336d6b9e4",
       "evidence": "Owner explicitly requested fixing remaining staging checks and end-to-end license verification; prior coordinator positively surrendered and continuation is paused. PR301 merge and merged-source CI verified. No subagents, SMS, new features, production or real customer communications."
+    },
+    {
+      "event": "PR311_reviewed_and_source_verified",
+      "head": "9b2b1a3ada78731273d8ba04639917c8ab8e613c",
+      "tree": "f57b8426cd52218d8adb616b162f7bf08a4e5088",
+      "unit_tests": 1470,
+      "recovery_tests": 67,
+      "focused_tests": 106,
+      "evidence": "All local commands complete. Full hosted CI in progress. Staging owner login observed. Synthetic979-byte PDF fixture prepared for provider rehearsal; no real license/history overwritten."
     }
   ],
   "next_dependency_gate": "Independent Lead/QA acceptance of exact PR30163454a62/tree4bd47bee and both fresh full CI families48261875720/48261883636 with actual required jobs. Then refresh authority/main/head, guarded normal merge, actual merged-main CI, exact staging receive/build/preflight/deploy/health and authenticated acceptance. Stop before SMS. Resume same saved paused continuation only; no new dispatcher.",
@@ -307,5 +327,13 @@
     "pause_reason": "Independent applicable PR301 composition/Lead/QA acceptance unavailable; complete concrete packet prepared. Sequence blocked, not complete.",
     "local_branch": "codex/pr301-compose-20261209",
     "review_packet_comment": 7545222223
+  },
+  "review": {
+    "status": "accepted",
+    "reviewer": "/root/review_staging_license_311",
+    "source": "9b2b1a3ada78731273d8ba04639917c8ab8e613c",
+    "tree": "f57b8426cd52218d8adb616b162f7bf08a4e5088",
+    "review_comment": 6272532015,
+    "evidence": "Separate user-authorized read-only review,106 focused tests,4 entrypoint tests, exact tree; no blockers. No live-provider or staging acceptance claimed."
   }
 }

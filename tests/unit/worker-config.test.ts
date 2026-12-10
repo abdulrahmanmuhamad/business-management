@@ -8,6 +8,18 @@ const enabled = {
   PRIVATE_OBJECT_STORAGE_ROOT: resolve(".local/synthetic-worker-evidence")
 };
 describe("explicit worker configuration", () => {
+  it('configures license email without enabling general operational email', () => {
+    const env = { ...enabled, BM_ENV: 'staging', PNC_OCR_PYTHON: '/usr/local/bin/python3.12', PNC_OCR_PACKAGES: '/opt/pnc-ocr/packages',
+      LICENSE_REMINDER_EMAIL_ENABLED: 'true', LICENSE_REMINDER_EMAIL_FROM: 'test@example.invalid', RESEND_API_KEY: 'synthetic', APP_ORIGIN: 'https://staging.example.invalid' };
+    expect(parseWorkerConfig(env)).toMatchObject({ licenseReminderEmail: { from: 'test@example.invalid', apiKey: 'synthetic' } });
+    expect(parseWorkerConfig(env)).not.toHaveProperty('notificationEmail');
+    expect(parseWorkerConfig({ ...env, LICENSE_REMINDER_EMAIL_ENABLED: 'false' })).not.toHaveProperty('licenseReminderEmail');
+    for (const changes of [{ LICENSE_REMINDER_EMAIL_ENABLED: 'yes' }, { BM_ENV: 'test' }, { LICENSE_REMINDER_EMAIL_FROM: '' },
+      { RESEND_API_KEY: '' }, { APP_ORIGIN: 'http://localhost' }]) {
+      expect(() => parseWorkerConfig({ ...env, ...changes })).toThrow(/license reminder email/i);
+    }
+    expect(() => parseWorkerConfig({ ...env, NOTIFICATION_CAPTURE_ROOT: resolve('.local/capture') })).toThrow('Notification capture requires a local environment');
+  });
   it('takes an optional Anthropic key for PNC reading and ignores a malformed one without failing or disclosing it',()=>{
     const key='sk-ant-api03-'+'a'.repeat(40);
     expect(parseWorkerConfig({...enabled,ANTHROPIC_API_KEY:key})).toMatchObject({pncClaudeApiKey:key});

@@ -203,6 +203,10 @@ services:
       ACCOUNTANT_MAIL_FROM: ${ACCOUNTANT_MAIL_FROM:-Laila 26 - Business Management <no-reply@auth.laila26.com>}
       RESEND_API_KEY: ${RESEND_API_KEY:?set RESEND_API_KEY}
       APP_ORIGIN: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL}
+      # LIC-01: independent of operational email fallback; each license selects
+      # its current authorized recipients and email/app channels explicitly.
+      LICENSE_REMINDER_EMAIL_ENABLED: "true"
+      LICENSE_REMINDER_EMAIL_FROM: ${LICENSE_REMINDER_EMAIL_FROM:-Laila 26 - Business Management <no-reply@auth.laila26.com>}
       # Owner, 21 Nov 2026: QuickBooks tokens are encrypted with the web app's secret; the worker needs it to send closed months.
       QUICKBOOKS_KEY_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET}
     depends_on:

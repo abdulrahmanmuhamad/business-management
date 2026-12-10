@@ -9,4 +9,6 @@ test -d "$evidence_path" && test -r "$evidence_path" || { echo "Evidence storage
 echo "Container status, evidence readability and read-only migration head verified."
 # The existing reviewed status entry point also reports recovery facts. This
 # needs no additional SSH helper privilege and mutates no host/provider state.
-"$SCRIPT_DIR/recovery-status.sh"
+# Source archives preserve this script as a readable 0644 file. Invoke the
+# interpreter explicitly, as the release helper does for the other entry points.
+bash "$SCRIPT_DIR/recovery-status.sh"

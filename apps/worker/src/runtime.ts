@@ -90,6 +90,11 @@ export function createWorkerRuntime(config: WorkerConfig) {
     ...(config.enabled&&config.notificationEmail?{email:createEmailNotificationTransport(config.notificationEmail)}:{}),
     ...(config.enabled&&config.notificationPush?{push:createPushNotificationTransport(config.notificationPush)}:{})
   });
+  // License email has a separate opt-in; general notice delivery remains unchanged.
+  const licenseReminderTransport=config.enabled&&config.licenseReminderEmail?createNotificationTransport({
+    email:createEmailNotificationTransport(config.licenseReminderEmail),
+    ...(config.notificationPush?{push:createPushNotificationTransport(config.notificationPush)}:{})
+  }):notificationTransport;
   // The accountant's email: its own switch, else whatever local capture or notice email is configured.
   const accountantMailTransport=config.enabled&&config.accountantMail?createEmailNotificationTransport(config.accountantMail):notificationTransport;
   const accountantMailOrigin=config.enabled&&config.accountantMail?config.accountantMail.origin:'';
@@ -224,16 +229,17 @@ export function createWorkerRuntime(config: WorkerConfig) {
         }).catch((error: unknown) => console.error("BM worker channel report failed", { code: databaseErrorCode(error) }));
       }
       const deliveryEnabled=config.enabled&&(config.notificationCapture!==undefined||config.notificationEmail!==undefined||config.notificationPush!==undefined);
+      const licenseDeliveryEnabled=deliveryEnabled||config.licenseReminderEmail!==undefined;
       // Network sends run beside the loop. An unavailable email/push provider cannot delay operational jobs.
-      if (deliveryEnabled && licenseDelivery === undefined && !stopped) {
-        licenseDelivery = isolated("license_delivery", () => processOneLicenseReminderDelivery(pool, notificationTransport, process.env.APP_ORIGIN ?? ''), idle)
+      if (licenseDeliveryEnabled && licenseDelivery === undefined && !stopped) {
+        licenseDelivery = isolated("license_delivery", () => processOneLicenseReminderDelivery(pool, licenseReminderTransport, process.env.APP_ORIGIN ?? ''), idle)
           .catch((error: unknown) => { failDatabase("license_delivery_failed", error); return idle; })
           .finally(() => { licenseDelivery = undefined; });
       }
       const dispatch = deliveryEnabled?await isolated("notification_dispatch", () => processOneNotificationDispatch(pool,notificationTransport), {status:'idle'} as Awaited<ReturnType<typeof processOneNotificationDispatch>>):{status:'idle'};
       if(deliveryEnabled||config.accountantMail!==undefined)await isolated("accountant_mail", () => processOneAccountantMail(pool,accountantMailTransport,accountantMailOrigin), {status:'idle'} as Awaited<ReturnType<typeof processOneAccountantMail>>);
       const notificationHealthy=!deliveryEnabled||await notificationDispatchHealthy(pool);
-      const licenseHealthy=!deliveryEnabled||await licenseReminderDeliveryHealthy(pool);
+      const licenseHealthy=!licenseDeliveryEnabled||await licenseReminderDeliveryHealthy(pool);
       licenseDeliveryFailure = licenseHealthy ? undefined : 'license_delivery_unavailable';
       const enqueue = await isolated("evidence_enqueue", () => processOneEvidenceJobEnqueue(pool), idle as Awaited<ReturnType<typeof processOneEvidenceJobEnqueue>>);
       const verificationEnqueue = await isolated("verification_enqueue", () => processOneEvidenceVerificationJobEnqueue(pool), idle as Awaited<ReturnType<typeof processOneEvidenceVerificationJobEnqueue>>);

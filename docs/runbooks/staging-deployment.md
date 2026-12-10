@@ -63,6 +63,23 @@ limited to five 10-MiB files per container.
 
 ## Configuration and secrets
 
+LIC-01 staging repair: the `recovery-status` workflow choice invokes the existing
+installed helper's `status` command, which runs the candidate's read-only recovery
+report. This works with older helpers without installing a privileged replacement.
+The report is invoked with Bash so a source archive's 0644 file mode is supported;
+an actual report failure still fails the workflow.
+
+License reminder email is independent of general operational notification email.
+The reviewed staging Compose profile enables `LICENSE_REMINDER_EMAIL_ENABLED`
+for the existing feature's explicitly selected, currently authorized recipients.
+`LICENSE_REMINDER_EMAIL_FROM` defaults to the existing verified sender and may be
+overridden in the private environment. It reuses the existing `RESEND_API_KEY` and
+HTTPS `APP_ORIGIN`; general notice email stays off. Other worker configurations
+remain disabled unless explicitly enabled; missing sender/key/origin refuses an
+enabled configuration rather than silently dropping mail. In-app license reminders do not
+require external delivery configuration. A configured sender is not delivery proof:
+verify a scheduled owner test reminder in the app and provider/recipient evidence.
+
 Use [staging.deployment.env.example](../../infra/env/staging.deployment.env.example)
 for the non-secret deployment profile and [staging.env.example](../../infra/env/staging.env.example)
 for secrets. Install them outside the checkout as

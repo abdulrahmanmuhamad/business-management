@@ -7,7 +7,7 @@ export type WorkerConfig = {
   readonly customerExportMinimumFreeBytes?: bigint;
 } & (
   | { readonly enabled: false }
-  | { readonly enabled: true; readonly databaseUrl: string; readonly privateObjectStorageRoot: string; readonly pncClaudeApiKey?: string; readonly notificationCapture?:{readonly mode:string;readonly directory:string}; readonly notificationEmail?:{readonly from:string;readonly apiKey:string}; readonly accountantMail?:{readonly from:string;readonly apiKey:string;readonly origin:string}; readonly notificationPush?:{readonly publicKey:string;readonly privateKey:string;readonly subject:string;readonly origins:readonly string[]}; readonly pncSynthetic?:true; readonly pncOcrPython?:string; readonly pncOcrPackages?:string; readonly quickbooksSecret?:string }
+  | { readonly enabled: true; readonly databaseUrl: string; readonly privateObjectStorageRoot: string; readonly pncClaudeApiKey?: string; readonly notificationCapture?:{readonly mode:string;readonly directory:string}; readonly notificationEmail?:{readonly from:string;readonly apiKey:string}; readonly licenseReminderEmail?:{readonly from:string;readonly apiKey:string}; readonly accountantMail?:{readonly from:string;readonly apiKey:string;readonly origin:string}; readonly notificationPush?:{readonly publicKey:string;readonly privateKey:string;readonly subject:string;readonly origins:readonly string[]}; readonly pncSynthetic?:true; readonly pncOcrPython?:string; readonly pncOcrPackages?:string; readonly quickbooksSecret?:string }
 );
 
 export function parseWorkerConfig(env: Readonly<Record<string, string | undefined>>): WorkerConfig {
@@ -56,6 +56,10 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
  if(env.NOTIFICATION_EXTERNAL_ENABLED!==undefined&&!['true','false'].includes(env.NOTIFICATION_EXTERNAL_ENABLED))throw Error('Invalid notification transport mode.');
  if(env.NOTIFICATION_EXTERNAL_ENABLED==='true'&&(env.NOTIFICATION_CAPTURE_ROOT||!['staging','production'].includes(env.BM_ENV??'')))throw Error('External notification delivery requires separately approved staging/production configuration.');
  const notificationEmail=env.NOTIFICATION_EXTERNAL_ENABLED==='true'&&env.NOTIFICATION_EMAIL_FROM&&env.RESEND_API_KEY?{from:env.NOTIFICATION_EMAIL_FROM,apiKey:env.RESEND_API_KEY}:undefined;
+ // A license's explicit email choice must not enable unrelated operational emails.
+ if(env.LICENSE_REMINDER_EMAIL_ENABLED!==undefined&&!['true','false'].includes(env.LICENSE_REMINDER_EMAIL_ENABLED))throw Error('Invalid license reminder email mode.');
+ if(env.LICENSE_REMINDER_EMAIL_ENABLED==='true'&&(env.NOTIFICATION_CAPTURE_ROOT||!['staging','production'].includes(env.BM_ENV??'')||!env.LICENSE_REMINDER_EMAIL_FROM?.trim()||!env.RESEND_API_KEY?.trim()||!/^https:\/\/[a-z0-9.-]+$/u.test(env.APP_ORIGIN??'')))throw Error('License reminder email requires staging/production, a sender, the email key and the https app origin.');
+ const licenseReminderEmail=env.LICENSE_REMINDER_EMAIL_ENABLED==='true'?{from:env.LICENSE_REMINDER_EMAIL_FROM??'',apiKey:env.RESEND_API_KEY??''}:undefined;
  const pushValues=[env.NOTIFICATION_PUSH_PUBLIC_KEY,env.NOTIFICATION_PUSH_PRIVATE_KEY,env.NOTIFICATION_PUSH_SUBJECT,env.NOTIFICATION_PUSH_ORIGINS];
  if(env.NOTIFICATION_EXTERNAL_ENABLED==='true'&&pushValues.some(Boolean)&&!pushValues.every(Boolean))throw Error('Incomplete notification push configuration.');
  const notificationPush=env.NOTIFICATION_EXTERNAL_ENABLED==='true'&&pushValues.every(Boolean)?{publicKey:(pushValues[0]??''),privateKey:(pushValues[1]??''),subject:(pushValues[2]??''),origins:(pushValues[3]??'').split(',')}:undefined;
@@ -72,5 +76,5 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
  // Owner, 21 Nov 2026: QuickBooks tokens are encrypted with the web app's secret (given to the worker under its own name).
  const quickbooksSecret=env.QUICKBOOKS_KEY_SECRET?.trim()||undefined;
  if(quickbooksSecret!==undefined&&quickbooksSecret.length<16)throw Error('QUICKBOOKS_KEY_SECRET is too short.');
- return { ...common, ...exportLimits, enabled: true, databaseUrl,...(quickbooksSecret?{quickbooksSecret}:{}), privateObjectStorageRoot, ...(pncClaudeApiKey?{pncClaudeApiKey}:{}), ...(notificationEmail?{notificationEmail}:{}),...(accountantMail?{accountantMail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
+ return { ...common, ...exportLimits, enabled: true, databaseUrl,...(quickbooksSecret?{quickbooksSecret}:{}), privateObjectStorageRoot, ...(pncClaudeApiKey?{pncClaudeApiKey}:{}), ...(notificationEmail?{notificationEmail}:{}),...(licenseReminderEmail?{licenseReminderEmail}:{}),...(accountantMail?{accountantMail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
 }

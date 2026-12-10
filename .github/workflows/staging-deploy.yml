@@ -118,6 +118,13 @@ jobs:
           sudo -n /usr/local/sbin/laila26-release verify-backup $SHA $BACKUP_SET
           EOF
               ;;
+            recovery-status)
+              # Older installed helpers support status, which also runs the
+              # candidate's read-only recovery report. No helper upgrade needed.
+              remote <<EOF
+          sudo -n /usr/local/sbin/laila26-release status $SHA
+          EOF
+              ;;
             *)
               remote <<EOF
           sudo -n /usr/local/sbin/laila26-release $STEP $SHA

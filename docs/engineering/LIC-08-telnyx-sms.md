@@ -67,7 +67,7 @@ planned program and explain its pending status without rewriting the existing ap
 
 ## Deployment and rollback
 
-Do not merge until independent current-head acceptance and required CI are green. Apply 260 and 261
+Do not merge until independent current-head acceptance and required CI are green. Apply 260 through 262
 before web/worker deployment. Leave all SMS enable/approval flags false until the operator
 completes formation, registration and profile configuration, then separately authorizes an
 allowlisted staging send. Configure Telnyx inbound webhook, STOP/HELP automatic responses,
@@ -96,3 +96,9 @@ After these corrections, the SMS, original license and queue-capability suites p
 all 78 real PostgreSQL tests. The targeted signed-callback/adapter tests passed15 cases;
 full type checks and the unchanged API contract derivation passed. Independent acceptance
 and final-source hosted browser evidence remain required.
+
+A further provider-status check found documented sending_failed and delivery_unconfirmed
+outcomes. Migration262 and the adapter retain both: send failure maps to delivery_failed;
+final uncertain delivery remains delivery_unconfirmed, is not retried and affects readiness.
+Settlement and delayed events preserve that final state. Existing migration260/261 bytes
+remain unchanged. A signed-provider live rehearsal remains pending registration.

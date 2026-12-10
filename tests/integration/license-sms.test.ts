@@ -214,3 +214,12 @@ it('keeps a waiting contact command bound to its original business', async () =>
   } finally { await pool.query('UPDATE bm_auth.sessions SET selected_tenant_id=$1 WHERE id=$2', [tenant, owner]); }
   expect(await licenseSmsContact(pool, owner)).toEqual(before);
 });
+it('preserves provider-final uncertain delivery across settlement and delayed events without retry', async () => {
+  await enroll(); const l = await license(); await due(l); const claim = await claimLicenseSms(worker); if (claim.status !== 'claimed') throw Error('Missing final-outcome fixture');
+  const event = { eventId: randomUUID(), kind: 'status', messageId: randomUUID(), occurredAt: new Date().toISOString(), from: '+12025550101', to: number, deliveryId: claim.id, status: 'delivery_unconfirmed', errorCode: null };
+  expect(await receiveLicenseSmsEvent(pool, event)).toBe(true);
+  expect(await settleLicenseSms(worker, claim.id, claim.token, 'accepted', event.messageId)).toBe(true);
+  await receiveLicenseSmsEvent(pool, { ...event, eventId: randomUUID(), status: 'sent' });
+  const settings = await licenseSmsSettings(pool, { sessionId: owner, locationId: location, licenseId: l.id }); expect(settings.deliveries[0]?.status).toBe('delivery_unconfirmed');
+  expect(await licenseSmsHealthy(worker)).toBe(false); expect((await claimLicenseSms(worker)).status).toBe('idle');
+});

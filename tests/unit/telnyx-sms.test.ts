@@ -100,3 +100,8 @@ it('keeps web and worker SMS deployment gates equivalent', async () => {
     expect(() => parseWorkerConfig({ ...env, ...change })).toThrow(); expect(() => telnyxSmsConfig({ ...env, ...change })).toThrow();
   }
 });
+it('retains provider-final send failures and uncertain delivery as explicit outcomes', () => {
+  expect(parseTelnyxSmsEvent(event('message.finalized', 'sending_failed'))).toMatchObject({ kind: 'status', status: 'delivery_failed' });
+  expect(parseTelnyxSmsEvent(event('message.finalized', 'delivery_unconfirmed'))).toMatchObject({ kind: 'status', status: 'delivery_unconfirmed' });
+  expect(parseTelnyxSmsEvent(event('message.sent', 'sending_failed'))).toBeNull();
+});

@@ -91,7 +91,7 @@ request address before accepting an initial provider-message association.
 
 ## Database, delivery and rollback
 
-Apply migrations 260 and 261 using the migration principal before releasing web/worker together.
+Apply migrations 260 through 262 using the migration principal before releasing web/worker together.
 All new tenant tables force RLS; the app/worker receive function execution only. Per-license
 SMS selections use an independent revision and the current license version. Current role,
 source access, cycle, selected membership, verified phone version and consent are checked
@@ -103,13 +103,15 @@ The worker makes one provider request per claimed attempt. Unknown acceptance or
 attempt becomes `unknown`, without automatic resend. Signed callbacks correlate profile,
 sender, recipient, attempt and provider message ID. Duplicate events are harmless; late
 `sent` events cannot overwrite final delivery outcomes. Failure codes such as 40010 are
-shown as delivery failures, not success. Readiness also reports unresolved current-cycle
+shown as delivery failures, not success. Provider-final `delivery_unconfirmed` stays
+explicitly unconfirmed, reduces readiness and is never resent. `sending_failed` records
+a failure; late sent/acceptance events cannot erase either final outcome. Readiness also reports unresolved current-cycle
 failures. Email/app channels retain their existing independent delivery behavior.
 
 As with any external send, an opt-out arriving after the final authorization and during the
 network request cannot recall a submitted message. Provider STOP blocking is a second layer.
 Disable `LICENSE_SMS_ENABLED` on both services for rollback; continue accepting signed STOP
-and delivery callbacks. Keep migrations 260/261 and delivery/consent history; never drop or rewrite
+and delivery callbacks. Keep migrations 260–262 and delivery/consent history; never drop or rewrite
 those tables to roll back the application.
 
 ## Sources checked 10 December 2026

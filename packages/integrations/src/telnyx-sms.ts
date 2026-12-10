@@ -100,7 +100,7 @@ export function verifyTelnyxWebhook(raw: string, signature: string | null, times
 export type TelnyxSmsEvent = {
   readonly eventId: string; readonly messageId: string; readonly occurredAt: string;
   readonly profileId: string; readonly from: string; readonly to: string;
-  readonly kind: 'status'; readonly callbackUrl: string | null; readonly status: 'sent' | 'delivered' | 'delivery_failed'; readonly errorCode: string | null;
+  readonly kind: 'status'; readonly callbackUrl: string | null; readonly status: 'sent' | 'delivered' | 'delivery_failed' | 'delivery_unconfirmed'; readonly errorCode: string | null;
 } | {
   readonly eventId: string; readonly messageId: string; readonly occurredAt: string;
   readonly profileId: string; readonly from: string; readonly to: string;
@@ -121,8 +121,8 @@ export function parseTelnyxSmsEvent(body: unknown): TelnyxSmsEvent | null {
     return keyword === 'HELP' || keyword === 'INFO' ? { ...base, kind: 'help' } : null;
   }
   if (p.direction !== 'outbound' || !['message.sent', 'message.finalized'].includes(String(data.event_type))) return null;
-  const status = p.to[0].status;
-  if (status !== 'sent' && status !== 'delivered' && status !== 'delivery_failed') return null;
+  const status = p.to[0].status === 'sending_failed' ? 'delivery_failed' : p.to[0].status;
+  if (status !== 'sent' && status !== 'delivered' && status !== 'delivery_failed' && status !== 'delivery_unconfirmed') return null;
   if (data.event_type === 'message.sent' && status !== 'sent') return null;
   const first = Array.isArray(p.errors) && object(p.errors[0]) ? p.errors[0] : null;
   const errorCode = first && /^(?:[0-9]{1,8})$/u.test(String(first.code)) ? String(first.code) : null;

@@ -2,17 +2,17 @@
   "schema_version": 1,
   "repository": "abdulrahmanmuhamad/business-management",
   "issue": 310,
-  "scope": "Finish PR309, then PR301, then verify exact staging. Stop before SMS.",
+  "scope": "Fix remaining staging issues; verify license upload, Haiku extraction and email/app reminders end to end; stop before SMS or new features.",
   "owner": {
-    "status": "surrendered",
-    "token": "gas-station-310-continuation-20261209T082943Z-90fea-a71943",
-    "session": "continuation:20261209T082943Z;workspace:/workspace/scratch/90fea9107891",
+    "status": "active",
+    "token": "gas-station-310-staging-license-20261210-90fea9107891",
+    "session": "foreground staging/license completion; workspace:/workspace/scratch/90fea9107891",
     "automation_id": "Automation_e0761c3dbc348191a8c4a4e96fb29b8d"
   },
-  "active_task": "PR301 exact composition review and current-head CI",
-  "phase": "blocked_PR301_independent_composition_acceptance",
+  "active_task": "Fix remaining staging issues; verify license upload, Haiku extraction and email/app reminders end to end; stop before SMS or new features.",
+  "phase": "staging_checks_remediation_and_license_e2e",
   "source": {
-    "main": "641f15ad82536066029068bc23a31b73aadd4683",
+    "main": "2224c45804ff7c0771abb5e913bf0bcdd1572d31",
     "pr309": "2161e98b7f47660ff6ab5b446ec1af1dd20071b4",
     "pr301": "63454a62ca37bacda1a793bb9d3a06536eaa4d14",
     "pr309_tree": "d5b26facaa2198f213c5f348d7c5206e57d5f059",
@@ -272,6 +272,12 @@
       "token": "gas-station-310-continuation-20261209T082943Z-90fea-a71943",
       "parent": "8621542b90a1ad1954dd9c72c4b73bd8324e8232",
       "evidence": "Source/PR/issue/pause effects reconciled; no local server/database/test/source process or uncertain mutation in flight. Only hosted CI continues without source ownership. No engineering after surrender."
+    },
+    {
+      "event": "foreground_claim_staging_license_completion",
+      "token": "gas-station-310-staging-license-20261210-90fea9107891",
+      "observed_parent": "32bfb5579602e8f5369197d87e0da4a336d6b9e4",
+      "evidence": "Owner explicitly requested fixing remaining staging checks and end-to-end license verification; prior coordinator positively surrendered and continuation is paused. PR301 merge and merged-source CI verified. No subagents, SMS, new features, production or real customer communications."
     }
   ],
   "next_dependency_gate": "Independent Lead/QA acceptance of exact PR30163454a62/tree4bd47bee and both fresh full CI families48261875720/48261883636 with actual required jobs. Then refresh authority/main/head, guarded normal merge, actual merged-main CI, exact staging receive/build/preflight/deploy/health and authenticated acceptance. Stop before SMS. Resume same saved paused continuation only; no new dispatcher.",

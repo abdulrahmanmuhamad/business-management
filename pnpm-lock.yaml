@@ -237,6 +237,15 @@ importers:
         specifier: 0.17.3
         version: 0.17.3
 
+  packages/api-client:
+    dependencies:
+      '@bm/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@bm/domain':
+        specifier: workspace:*
+        version: link:../domain
+
   packages/contracts:
     dependencies:
       '@apidevtools/swagger-parser':

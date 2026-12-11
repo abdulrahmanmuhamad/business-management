@@ -25,6 +25,20 @@ const openapiPath = resolve(generated, "openapi.json");
 const openapiDocument = JSON.parse(await readFile(openapiPath, "utf8"));
 await SwaggerParser.validate(openapiPath);
 
+// The portable client catalogue is a subset of this exact served contract.
+// No endpoint or accepted response is inferred from a UI or provider fixture.
+{
+  const { clientOperations } = await import(pathToFileURL(resolve(packageRoot, "src/client-boundary.ts")).href);
+  for (const [name, entry] of Object.entries(clientOperations)) {
+    const operation = openapiDocument.paths?.[entry.path]?.[entry.method.toLowerCase()];
+    if (!operation || operation["x-bm-implemented"] === false || !operation.responses?.[String(entry.success)]) {
+      throw new Error(`Portable operation ${name} does not match the served OpenAPI method/path/status.`);
+    }
+  }
+  console.log(`Portable client: ${Object.keys(clientOperations).length} operations match the served contract.`);
+}
+
+
 const requiredRepaymentOperations = [
   ["/advances/{advanceId}/repayments", "post", "recordAdvanceRepayment"],
   ["/repayments/{repaymentId}/reversal", "post", "reverseAdvanceRepayment"],

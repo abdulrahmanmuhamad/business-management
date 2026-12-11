@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "provider": "WinSW official GitHub release",
+  "release": "v2.14.2",
+  "published_at": "2026-11-29T18:34:25Z",
+  "verified_at": "2026-12-10",
+  "architecture": "windows-x64",
+  "asset": "WinSW-x64.exe",
+  "bytes": 18845338,
+  "sha256": "77bc980a0ad882ada588d7682ad4281fcdf4a540e6dd599e35d3a28d1f622448",
+  "release_url": "https://github.com/winsw/winsw/releases/tag/v2.14.2",
+  "asset_url": "https://github.com/winsw/winsw/releases/download/v2.14.2/WinSW-x64.exe",
+  "official_metadata_url": "https://api.github.com/repos/winsw/winsw/releases/tags/v2.14.2",
+  "configuration_source": "https://github.com/winsw/winsw/blob/v2.14.2/doc/xmlConfigFile.md",
+  "installation_source": "https://github.com/winsw/winsw/blob/v2.14.2/doc/installation.md",
+  "verification_boundary": "Official release metadata and pinned configuration documentation read; this packaging ticket did not execute Windows, install WinSW, or assert Authenticode signing. The host executable must be obtained through the approved operator distribution route and match this SHA256 and size."
+}

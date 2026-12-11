@@ -5,3 +5,5 @@ export const generatedContractFiles = [
   "openapi.json",
   "schemas.json"
 ] as const;
+
+export * from "./client-boundary.js";

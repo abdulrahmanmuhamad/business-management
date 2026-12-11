@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import {
   applyLocationOperationsPreset, claimPosReading, createDatabasePool, createScheduleVersion, failPosReading, publishScheduleVersion, setCalendarPattern,
   savePosSetup, settlePosReading, type PosReading
@@ -8,6 +8,13 @@ import { actorContext, createHttpTenant, createTenantActor, inspectionPool, muta
 // Owner, 18 Nov 2026: POS day reports and shift tills replace the old POS page (migration 160). The photo reader
 // (Claude Haiku 5.5) does not run in tests: the test settles what it would return, through the worker's own functions.
 const worker = createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? '');
+test.afterAll(async () => { await worker.end(); });
+
+async function closeFixture(contexts: readonly BrowserContext[], pool: ReturnType<typeof runtimePool>) {
+  const results = await Promise.allSettled([...contexts.map(context => context.close()), pool.end()]);
+  const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
+  if (failures.length > 0) throw new AggregateError(failures, 'POS browser fixture cleanup failed.');
+}
 const half = (ms: number) => Math.floor(ms / 1_800_000) * 1_800_000;
 const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
@@ -73,11 +80,17 @@ test('Day report and shift tills: sent, read, checked, flagged and fixed; set up
     shifts: [{ label: 'Day shift', start: hhmm(start), end: hhmm(start + 12 * 3_600_000), staff_needed: 2, duties: [] },
       { label: 'Night shift', start: hhmm(start + 12 * 3_600_000), end: hhmm(start), staff_needed: 1, duties: ['pos_report'] }] });
   const phone = { viewport: { width: 390, height: 844 } };
-  const ownerContext = await actorContext(browser, target.owner), owner = await ownerContext.newPage();
-  const samPage = await (await actorContext(browser, sam)).newPage(), moatazPage = await (await actorContext(browser, moataz)).newPage();
-  const monaPage = await (await actorContext(browser, manager)).newPage();
-  for (const page of [samPage, moatazPage, monaPage]) await page.setViewportSize(phone.viewport);
+  const contexts: BrowserContext[] = [];
+  const openPage = async (actor: HttpActor) => {
+    const context = await actorContext(browser, actor);
+    contexts.push(context);
+    return context.newPage();
+  };
   try {
+    const owner = await openPage(target.owner);
+    const samPage = await openPage(sam), moatazPage = await openPage(moataz);
+    const monaPage = await openPage(manager);
+    for (const page of [samPage, moatazPage, monaPage]) await page.setViewportSize(phone.viewport);
     // Operational setup: POS till on, two registers on the Day shift, alert above $20.
     await owner.goto(`/administration?location=${location}`);
     const setup = owner.getByRole('region', { name: /^POS reports ·/u });
@@ -125,7 +138,7 @@ test('Day report and shift tills: sent, read, checked, flagged and fixed; set up
     // that differs shows what the report says.
     const ownerHeaders = { origin: 'http://localhost:3100', 'sec-fetch-site': 'same-origin' }, ledger = `/api/v1/locations/${location}/fuel-ledger`;
     const fuelToday = (await (await owner.request.get(`${ledger}?through=2026-01-01`, { headers: ownerHeaders })).json() as { today: string }).today;
-    expect((await owner.request.post(`${ledger}/start`, { headers: { ...mutationHeaders(crypto.randomUUID()), ...ownerHeaders },
+    expect((await owner.request.post(`${ledger}/start`, { headers: { ...mutationHeaders(), ...ownerHeaders },
       data: { starts: [{ product: 'regular', start_date: fuelToday, opening: 9000 }, { product: 'premium', start_date: fuelToday, opening: 3000 }] } })).status()).toBe(200);
     await owner.goto(`/operations?location=${location}&module=fuel`);
     const sold = owner.getByRole('group', { name: 'Gallons sold' });
@@ -224,7 +237,7 @@ test('Day report and shift tills: sent, read, checked, flagged and fixed; set up
     await owner.setViewportSize(phone.viewport);
     await setup.screenshot({ path: info.outputPath('pos-setup.png') });
   } finally {
-    await ownerContext.close(); await pool.end();
+    await closeFixture(contexts, pool);
   }
 });
 
@@ -242,10 +255,15 @@ test('POS cases from the canvas: till off for managers (J), nothing to send (G),
       localStartAt: new Date(next).toISOString().slice(0, 19), localEndAt: new Date(next + 4 * 3_600_000).toISOString().slice(0, 19),
       resolvedStartAt: new Date(next).toISOString(), resolvedEndAt: new Date(next + 4 * 3_600_000).toISOString(), startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0,
       responsibilities: [], overlapApproved: false }] });
-  const mikeContext = await actorContext(browser, manager), mike = await mikeContext.newPage();
-  const noraContext = await actorContext(browser, worker1), nora = await noraContext.newPage();
-  for (const page of [mike, nora]) await page.setViewportSize({ width: 390, height: 844 });
+  const contexts: BrowserContext[] = [];
+  const openPage = async (actor: HttpActor) => {
+    const context = await actorContext(browser, actor);
+    contexts.push(context);
+    return context.newPage();
+  };
   try {
+    const mike = await openPage(manager), nora = await openPage(worker1);
+    for (const page of [mike, nora]) await page.setViewportSize({ width: 390, height: 844 });
     // J: the till is off, but managers and owners still see Shift tills and are told how to turn it on.
     await mike.goto(`/pos?location=${location}`);
     await mike.getByRole('navigation', { name: 'POS reports' }).getByRole('button', { name: 'Shift tills' }).click();
@@ -263,6 +281,6 @@ test('POS cases from the canvas: till off for managers (J), nothing to send (G),
     await expect(nora.getByText('You’re not on a shift now. Tills are sent during your shift, or within your grace time after clock-out.')).toBeVisible();
     await expect(nora.getByText(/^Next shift: /u)).toBeVisible();
   } finally {
-    await mikeContext.close(); await noraContext.close(); await pool.end();
+    await closeFixture(contexts, pool);
   }
 });

@@ -1,7 +1,7 @@
 import { openOwnerPerson, saveOwnerReview } from './owner-access-helpers';
 import { randomUUID } from "node:crypto";
 import { required } from '../support/required-value';
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Browser, type CDPSession, type Locator, type Page } from "@playwright/test";
 import {
   addTenantMembership,
   createLocationShiftTemplate,
@@ -26,7 +26,42 @@ import {
   runtimePool
 } from "./bm013-http-helpers.js";
 
-function watchBrowser(page: Page, issues: string[]): void {
+async function watchNativeCrashes(browser: Browser, issues: string[]): Promise<CDPSession> {
+  const session = await browser.newBrowserCDPSession();
+  try {
+    session.on("Target.targetCrashed", (payload: unknown) => {
+      if (payload === null || typeof payload !== "object") {
+        issues.push("browser: native crash diagnostic received an invalid event");
+        return;
+      }
+      const native = payload as { readonly status?: unknown; readonly errorCode?: unknown };
+      if (typeof native.errorCode !== "number" || !Number.isSafeInteger(native.errorCode)) {
+        issues.push("browser: native crash diagnostic received an invalid integer error code");
+        return;
+      }
+      const status = typeof native.status === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(native.status)
+        ? native.status : "unrecognized";
+      const at = new Date().toISOString();
+      issues.push(`browser: native target crashed at ${at}`);
+      // Only bounded native status, integer code and time; never target IDs/info or browser data.
+      console.error(`BM_TEST_NATIVE_TARGET_CRASH ${JSON.stringify({ at, status, errorCode: native.errorCode })}`);
+    });
+    await session.send("Target.setDiscoverTargets", { discover: true });
+    return session;
+  } catch (error) {
+    const cleanup = await Promise.allSettled([session.detach()]);
+    const failures = cleanup.flatMap(result => result.status === "rejected" ? [result.reason] : []);
+    throw new AggregateError([error, ...failures], "Native crash diagnostic setup failed.");
+  }
+}
+
+function watchBrowser(page: Page, issues: string[], role: string): void {
+  page.on("crash", () => {
+    const at = new Date().toISOString();
+    issues.push(`${role}: renderer crashed at ${at}`);
+    // Fixed actor labels and timestamps only; no URL, cookie or response body.
+    console.error(`BM_TEST_PAGE_CRASH ${JSON.stringify({ at, role })}`);
+  });
   page.on("console", (message) => {
     if (message.type() === "error") {
       const source = message.location().url;
@@ -240,16 +275,19 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
   const restrictedWorker = await actorContext(browser, restrictedEmployee, "UTC");
   const managerContext = await actorContext(browser, manager, "UTC");
   const browserIssues: string[] = [];
-  const ownerPage = await owner.newPage();
-  const workerPage = await worker.newPage();
-  const restrictedWorkerPage = await restrictedWorker.newPage();
-  const managerPage = await managerContext.newPage();
-  watchBrowser(ownerPage, browserIssues);
-  watchBrowser(workerPage, browserIssues);
-  watchBrowser(restrictedWorkerPage, browserIssues);
-  watchBrowser(managerPage, browserIssues);
-
+  let nativeCrashSession: CDPSession | undefined;
+  let primaryFailures: unknown[] = [];
   try {
+    nativeCrashSession = await watchNativeCrashes(browser, browserIssues);
+    const ownerPage = await owner.newPage();
+    const workerPage = await worker.newPage();
+    const restrictedWorkerPage = await restrictedWorker.newPage();
+    const managerPage = await managerContext.newPage();
+    watchBrowser(ownerPage, browserIssues, "owner");
+    watchBrowser(workerPage, browserIssues, "worker");
+    watchBrowser(restrictedWorkerPage, browserIssues, "restricted-worker");
+    watchBrowser(managerPage, browserIssues, "manager");
+
     await ownerPage.setViewportSize({ width: 1366, height: 820 });
     const emptyPayoutsPromise = ownerPage.waitForResponse((response) =>
       response.request().method() === "GET" &&
@@ -555,11 +593,17 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await ownerPage.setViewportSize({width:320,height:568});expect(await ownerPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);await ownerPage.screenshot({path:testInfo.outputPath("v1-administration-320.png"),fullPage:true});
     await expect(ownerPage.getByText("Request origin is not authorized.", { exact: true })).toHaveCount(0);
     expect(browserIssues).toEqual([]);
+  } catch (error) {
+    primaryFailures = [error];
+    throw error;
   } finally {
     const cleanup = await Promise.allSettled([
+      ...(nativeCrashSession === undefined ? [] : [nativeCrashSession.detach()]),
       owner.close(), worker.close(), restrictedWorker.close(), managerContext.close(), pool.end(), inspector.end()
     ]);
     const failures = cleanup.filter((result): result is PromiseRejectedResult => result.status === "rejected");
-    if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason), "V1 browser workflow cleanup failed.");
+    if (failures.length > 0) throw new AggregateError(
+      [...primaryFailures, ...failures.map(result => result.reason)], "V1 browser workflow cleanup failed."
+    );
   }
 });

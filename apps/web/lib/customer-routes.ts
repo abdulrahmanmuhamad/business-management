@@ -15,8 +15,14 @@ const refuse = (code: string, status: number, message: string) => reply({ code, 
 async function authenticatedContext(request: Request): Promise<string | Response> {
   try {
     const session = await auth.api.getSession({ headers: request.headers });
-    return session !== null && isSessionValidAt(new Date(session.session.expiresAt), new Date())
-      ? session.session.id : refuse("UNAUTHENTICATED", 401, "Sign in again.");
+    if (session === null || !isSessionValidAt(new Date(session.session.expiresAt), new Date())) {
+      return refuse("UNAUTHENTICATED", 401, "Sign in again.");
+    }
+    const expected = request.headers.get("x-bm-expected-session");
+    if (expected !== null && expected !== session.session.id) {
+      return refuse("SESSION_CHANGED", 409, "Sign-in changed. Keep the original setup reference and review its status before continuing.");
+    }
+    return session.session.id;
   } catch { return refuse("UNAVAILABLE", 503, "Sign-in status is unavailable right now."); }
 }
 function failure(error: unknown) {

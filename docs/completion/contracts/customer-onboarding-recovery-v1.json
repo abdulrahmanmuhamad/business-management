@@ -1,0 +1,78 @@
+{
+  "version": "1.2",
+  "ticket": "SAAS-01.RECOVERY",
+  "base": "a0789cd33e63a3909d78eea9aed488e34323c148",
+  "owners": {
+    "foundation": [
+      "packages/database/migrations/264_customer_onboarding_recovery.sql",
+      "packages/database/src/customers.ts",
+      "packages/database/src/index.ts",
+      "tests/integration/customer-onboarding-recovery.test.ts"
+    ],
+    "lead": [
+      "apps/web/lib/customer-onboarding-routes.ts",
+      "apps/web/app/api/v1/platform/customer-onboarding/route.ts",
+      "apps/web/app/api/v1/me/customer-onboarding/[setupId]/route.ts",
+      "tests/unit/customer-onboarding-routes.test.ts",
+      "docs/m0/contracts/**",
+      "packages/contracts/src/generated/**",
+      "docs/completion/contracts/customer-onboarding-recovery-v1.json",
+      "apps/web/lib/customer-routes.ts",
+      "apps/web/app/api/v1/session/tenant/route.ts",
+      "scripts/test-e2e.mjs",
+      "tsconfig.repair-tests.json",
+      "tests/e2e/database-outage.spec.ts (independent loopback test-server binding; no assertion changes)"
+    ],
+    "application": "Previously reserved onboarding UI/model/gate/link/test paths only; docs/completion/OWNERSHIP.md is Application-owned until its handover."
+  },
+  "db_functions": {
+    "startRecoverableCustomerSetup(pool,sessionId,intent,idempotencyKey)": "Promise<CustomerSetupRecovery>",
+    "readOperatorCustomerSetupRecovery(pool,sessionId,cursor?)": "Promise<CustomerSetupRecoveryPage>",
+    "readOwnCustomerSetupReview(pool,sessionId,setupId)": "Promise<CustomerSetupReview>"
+  },
+  "types": {
+    "CustomerSetupReview": {
+      "setup": "existing CustomerSetup (unchanged)",
+      "intent": "Required<CustomerSetupIntent>, exact normalized source intent including both cutoff fields"
+    },
+    "CustomerSetupRecovery": {
+      "setup": "existing CustomerSetup (unchanged)",
+      "intent": "Required<CustomerSetupIntent>",
+      "command_key": "original canonical setup key (operator only)",
+      "intent_sha256": "lowercase SHA256 of normalized immutable intent"
+    },
+    "CustomerSetupRecoveryPage": {
+      "items": "readonly CustomerSetupRecovery[]",
+      "next_cursor": "{created_at:string,id:string}|null; bounded stable descending page (at most50)"
+    }
+  },
+  "http": {
+    "POST /platform/customer-onboarding": {
+      "body": "existing CustomerSetupIntent; Idempotency-Key required",
+      "success": "200 CustomerSetupRecovery; atomic recover-or-create (existing business is not a failure)"
+    },
+    "GET /platform/customer-onboarding": {
+      "query": "optional cursor_created_at and cursor_id together",
+      "success": "200 CustomerSetupRecoveryPage; actor-scoped current operator records"
+    },
+    "GET /me/customer-onboarding/{setupId}": {
+      "success": "200 CustomerSetupReview; verified actual addressed owner only"
+    }
+  },
+  "gates": "New functions global off and explicit user allowlist empty on migration; HTTP/UI additionally default-off environment gate plus exact user-ID allowlist. Existing APIs/contracts retain behavior and shape. New methods require both existing current principal/role authority and new gate. No messages/billing/provider/new scheduled jobs.",
+  "atomic_start": "Keep original request key+normalized body receipt immutable; serialize with existing key/operator locks in same order. Same key changed intent -> conflict. Same operator exact normalized existing intent -> recover ONE existing setup; multiple existing matches -> conflict for explicit review. Persist new request-key alias to canonical setup and hash when recovering so changed retries cannot reuse an unbound identity. No time/amount/name heuristic and no automatic cross-operator merge. Preserve historical duplicate setups; never delete/rewrite them. Validate before any user/setup insertion.",
+  "recovery": "Bounded operator list reconstructs existing immutable source intent/key after reload; cursor validation and current authority. Negative snapshots are not save refusals. New-create always uses atomic guarded operation, so in-flight commit and new key cannot silently duplicate same operator exact intent. Owner review must show exact calendar cutoffs from stored intent before acceptance. Existing setup/provision IDs remain canonical; switching business requires existing owner-only tenant endpoint.",
+  "acceptance": [
+    "concurrent same/new key exact-intent convergence to one setup and original owner enrollment",
+    "changed key/body conflict including alias receipts",
+    "existing ambiguous duplicates preserved and held",
+    "current operator/session/support/revoked/expired authority and isolation after lock wait",
+    "global/actor default-off and kill fence",
+    "bounded stable operator paging and owner-only exact calendar review",
+    "original001-263 bytes unchanged; clean/populated263->264/replay; old APIs on264 unchanged",
+    "lost response/reload and create-to-accept-to-provision browser workflow with no real communication",
+    "old API cannot bypass a newly reserved alias key; changed/same alias retry holds BM409 without partial user/setup effects, canonical legacy replay unchanged"
+  ],
+  "alias_namespace": "Additive BEFORE INSERT guard on customer_setups forbids a new canonical row whose operator/key is already bound by an immutable recovery alias. This narrow new-key collision returns BM409 under older APIs for same or changed body; ordinary historical canonical requests and reply shapes remain unchanged. Persisted alias identity survives disable/rollback; no history is rewritten. Test concurrent old/new callers, canonical replay, alias collisions and transaction rollback with no orphan owner.",
+  "session_precondition": "The three NEW operations require x-bm-expected-session equal to the actual authenticated session ID. Missing/mismatch409 before body/DB. It is only a client-context precondition, never authorization. Existing customer-routes and session/tenant enforce it only when supplied; legacy callers without it remain unchanged. UI supplies its captured session ID on all scoped reads/writes, acceptance/provision and business selection. Abort/stale callbacks retain original unknown outcome; no client claim overrides server identity."
+}

@@ -22,7 +22,11 @@ export interface RegisterDeviceContext {
   readonly device_id: string; readonly connection_id: string; readonly system: string; readonly collector: string; readonly state: RegisterState;
   readonly settings: Record<string, string | number>; readonly secrets_enc: string | null; readonly location_name: string;
 }
-export interface RegisterReceiveDoc { readonly key: string; readonly hash: string; readonly problem: string | null; readonly transactions: readonly unknown[] }
+export interface RegisterReceiveDoc {
+  readonly key: string; readonly hash: string; readonly problem: string | null; readonly transactions: readonly unknown[];
+  /** Internal server parser assertion; never accepted directly from a connector HTTP body. */
+  readonly validation_profile?: "strict-v1";
+}
 export interface RegisterReceiveResult { readonly state: RegisterState; readonly accepted: readonly string[]; readonly added: number; readonly duplicates: number }
 export interface RegisterDay {
   readonly date: string; readonly today: string; readonly timezone: string; readonly connected: boolean; readonly devices_online: number;
@@ -82,6 +86,13 @@ export const pairRegisterDevice = (pool: DatabasePool, input: { codeHash: string
 
 export const registerDeviceContext = (pool: DatabasePool, tokenHash: string) =>
   one<RegisterDeviceContext>(pool, "SELECT bm.register_device($1) AS result", [tokenHash]);
+
+/** True means strict parsing is REQUIRED, including while killed/disabled. This is not admission permission.
+ * The designation is retained, so a held raw file cannot be retried through a legacy parser after disable.
+ * No tenant identifiers or activation controls are returned. Schema263 must precede this application build.
+ */
+export const readRegisterIntakePolicy = (pool: DatabasePool, tokenHash: string) =>
+  one<boolean>(pool, "SELECT bm.register_intake_policy($1) AS result", [tokenHash]);
 
 export const registerHeartbeat = (pool: DatabasePool, input: { tokenHash: string; agentVersion: string; status: Record<string, unknown>; problem: string | null }) =>
   one<{ state: RegisterState }>(pool, "SELECT bm.register_heartbeat($1,$2,$3::jsonb,$4) AS result",

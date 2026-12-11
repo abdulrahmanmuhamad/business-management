@@ -35,6 +35,16 @@ test("export cannot be changed or turned into a security-table/SQL import", () =
     assert.throws(() => validateTenantRecoveryExport({ ...changed, sha256: recoveryDigest(changed) }), /EXPORT_INVALID/u);
   }
 });
+test("intake exception history can be restored without restoring old activation policy", () => {
+  const base = { format: "bm-tenant-missing-row-export-v1", tenantId: tenant, source: { format: "bm-authenticated-recovery-source-v1",
+    setId: "20261208T120000Z-aaaaaaaaaaaa", sourceSha: "a".repeat(40), publicationSha256: "b".repeat(64), dumpSha256: "c".repeat(64) },
+    tables: [{ name: "register_intake_exceptions", rows: [] }] };
+  assert.doesNotThrow(() => validateTenantRecoveryExport({ ...base, sha256: recoveryDigest(base) }));
+  for (const name of ["register_intake_control", "register_intake_allowlist"]) {
+    const unsafe = { ...base, tables: [{ name, rows: [] }] };
+    assert.throws(() => validateTenantRecoveryExport({ ...unsafe, sha256: recoveryDigest(unsafe) }), /EXPORT_INVALID/u);
+  }
+});
 test("only this tenant's authoritative original file references are recoverable", () => {
   const row = { tenant_id: tenant, storage_provider: "local-private", storage_key: key, byte_size: 22_020_096, checksum_sha256: "a".repeat(64) };
   const data = { tenantId: tenant, tables: [{ name: "document_objects", rows: [{ value: JSON.stringify(row) }] }] };

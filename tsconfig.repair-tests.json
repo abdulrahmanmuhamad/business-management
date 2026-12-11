@@ -18,6 +18,12 @@
       ],
       "@bm/integrations": [
         "./packages/integrations/src/index.ts"
+      ],
+      "@bm/api-client": [
+        "./packages/api-client/src/index.ts"
+      ],
+      "@bm/contracts": [
+        "./packages/contracts/src/index.ts"
       ]
     }
   },
@@ -76,6 +82,24 @@
     "tests/unit/telnyx-sms.test.ts",
     "tests/unit/license-sms-routes.test.ts",
     "tests/integration/license-sms.test.ts",
-    "tests/e2e/license-sms.spec.ts"
+    "tests/e2e/license-sms.spec.ts",
+    "tests/unit/portable-api-client.test.ts",
+    "tests/unit/source-facts.test.ts",
+    "tests/unit/connector-durability.test.ts",
+    "tests/unit/connector-release.test.ts",
+    "tests/unit/register-catalog.test.ts",
+    "tests/unit/register-strict-parser.test.ts",
+    "tests/unit/register-strict-route.test.ts",
+    "tests/integration/register-intake-safety.test.ts",
+    "tests/e2e/register-connection.spec.ts",
+    "tests/e2e/register-strict-intake.spec.ts",
+    "tests/unit/customer-onboarding-model.test.ts",
+    "tests/unit/customer-onboarding-ui-gate.test.ts",
+    "tests/unit/customer-onboarding-routes.test.ts",
+    "tests/integration/customer-onboarding-recovery.test.ts",
+    "tests/e2e/customer-onboarding.spec.ts",
+    "tests/integration/safe-drop-list-scope.test.ts",
+    "tests/e2e/pos-reports.spec.ts",
+    "tests/e2e/personal-entries-capabilities.spec.ts"
   ]
 }

@@ -1,0 +1,49 @@
+{
+  "parent_blob": "f04dd45ca0fe53f66569e19cb1dce1a1cce30829:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "5b29be81a26cfa6741e2bbfc7883c525dff8b5d1a474488e85c4be984ba5ffb2",
+  "new_operations": {
+    "get /platform/customer-onboarding": "61de14c8a0c76b862f027bcb939a323af96c0fe258818b18fdc9a1a1a136d74c",
+    "post /platform/customer-onboarding": "a98b9f12ee574dbd10c542d63f0bd3dadbea8ca2c94909c1f2c4a9dcfc22fdc3",
+    "get /me/customer-onboarding/{setupId}": "616f1783acf5f1e9f130fa65d1a6b1c2900847e34a449cc7c4c69cb7683a5be6"
+  },
+  "new_schemas": {
+    "CodeCustomerSetupRecovery": "8742310429df4db45358991b3cf7986e1c2c08273bd6bbb30c5877543aa6da2e",
+    "CodeCustomerSetupRecoveryCursor": "e88738bbfc5045d258df606216fd52dabb463822f8a9d20427b0d22550fdee06",
+    "CodeCustomerSetupRecoveryPage": "26f4cdfa0bccde284b85f9648bed71f708e6ea21675dbcc444d79fdf01753774",
+    "CodeCustomerSetupReview": "c2107771ea022fd070685c4f49ba019e6270fc7235e8d42abce40ebb3383ff06"
+  },
+  "existing_operations": {
+    "post /session/tenant": {
+      "before": "b951589be4fb6182e90c0e8a2b90733506938bb95a7ffdf961a2ee4cf45a8bcc",
+      "after": "5ce098aef5cb5b953793d1cb1a8d72c243a528149827697d93b6b3fd97bc094a"
+    },
+    "get /customer/lifecycle": {
+      "before": "4dcc9baadbfaa6a6fa106c49fee2a416554569bde983235c9e88c9251d57c3bf",
+      "after": "ac5941dd66a96a0d91d92b50a3116b680fa0c631dc828cbb8615b31210de31ae"
+    },
+    "post /platform/customer-setups": {
+      "before": "600ab34db4d0ec4add143a5bf2ee2da57c3328e085cf7496b2d57476ef0dbd3b",
+      "after": "d25f8517886b03480274099187efbb2059969676bc854bcd67528273277ec3b4"
+    },
+    "get /platform/customer-setups/{setupId}": {
+      "before": "55ea69685f269e925e12f6736269c80b5deabdc642d3cec6c26eb3783c9fe3a2",
+      "after": "ff337abd7a785c188ffb18ace8c01846e6ae0392a901789835127e5960271dc6"
+    },
+    "post /platform/customer-setups/{setupId}/provision": {
+      "before": "7015da4b433a145d3b1938691acbaa3ad433b850095951b693e7be9c21e0ae32",
+      "after": "567547e8a696c65145cede8a43888e44f80fded4a63bda22dafe39699478b602"
+    },
+    "post /platform/customers/{tenantId}/lifecycle": {
+      "before": "9654c5074d53afa5250da05eb8b3fcc51b3008a80dd67b6b0f9598b3c7af00f3",
+      "after": "37585bd735f4bc84b42defde105f22cb5aab8a29f80c004982f77f636b970a27"
+    },
+    "get /me/customer-setups": {
+      "before": "28710936b055e20e115ef1db7fcce16084a9e2a8a663542cc370bb99a2bc53ff",
+      "after": "3f4bdcb43d417c3d857cd0370079d97992cdac49bf69970b3842e52bd32e58b6"
+    },
+    "post /me/customer-setups/{setupId}/accept": {
+      "before": "a2a19699e25ba1f9f6cb65638915cf3476abd14e1fd5551b60d6ce306a1f1c67",
+      "after": "025099e89566b7ffea4e19ea48f2649b40031bedc23b64667610581ad4f9f7a3"
+    }
+  }
+}

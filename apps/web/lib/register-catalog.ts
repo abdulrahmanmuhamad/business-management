@@ -24,7 +24,39 @@ export interface FieldDef {
 }
 export interface CollectorDef { readonly id: CollectorId; readonly label: string; readonly summary: string; readonly fields: readonly FieldDef[] }
 export type CollectorId = "ftp" | "folder";
+/** Legacy configuration/collector availability, not a support or field-certification claim. */
 export type SystemStatus = "ready" | "planned";
+export type ProfileMaturity = "planned" | "implemented" | "laboratory_verified" | "field_verified" | "supported";
+export type CapabilityAvailability = "implemented_unverified" | "not_implemented" | "unknown";
+export const REGISTER_CAPABILITIES = [
+  { id: "completed_sales", label: "Completed sales" },
+  { id: "item_lines", label: "Items and departments" },
+  { id: "fuel_lines", label: "Fuel grade and quantity" },
+  { id: "unit_prices", label: "Unit prices" },
+  { id: "discounts", label: "Discounts" },
+  { id: "tax", label: "Tax" },
+  { id: "tenders", label: "Tender breakdown" },
+  { id: "refunds", label: "Refunds" },
+  { id: "voids", label: "Voids" },
+  { id: "no_sales", label: "No-sales" },
+  { id: "paid_in_out", label: "Paid-ins and paid-outs" },
+  { id: "fuel_prepay_completion", label: "Fuel prepay, final dispense and unused refund" },
+  { id: "shift_day_close", label: "Shift and day close reconciliation" },
+  { id: "historical_recovery", label: "Historical recovery" },
+  { id: "source_corrections", label: "Source corrections" },
+  { id: "open_baskets", label: "Open baskets" },
+  { id: "pump_status", label: "Pump status" },
+  { id: "tank_readings", label: "Tank readings and alarms" }
+] as const;
+export type RegisterCapability = typeof REGISTER_CAPABILITIES[number]["id"];
+export interface CompatibilityDef {
+  readonly maturity: ProfileMaturity;
+  readonly validation: "synthetic_fixtures" | "none";
+  readonly verified_versions: readonly string[];
+  readonly field_installations: number;
+  readonly capabilities: Readonly<Record<RegisterCapability, CapabilityAvailability>>;
+  readonly limitations: readonly string[];
+}
 export interface SystemDef {
   readonly id: string;
   readonly name: string;
@@ -37,6 +69,73 @@ export interface SystemDef {
   readonly collectors: readonly CollectorDef[];
   readonly note?: string;
 }
+
+export const MATURITY_LABELS: Readonly<Record<ProfileMaturity, string>> = {
+  planned: "Planned", implemented: "Implemented", laboratory_verified: "Laboratory verified", field_verified: "Field verified", supported: "Supported"
+};
+export const CAPABILITY_LABELS: Readonly<Record<CapabilityAvailability, string>> = {
+  implemented_unverified: "Implemented; version compatibility unverified", not_implemented: "Unavailable in this adapter", unknown: "Unknown; interface evidence needed"
+};
+
+const pjrCapabilities: Readonly<Record<RegisterCapability, CapabilityAvailability>> = {
+  completed_sales: "implemented_unverified", item_lines: "implemented_unverified", fuel_lines: "implemented_unverified",
+  unit_prices: "not_implemented", discounts: "not_implemented", tax: "implemented_unverified", tenders: "implemented_unverified",
+  refunds: "implemented_unverified", voids: "implemented_unverified", no_sales: "implemented_unverified", paid_in_out: "implemented_unverified",
+  fuel_prepay_completion: "not_implemented", shift_day_close: "not_implemented", historical_recovery: "unknown",
+  source_corrections: "not_implemented", open_baskets: "not_implemented", pump_status: "not_implemented", tank_readings: "not_implemented"
+};
+const unknownCapabilities: Readonly<Record<RegisterCapability, CapabilityAvailability>> = Object.fromEntries(
+  REGISTER_CAPABILITIES.map((c) => [c.id, "unknown"])
+) as Record<RegisterCapability, CapabilityAvailability>;
+const syntheticPjr: CompatibilityDef = {
+  maturity: "implemented", validation: "synthetic_fixtures", verified_versions: [], field_installations: 0, capabilities: pjrCapabilities,
+  limitations: [
+    "Checked with synthetic transaction files only. No vendor/software version has completed field acceptance.",
+    "Confirm the authorized interface, actual software version, sample transactions and the matching source close before relying on totals.",
+    "A connected store computer does not prove that every transaction was captured. Totals remain provisional until reconciled."
+  ]
+};
+const plannedCompatibility = (limitation: string): CompatibilityDef => ({
+  maturity: "planned", validation: "none", verified_versions: [], field_installations: 0, capabilities: unknownCapabilities, limitations: [limitation]
+});
+
+/** Client-safe display evidence is separate from the stable HTTP connection catalogue. */
+const REGISTER_COMPATIBILITY: Readonly<Record<string, CompatibilityDef>> = {
+  gilbarco_passport: syntheticPjr,
+  naxml_generic: syntheticPjr,
+  verifone_commander: plannedCompatibility("The authorized Commander back-office interface, specifications and actual-version samples are needed. Saved details do not connect a working adapter.")
+};
+export const compatibilityFor = (id: string): CompatibilityDef | undefined => Object.hasOwn(REGISTER_COMPATIBILITY, id) ? REGISTER_COMPATIBILITY[id] : undefined;
+
+/** Research-only rows never enter configuration, collector selection or device support checks. */
+export interface PlannedSourceProfile {
+  readonly id: string;
+  readonly name: string;
+  readonly summary: string;
+  readonly compatibility: CompatibilityDef;
+}
+export const PLANNED_SOURCE_PROFILES: readonly PlannedSourceProfile[] = [
+  {
+    id: "ncr_voyix", name: "NCR Voyix RPOS / convenience and fuel POS",
+    summary: "Transaction interface and exact software-version compatibility need vendor approval.",
+    compatibility: plannedCompatibility("A product listing does not establish an available transaction export or API. No adapter is connected.")
+  },
+  {
+    id: "petrosoft_smartpos", name: "Petrosoft SmartPOS",
+    summary: "Planned SFTP collection and version-specific journal/report validation.",
+    compatibility: plannedCompatibility("Master-terminal responsibilities, permitted SFTP access and coexistence with the existing back office need verification. No SFTP collector is implemented.")
+  },
+  {
+    id: "insite360_instore", name: "Insite360 Instore / Passport",
+    summary: "Receipt, journal and close-report product features do not establish a transaction API entitlement.",
+    compatibility: plannedCompatibility("Current read-only API/export schemas, subscription rights and paired Passport samples are required. No cloud transaction adapter is connected.")
+  },
+  {
+    id: "invenco_hub", name: "Invenco Hub dispenser / ATG",
+    summary: "Public dispenser and ATG data avenues are separate from a complete in-store POS feed.",
+    compatibility: plannedCompatibility("Basket items, tax, tenders, refunds and register closes remain unknown. Dispenser or tank data cannot be treated as complete merchandise sales. No cloud adapter is connected.")
+  }
+];
 
 const POLL: FieldDef = { key: "poll_seconds", label: "Check for new sales every (seconds)", kind: "number", required: true, default: "15", min: 5, max: 300,
   help: "15 seconds is a good start. Lower means sales show sooner." };
@@ -73,10 +172,11 @@ const folder = (example: string): CollectorDef => ({
 export const REGISTER_SYSTEMS: readonly SystemDef[] = [
   {
     id: "gilbarco_passport", name: "Gilbarco Passport", vendor: "Gilbarco Veeder-Root", status: "ready", format: "naxml_pjr",
-    summary: "Reads Passport's transaction files (PJR, NACS XML) as each sale is rung up.",
+    summary: "An implemented PJR reader; Passport version compatibility awaits field validation.",
     registerSteps: [
+      "Confirm these back-office steps with the authorized dealer for the installed Passport version before changing an existing setup.",
       "Manager Workstation → Set Up → Store → Back Office: Enabled is on.",
-      "Interface Format is NACS XML (3.4 or newer).",
+      "Confirm the approved NACS XML interface version with the dealer; no software/interface version is field-verified here.",
       "\"Generate Transaction Level Detail (PJR)\" is on, and \"Combine Transaction Level Detail Files (PJR)\" is off.",
       "Leave \"Generate Network Batch Data Capture XML File\" off. The app does not need card batches.",
       "FTP is enabled. Ask the Gilbarco Help Desk for the back-office FTP user name, password and the folder that holds the PJR files.",
@@ -89,7 +189,7 @@ export const REGISTER_SYSTEMS: readonly SystemDef[] = [
   },
   {
     id: "naxml_generic", name: "Other register (NACS XML files)", vendor: "Any", status: "ready", format: "naxml_pjr",
-    summary: "Any register that writes NACS XML (NAXML) POS Journal files to FTP or a shared folder.",
+    summary: "A shared NAXML PJR reader; each vendor and version needs its own compatibility check.",
     registerSteps: [
       "Turn on NACS XML (NAXML) back-office export with transaction detail (POS Journal) files.",
       "Find out how the files can be reached: an FTP login, or a shared folder.",

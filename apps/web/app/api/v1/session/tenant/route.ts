@@ -11,6 +11,10 @@ export async function POST(request: Request) {
   if (!requireSameOrigin(request)) return Response.json({ error: "forbidden" }, { status: 403 });
   const current = await authenticatedContext();
   if (current === null) return Response.json({ error: "unauthenticated" }, { status: 401 });
+  const expected = request.headers.get("x-bm-expected-session");
+  if (expected !== null && expected !== current.session.session.id) {
+    return Response.json({ error: "session_changed" }, { status: 409, headers: { "cache-control": "no-store, private" } });
+  }
   const body = strictObjectBody(await request.json().catch(() => null), ["tenantId"]);
   const tenantId = uuidString(body?.tenantId) ?? undefined;
   if (tenantId === undefined) return Response.json({ error: "invalid_request" }, { status: 400 });

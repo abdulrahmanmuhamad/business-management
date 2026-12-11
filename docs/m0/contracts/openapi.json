@@ -82409,9 +82409,31 @@
         "description": "POST /session/tenant\n\nNeeds a signed-in session. The request must come from the app's own origin.\n\nServed by `apps/web/app/api/v1/session/tenant/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
         "x-bm-contract-level": "code",
         "x-bm-source": "apps/web/app/api/v1/session/tenant/route.ts",
+        "x-bm-parameter-rules": {
+          "header:x-bm-expected-session": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
+          }
+        },
         "x-bm-authority": [
           "same-origin",
           "session"
+        ],
+        "parameters": [
+          {
+            "name": "x-bm-expected-session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
+          }
         ],
         "requestBody": {
           "required": true,
@@ -82519,6 +82541,25 @@
                     "error": {
                       "type": "string",
                       "const": "not_found"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "session_changed"
                     }
                   },
                   "required": [
@@ -89212,6 +89253,14 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          "header:x-bm-expected-session": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
           }
         },
         "x-bm-authority": [
@@ -89227,6 +89276,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "x-bm-expected-session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
           }
         ],
         "responses": {
@@ -89410,6 +89469,14 @@
               "maxLength": 200,
               "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
             }
+          },
+          "header:x-bm-expected-session": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
           }
         },
         "x-bm-authority": [
@@ -89428,6 +89495,16 @@
               "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
             },
             "description": "Unique per signed-in person and change; a repeat with the same key and body gets the first answer."
+          },
+          {
+            "name": "x-bm-expected-session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
           }
         ],
         "requestBody": {
@@ -89687,6 +89764,16 @@
         "description": "GET /platform/customer-setups/{setupId}\n\nNeeds a signed-in session. The request must come from the app's own origin.\n\nServed by `apps/web/app/api/v1/platform/customer-setups/[setupId]/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
         "x-bm-contract-level": "code",
         "x-bm-source": "apps/web/app/api/v1/platform/customer-setups/[setupId]/route.ts",
+        "x-bm-parameter-rules": {
+          "header:x-bm-expected-session": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
+          }
+        },
         "x-bm-authority": [
           "same-origin",
           "session"
@@ -89700,6 +89787,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "x-bm-expected-session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
           }
         ],
         "responses": {
@@ -89875,6 +89972,16 @@
         "description": "POST /platform/customer-setups/{setupId}/provision\n\nNeeds a signed-in session. The request must come from the app's own origin.\n\nServed by `apps/web/app/api/v1/platform/customer-setups/[setupId]/provision/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
         "x-bm-contract-level": "code",
         "x-bm-source": "apps/web/app/api/v1/platform/customer-setups/[setupId]/provision/route.ts",
+        "x-bm-parameter-rules": {
+          "header:x-bm-expected-session": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
+          }
+        },
         "x-bm-authority": [
           "same-origin",
           "session"
@@ -89888,6 +89995,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "x-bm-expected-session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
           }
         ],
         "requestBody": {
@@ -90105,6 +90222,14 @@
               "maxLength": 200,
               "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
             }
+          },
+          "header:x-bm-expected-session": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
           }
         },
         "x-bm-authority": [
@@ -90132,6 +90257,16 @@
               "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
             },
             "description": "Unique per signed-in person and change; a repeat with the same key and body gets the first answer."
+          },
+          {
+            "name": "x-bm-expected-session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
           }
         ],
         "requestBody": {
@@ -90378,9 +90513,31 @@
         "description": "GET /me/customer-setups\n\nNeeds a signed-in session. The request must come from the app's own origin.\n\nServed by `apps/web/app/api/v1/me/customer-setups/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
         "x-bm-contract-level": "code",
         "x-bm-source": "apps/web/app/api/v1/me/customer-setups/route.ts",
+        "x-bm-parameter-rules": {
+          "header:x-bm-expected-session": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
+          }
+        },
         "x-bm-authority": [
           "same-origin",
           "session"
+        ],
+        "parameters": [
+          {
+            "name": "x-bm-expected-session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
+          }
         ],
         "responses": {
           "200": {
@@ -90566,6 +90723,16 @@
         "description": "POST /me/customer-setups/{setupId}/accept\n\nNeeds a signed-in session. The request must come from the app's own origin.\n\nServed by `apps/web/app/api/v1/me/customer-setups/[setupId]/accept/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
         "x-bm-contract-level": "code",
         "x-bm-source": "apps/web/app/api/v1/me/customer-setups/[setupId]/accept/route.ts",
+        "x-bm-parameter-rules": {
+          "header:x-bm-expected-session": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
+          }
+        },
         "x-bm-authority": [
           "same-origin",
           "session"
@@ -90579,6 +90746,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "x-bm-expected-session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional actual-session precondition. Legacy callers may omit it; when supplied it must match the actual signed-in session."
           }
         ],
         "requestBody": {
@@ -94802,6 +94979,733 @@
           }
         }
       }
+    },
+    "/platform/customer-onboarding": {
+      "get": {
+        "operationId": "listOperatorCustomerOnboarding",
+        "description": "Default-off controlled customer onboarding. Requires exact HTTP user allowlisting plus persisted database gate and current operator or addressed-owner authority. Recovery never infers a failed save from a negative list snapshot. Both cursor fields must be supplied together and copied unchanged from next_cursor; each page has at most50 actor-scoped records.\n\nNeeds a signed-in session. The request must come from the app's own origin.\n\nServed by `apps/web/app/api/v1/platform/customer-onboarding/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/platform/customer-onboarding/route.ts",
+        "x-bm-parameter-rules": {
+          "header:x-bm-expected-session": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Must equal the actual signed-in session. This is a context precondition, not authorization; a mismatch returns409 without resolving an earlier unknown write."
+          }
+        },
+        "x-bm-authority": [
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "cursor_created_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-bm-expected-session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Must equal the actual signed-in session. This is a context precondition, not authorization; a mismatch returns409 without resolving an earlier unknown write."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerSetupRecoveryPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "recoverOrStartCustomerOnboarding",
+        "description": "Default-off controlled customer onboarding. Requires exact HTTP user allowlisting plus persisted database gate and current operator or addressed-owner authority. Recovery never infers a failed save from a negative list snapshot.\n\nNeeds a signed-in session. The request must come from the app's own origin.\n\nServed by `apps/web/app/api/v1/platform/customer-onboarding/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/platform/customer-onboarding/route.ts",
+        "x-bm-parameter-rules": {
+          "header:x-bm-expected-session": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Must equal the actual signed-in session. This is a context precondition, not authorization; a mismatch returns409 without resolving an earlier unknown write."
+          },
+          "header:Idempotency-Key": {
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 200,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+            }
+          }
+        },
+        "x-bm-authority": [
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 200,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+            },
+            "description": "Unique per signed-in person and change; a repeat with the same key and body gets the first answer."
+          },
+          {
+            "name": "x-bm-expected-session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Must equal the actual signed-in session. This is a context precondition, not authorization; a mismatch returns409 without resolving an earlier unknown write."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "business_day_cutoff": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9](:00)?$",
+                    "default": "00:00"
+                  },
+                  "business_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 150
+                  },
+                  "legal_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "location_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 150
+                  },
+                  "location_type": {
+                    "type": "string",
+                    "enum": [
+                      "gas_station",
+                      "restaurant"
+                    ]
+                  },
+                  "owner_email": {
+                    "type": "string",
+                    "maxLength": 254,
+                    "description": "Owner account email, normalized by the server; the owner must verify and explicitly accept the immutable setup."
+                  },
+                  "pnc_window_cutoff": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9](:00)?$",
+                    "default": "22:00"
+                  },
+                  "timezone": {
+                    "type": "string",
+                    "description": "An installed IANA PostgreSQL time-zone name."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "business_name",
+                  "legal_name",
+                  "location_name",
+                  "location_type",
+                  "owner_email",
+                  "timezone"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerSetupRecovery"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported file type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/customer-onboarding/{setupId}": {
+      "get": {
+        "operationId": "reviewOwnCustomerOnboarding",
+        "description": "Default-off controlled customer onboarding. Requires exact HTTP user allowlisting plus persisted database gate and current operator or addressed-owner authority. Recovery never infers a failed save from a negative list snapshot.\n\nNeeds a signed-in session. The request must come from the app's own origin.\n\nServed by `apps/web/app/api/v1/me/customer-onboarding/[setupId]/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/me/customer-onboarding/[setupId]/route.ts",
+        "x-bm-parameter-rules": {
+          "header:x-bm-expected-session": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Must equal the actual signed-in session. This is a context precondition, not authorization; a mismatch returns409 without resolving an earlier unknown write."
+          }
+        },
+        "x-bm-authority": [
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "setupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "x-bm-expected-session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Must equal the actual signed-in session. This is a context precondition, not authorization; a mismatch returns409 without resolving an earlier unknown write."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeCustomerSetupReview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -98264,6 +99168,168 @@
           "provisioned_at"
         ],
         "x-bm-from-code": "packages/database/src/customers.ts#CustomerSetup"
+      },
+      "CodeCustomerSetupRecovery": {
+        "type": "object",
+        "properties": {
+          "command_key": {
+            "type": "string"
+          },
+          "intent_sha256": {
+            "type": "string"
+          },
+          "setup": {
+            "$ref": "#/components/schemas/CodeCustomerSetup"
+          },
+          "intent": {
+            "type": "object",
+            "properties": {
+              "owner_email": {
+                "type": "string"
+              },
+              "business_name": {
+                "type": "string"
+              },
+              "legal_name": {
+                "type": "string"
+              },
+              "location_name": {
+                "type": "string"
+              },
+              "location_type": {
+                "type": "string",
+                "enum": [
+                  "gas_station",
+                  "restaurant"
+                ]
+              },
+              "timezone": {
+                "type": "string"
+              },
+              "business_day_cutoff": {
+                "type": "string"
+              },
+              "pnc_window_cutoff": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "owner_email",
+              "business_name",
+              "legal_name",
+              "location_name",
+              "location_type",
+              "timezone",
+              "business_day_cutoff",
+              "pnc_window_cutoff"
+            ]
+          }
+        },
+        "required": [
+          "command_key",
+          "intent_sha256",
+          "setup",
+          "intent"
+        ],
+        "x-bm-from-code": "packages/database/src/customers.ts#CustomerSetupRecovery"
+      },
+      "CodeCustomerSetupRecoveryCursor": {
+        "type": "object",
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_at",
+          "id"
+        ],
+        "x-bm-from-code": "packages/database/src/customers.ts#CustomerSetupRecoveryCursor"
+      },
+      "CodeCustomerSetupRecoveryPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeCustomerSetupRecovery"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CodeCustomerSetupRecoveryCursor"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "x-bm-from-code": "packages/database/src/customers.ts#CustomerSetupRecoveryPage"
+      },
+      "CodeCustomerSetupReview": {
+        "type": "object",
+        "properties": {
+          "setup": {
+            "$ref": "#/components/schemas/CodeCustomerSetup"
+          },
+          "intent": {
+            "type": "object",
+            "properties": {
+              "owner_email": {
+                "type": "string"
+              },
+              "business_name": {
+                "type": "string"
+              },
+              "legal_name": {
+                "type": "string"
+              },
+              "location_name": {
+                "type": "string"
+              },
+              "location_type": {
+                "type": "string",
+                "enum": [
+                  "gas_station",
+                  "restaurant"
+                ]
+              },
+              "timezone": {
+                "type": "string"
+              },
+              "business_day_cutoff": {
+                "type": "string"
+              },
+              "pnc_window_cutoff": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "owner_email",
+              "business_name",
+              "legal_name",
+              "location_name",
+              "location_type",
+              "timezone",
+              "business_day_cutoff",
+              "pnc_window_cutoff"
+            ]
+          }
+        },
+        "required": [
+          "setup",
+          "intent"
+        ],
+        "x-bm-from-code": "packages/database/src/customers.ts#CustomerSetupReview"
       },
       "CodeDashboardComponent": {
         "type": "object",

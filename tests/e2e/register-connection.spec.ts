@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -18,6 +18,7 @@ test('The owner connects a register, pairs the store computer and sees its sales
   const exportDir = await mkdtemp(join(tmpdir(), 'bm-register-export-')), stateDir = await mkdtemp(join(tmpdir(), 'bm-register-state-'));
   const ownerContext = await actorContext(browser, target.owner), owner = await ownerContext.newPage();
   await owner.setViewportSize({ width: 1280, height: 980 });
+  let agent: ChildProcessWithoutNullStreams | undefined;
   try {
     await owner.goto(`/settings?location=${station}`);
     await owner.getByRole('link', { name: 'Open Register connection' }).click();
@@ -26,6 +27,14 @@ test('The owner connects a register, pairs the store computer and sees its sales
 
     // Choose the register, see its steps, pick the shared-folder way and fill the details.
     await owner.getByRole('radio', { name: /Gilbarco Passport/u }).click();
+    await expect(owner.getByText('Implemented', { exact: true })).toBeVisible();
+    await expect(owner.getByText('Synthetic test files only', { exact: false }).first()).toBeVisible();
+    await expect(owner.getByText('Verified software versions: None field-verified. Field installations verified: 0.').first()).toBeVisible();
+    await owner.getByText('Available fields and limitations', { exact: true }).first().click();
+    const capabilities = owner.getByRole('table', { name: 'Adapter capabilities' }).first();
+    await expect(capabilities.getByRole('row', { name: /Historical recovery/u })).toContainText('Unknown; interface evidence needed');
+    await expect(capabilities.getByRole('row', { name: /Tank readings and alarms/u })).toContainText('Unavailable in this adapter');
+    await expect(owner.getByRole('radio', { name: /Invenco Hub/u })).toHaveCount(0);
     await expect(owner.getByText('"Generate Transaction Level Detail (PJR)" is on', { exact: false })).toBeVisible();
     await owner.getByRole('radio', { name: /Shared folder/u }).check();
     await owner.getByLabel('Name').fill('Front register');
@@ -61,14 +70,16 @@ test('The owner connects a register, pairs the store computer and sees its sales
     await writeFile(file, await readFile(fixture, 'utf8'));
     const old = new Date(Date.now() - 60_000); await utimes(file, old, old);
     const checked = await run(process.execPath, [connector, 'check'], { env });
-    expect(checked.stdout).toContain('1 matching file(s), 1 not sent yet.');
-    const agent = spawn(process.execPath, [connector, 'run'], { env });
+    expect(checked.stdout).toContain('1 matching file(s); metadata alone does not establish delivery or completeness.');
+    expect(checked.stdout).toContain('The checked sample has no matching acknowledged content.');
+    agent = spawn(process.execPath, [connector, 'run'], { env });
     let output = ''; agent.stdout.on('data', (c: Buffer) => { output += c.toString(); });
-    await expect.poll(() => output, { timeout: 30_000 }).toContain('new sale(s)');
+    await expect.poll(() => output, { timeout: 30_000 }).toContain('Acknowledged 1 captured file(s).');
     await expect.poll(async () => (await inspect.query("SELECT count(*)::int AS n FROM bm.register_transactions WHERE tenant_id = $1", [target.tenantId])).rows[0]?.n, { timeout: 10_000 }).toBe(4);
 
     await owner.reload();
-    await expect(owner.locator('.register-pill').first()).toHaveText('Live');
+    await expect(owner.locator('.register-pill').first()).toHaveText('Connected');
+    await expect(owner.getByText('A connected store computer does not prove that every transaction was captured. Totals remain provisional until reconciled.')).toBeVisible();
     await expect(owner.locator('.register-devices').getByText('Back room mini PC')).toBeVisible();
     await owner.screenshot({ path: info.outputPath('register-live.png'), fullPage: true });
 
@@ -90,6 +101,15 @@ test('The owner connects a register, pairs the store computer and sees its sales
     agent.kill('SIGTERM');
     await expect(run(process.execPath, [connector, 'check'], { env })).rejects.toThrow(/not connected/u);
   } finally {
+    // Terminate only this fixture's connector even if an assertion fails before device removal.
+    const running = agent;
+    if (running && running.exitCode === null && running.signalCode === null) {
+      await new Promise<void>((resolveStopped) => {
+        const forced = setTimeout(() => { running.kill('SIGKILL'); }, 2000);
+        running.once('close', () => { clearTimeout(forced); resolveStopped(); });
+        running.kill('SIGTERM');
+      });
+    }
     await ownerContext.close();
     await Promise.all([pool.end(), inspect.end(), rm(exportDir, { recursive: true, force: true }), rm(stateDir, { recursive: true, force: true })]);
   }

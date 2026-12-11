@@ -1,0 +1,50 @@
+{
+  "version": "1.1",
+  "ticket": "CORE-01.LIST-SCOPE",
+  "basis": "Observed old259 and0635 foreign Safe Drop LIST returns sanitizedBM503 due tenant-scoped calendar lookup; authorized identical URL200 and direct foreign record404. No data exposure observed.",
+  "scope": [
+    "New additive265 and266 migrations; original001\u2013264 source bytes unchanged and rehearsed265 frozen at SHA256 8ab932a420aa699b6d387b12287bc215bb8855b382d407ad9c92d137d8309be8",
+    "Both pre-existing bm.list_safe_drops overloads retain their exact signature/result/API/OID/owner/security/config/ACL; no new table or event",
+    "Resolve actual authenticated session/tenant before requested location scope; never trust client tenant authority",
+    "Missing or foreign location emits structuredBM404 before calendar derivation",
+    "Existing same-tenant permission denial semantics remain unchanged (including403); do not globally reinterpretBM503",
+    "Genuine calendar/configuration/database unavailability remains503; do not parse private error strings",
+    "All existing range/snapshot/cursor/totals/permission checks stay intact",
+    "No financial entry, command receipt, authorship, revision, alias, file, source gate or queue history is rewritten",
+    "No backfill, provider/job activation or commercial/financial default",
+    "CREATE OR REPLACE each existing overload in place; preserve its entire original body except its own session-derived location guard; no renamed or executable bypass helper"
+  ],
+  "required_proof": [
+    "Each overload: authorized identical arguments return identical records/totals/cursors and immutable author/amount; exercise legacy9 explicitly, including pagination and frozen reads",
+    "Foreign and absent location =>BM404 with valid actual session",
+    "Invalid/revoked/expired session remains refused before scope disclosure",
+    "Same-tenant denied viewer keeps existing refusal; valid viewer/owner retains behavior",
+    "Genuine unavailable-calendar/database path is not converted to404",
+    "Clean install and populated264\u2192265\u2192266 exact runner/replay; original001\u2013264 checksums/applied_at and selected existing rows unchanged; adding266 retains exact265 receipt",
+    "Default-off263/264 controls and aliases preserved; no exports/grant drift",
+    "Old/new existing client signatures remain valid; no new request/success/component schema shape",
+    "Enumerate exactly the two named pre-existing signatures, comparing per-overload OID/owner/ACL/security/config and original body minus its own guard; do not assume there was one overload",
+    "Both overloads independently exercise absent/foreign location, invalid/revoked session, same-tenant denied viewer, authorized owner/delegated partner and genuine unavailable calendar without error-string rewriting"
+  ],
+  "ownership": {
+    "lead": "Contracts/generated contracts/dependencies/integration composition; Root is paused from SQL writes",
+    "foundation": "Only frozen packages/database/migrations/265_safe_drop_list_location_scope.sql, NEW266_legacy_safe_drop_list_location_scope.sql and tests/integration/safe-drop-list-scope.test.ts; no shared API/root files without handoff",
+    "qa": "Independent reviewer; cannot approve own implementation"
+  },
+  "environment": {
+    "fresh_pg_port": 56540,
+    "private_prefix": "test-environments/bm-list-scope",
+    "live_access": false,
+    "external_providers": false,
+    "heavy_compute": "Foundation has exclusive focused database compute on56540 after Root browser release; independent QA follows on separate fresh56542; no overlapping full suites"
+  },
+  "implementation_review": "Freeze real source commit and independent review/runtime proof before composition; no production approval",
+  "existing_signatures": [
+    "bm.list_safe_drops(uuid,uuid,uuid,date,uuid,timestamptz,timestamptz,uuid,integer)",
+    "bm.list_safe_drops(uuid,uuid,uuid,date,text,uuid,timestamptz,timestamptz,uuid,integer)"
+  ],
+  "migration_assignment": {
+    "265_safe_drop_list_location_scope.sql": "Frozen reviewed modern10-argument guard; preserve exact rehearsed source checksum",
+    "266_legacy_safe_drop_list_location_scope.sql": "Add guard to existing legacy9-argument overload; preserve its original pagination/snapshot/totals and metadata"
+  }
+}

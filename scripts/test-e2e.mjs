@@ -160,6 +160,10 @@ try {
     ...fixtureEnvironment,
     ...isolated.environment,
     BM_ENV: "test",
+    // This runner has already required a fresh loopback *_test database. Only
+    // the dedicated onboarding fixture identities may enter its new UI/routes.
+    CUSTOMER_ONBOARDING_UI_ENABLED: "true",
+    CUSTOMER_ONBOARDING_UI_ALLOWED_USERS: "b7600000-0000-4000-8000-000000000001,b7600000-0000-4000-8000-000000000002",
     // Browser notification tests stub PushManager: this key never enrolls a real endpoint.
     NOTIFICATION_PUSH_PUBLIC_KEY:notificationTestKey.getPublicKey().toString('base64url'),
     NOTIFICATION_EXTERNAL_ENABLED:'false',

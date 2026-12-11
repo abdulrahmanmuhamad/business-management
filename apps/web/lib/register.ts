@@ -80,10 +80,11 @@ export function parseDocumentBatch(body: unknown): IncomingDocument[] | null {
 }
 
 /** Read each file into sales. Nothing of the file itself is kept: only its name, its hash and the sales. */
-export function readDocuments(format: RegisterFormat, docs: readonly IncomingDocument[]): RegisterReceiveDoc[] {
+export function readDocuments(format: RegisterFormat, docs: readonly IncomingDocument[], options?: { readonly strict?: boolean }): RegisterReceiveDoc[] {
   return docs.map((d) => {
-    const read = readRegisterDocument(format, d.content, d.key);
-    return { key: d.key, hash: sha256Hex(d.content), problem: read.problem, transactions: read.transactions };
+    const read = readRegisterDocument(format, d.content, d.key, options);
+    return { key: d.key, hash: sha256Hex(d.content), problem: read.problem, transactions: read.transactions,
+      ...(options?.strict === true ? { validation_profile: "strict-v1" as const } : {}) };
   });
 }
 

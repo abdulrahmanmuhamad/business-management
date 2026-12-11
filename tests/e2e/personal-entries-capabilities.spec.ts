@@ -123,8 +123,16 @@ test("employee My Entries and capability-aware manager controls work on desktop 
       {headers:readHeaders})).status()).toBe(404);
     expect((await employeeContext.request.get(`/api/v1/me/entries/${randomUUID()}`,
       {headers:readHeaders})).status()).toBe(404);
-    expect((await employeeContext.request.get(
+    const foreignList = await employeeContext.request.get(
       `/api/v1/locations/${foreign.locations[0]}/safe-drops?business_date=${foreignSafeDrop.businessDate}`,
+      {headers:readHeaders});
+    expect(foreignList.status()).toBe(404);
+    expect(await foreignList.json()).toEqual({
+      code: "NOT_FOUND", message: "The requested Safe Drop scope was not found.", request_id: expect.any(String)
+    });
+    // A known location in this employee's own tenant still requires current location authority.
+    expect((await employeeContext.request.get(
+      `/api/v1/locations/${locationId}/safe-drops?business_date=${safeDrop.businessDate}`,
       {headers:readHeaders})).status()).toBe(403);
 
     await employeePage.getByRole("button", { name: /Safe Drop · USD 87\.65/u }).click();

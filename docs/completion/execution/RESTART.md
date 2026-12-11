@@ -1,0 +1,7 @@
+# Restart from the clone handoff
+
+Open the repository worktree (owner-selected Windows path A:\Work\business-management). Read START-LOCAL-CODEX.md and LOCAL-CODEX-START.txt, the canonical status/register/ownership records and exact-source receipts. Inspect actual Git HEAD/status/worktrees and only owned process/container state before editing. Preserve unexplained holds and subsequent main/WIP; do not infer another run ended or discard it.
+
+Verify pinned tools and independent synthetic resources. The API-published tree includes original-local-history.bundle and history-preservation.json; verify/import into a separate local preservation ref if the original de554/cacd commit objects are needed. Keep the current source checkout unchanged. This clone contains the original sources under docs/completion/sources and the full latest plan under docs/completion/execution; no BM-Recovery/BM-Handoff folder is required. The reviewed application-code checkpoint is de5545e6, with historical exact evidence in validated-code-checkpoint.json. Check newer handoff metadata and actual remote/CI state separately.
+
+Use one coordinator,3writers including editing Lead,7agents total,exclusive Foundation/Lead shared ownership and serialized heavy gates. Continue the next genuinely ready tasks, review/fix/compose/checkpoint, maintaining the existing live/provider/purchase/history boundaries. Do not recreate the project or reset a database to resume.

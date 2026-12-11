@@ -7,3 +7,4 @@ export * from "./field-problems.js";
 export * from "./scheduling.js";
 export * from "./support.js";
 export * from "./evidence/intake.js";
+export * from "./source-facts.js";

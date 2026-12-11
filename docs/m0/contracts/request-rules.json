@@ -572,5 +572,58 @@
         "type": "boolean"
       }
     }
+  },
+  "POST /platform/customer-onboarding": {
+    "required": [
+      "owner_email",
+      "business_name",
+      "legal_name",
+      "location_name",
+      "location_type",
+      "timezone"
+    ],
+    "properties": {
+      "owner_email": {
+        "type": "string",
+        "maxLength": 254,
+        "description": "Owner account email, normalized by the server; the owner must verify and explicitly accept the immutable setup."
+      },
+      "business_name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 150
+      },
+      "legal_name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "location_name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 150
+      },
+      "location_type": {
+        "type": "string",
+        "enum": [
+          "gas_station",
+          "restaurant"
+        ]
+      },
+      "timezone": {
+        "type": "string",
+        "description": "An installed IANA PostgreSQL time-zone name."
+      },
+      "business_day_cutoff": {
+        "type": "string",
+        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9](:00)?$",
+        "default": "00:00"
+      },
+      "pnc_window_cutoff": {
+        "type": "string",
+        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9](:00)?$",
+        "default": "22:00"
+      }
+    }
   }
 }

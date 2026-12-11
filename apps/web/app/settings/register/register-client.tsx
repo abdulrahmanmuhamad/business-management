@@ -5,7 +5,7 @@ import { apiGet, apiSend, idempotencyKey } from '../../module-client-utils';
 import { useConfirm } from '../../confirm-dialog';
 import { KeptForm } from '../../form-session';
 import { useToast } from '../../toast';
-import { checkSettings, collectorOf, defaultValues, systemById, type CollectorDef, type SystemDef } from '../../../lib/register-catalog';
+import { CAPABILITY_LABELS, MATURITY_LABELS, PLANNED_SOURCE_PROFILES, REGISTER_CAPABILITIES, checkSettings, collectorOf, compatibilityFor, defaultValues, systemById, type CollectorDef, type CompatibilityDef, type SystemDef } from '../../../lib/register-catalog';
 
 /** Settings → Register connection (owner, 6 Dec 2026): connect a store's register so its sales arrive live. */
 
@@ -32,7 +32,7 @@ export function connectionStatus(c: RegisterConnection, system: SystemDef | unde
   if (online.length === 0) return { tone: 'bad', text: 'Store computer offline' };
   if (online.some((d) => d.last_error !== null)) return { tone: 'bad', text: 'Problem reading the register' };
   if (c.last_received_at === null) return { tone: 'warn', text: 'Connected, waiting for the first sale' };
-  return { tone: 'ok', text: 'Live' };
+  return { tone: 'ok', text: 'Connected' };
 }
 
 export function RegisterClient({ locationId }: { readonly locationId: string }) {
@@ -52,7 +52,7 @@ export function RegisterClient({ locationId }: { readonly locationId: string }) 
   const active = page.connections.filter((c) => c.state !== 'off'), off = page.connections.filter((c) => c.state === 'off');
   return <div className="module-stack register-setup">
     <header className="owner-heading"><p className="module-eyebrow">Settings</p><h1>Register connection</h1>
-      <p>{page.location_name}. Sales from the register arrive here as they’re rung up, through a small program on a computer at the store.</p></header>
+      <p>{page.location_name}. Connect an authorized transaction source through a computer at the store. Available fields and timing depend on the verified register setup.</p></header>
     {failed && <p role="alert">{failed}</p>}
     <HowItWorks />
     {active.map((c) => <ConnectionCard key={`${c.id}:${c.version}`} url={url} connection={c} catalog={page.catalog} locationId={locationId} onChange={setPage} />)}
@@ -61,18 +61,43 @@ export function RegisterClient({ locationId }: { readonly locationId: string }) 
       : active.length < 3 && <button type="button" className="module-button module-button--secondary" onClick={() => setAdding(true)}>Connect another register</button>}
     {off.length > 0 && <details className="module-card"><summary>Turned off ({off.length})</summary>
       {off.map((c) => <ConnectionCard key={`${c.id}:${c.version}`} url={url} connection={c} catalog={page.catalog} locationId={locationId} onChange={setPage} />)}</details>}
+    <PlannedSources />
   </div>;
 }
 
 function HowItWorks() {
   return <section className="module-card register-steps" aria-labelledby="register-how"><h2 id="register-how">How it works</h2>
     <ol>
-      <li><strong>Prepare the register.</strong> Turn on its back-office file export (the steps for your register are shown below).</li>
+      <li><strong>Check compatibility.</strong> Confirm the register version, authorized back-office access and available fields before changing its setup.</li>
+      <li><strong>Prepare the register.</strong> Follow the dealer-approved back-office export steps for that version.</li>
       <li><strong>Enter the details here.</strong> The register’s address and the login the help desk gives you. Passwords are stored encrypted and never shown again.</li>
       <li><strong>Set up the store computer.</strong> A small always-on computer on the register’s network. Get a one-time code here and run one command on it.</li>
-      <li><strong>Check the first sale.</strong> Ring a sale and see it under POS → Live sales. Compare the day’s totals with the register’s day report.</li>
+      <li><strong>Check the captured transactions.</strong> Compare sale details and the same period’s register close. Totals remain provisional until reconciled.</li>
     </ol>
     <p className="field-note">The store computer only reads the register’s files. It never changes or deletes anything on the register. Card numbers and customer details are removed before anything leaves the store.</p>
+  </section>;
+}
+
+function Compatibility({ profile }: { readonly profile: CompatibilityDef | undefined }) {
+  if (!profile) return <p className="field-note">Compatibility information is unavailable. Confirm the register version and fields before relying on its totals.</p>;
+  return <div className="register-checklist">
+    <p><strong>{MATURITY_LABELS[profile.maturity]}</strong>{profile.validation === 'synthetic_fixtures' ? ' · Synthetic test files only' : ' · No validation evidence'}</p>
+    <p className="field-note">Verified software versions: {profile.verified_versions.length > 0 ? profile.verified_versions.join(', ') : 'None field-verified'}. Field installations verified: {profile.field_installations}.</p>
+    {profile.limitations.map((text) => <p key={text} className="field-note">{text}</p>)}
+    <details><summary>Available fields and limitations</summary>
+      <table className="module-table"><caption>Adapter capabilities</caption><thead><tr><th scope="col">Field or event</th><th scope="col">Availability</th></tr></thead>
+        <tbody>{REGISTER_CAPABILITIES.map((c) => <tr key={c.id}><th scope="row">{c.label}</th><td>{CAPABILITY_LABELS[profile.capabilities[c.id] ?? 'unknown']}</td></tr>)}</tbody>
+      </table>
+    </details>
+  </div>;
+}
+
+function PlannedSources() {
+  return <section className="module-card" aria-labelledby="planned-sources"><h2 id="planned-sources">Other source connections</h2>
+    <p>These sources are planned. They cannot be paired or activated here. Continue using the existing report upload or manual entry while the supported interface is verified.</p>
+    {PLANNED_SOURCE_PROFILES.map((profile) => <details key={profile.id}><summary>{profile.name} — Planned</summary>
+      <p>{profile.summary}</p><Compatibility profile={profile.compatibility} />
+    </details>)}
   </section>;
 }
 
@@ -136,8 +161,9 @@ function NewConnection({ url, catalog, onDone, onCancel }: {
     <p>Which register does this store use?</p>
     <div className="register-systems" role="radiogroup" aria-label="Register system">{catalog.map((s) =>
       <button type="button" role="radio" aria-checked={systemId === s.id} key={s.id} className={`register-system${systemId === s.id ? ' is-selected' : ''}`} onClick={() => pickSystem(s)}>
-        <strong>{s.name}</strong><small>{s.summary}</small>{s.status === 'planned' && <span className="register-pill register-pill--idle">Coming soon</span>}
+        <strong>{s.name}</strong><small>{s.summary}</small><span className="register-pill register-pill--idle">{s.status === 'planned' ? 'Planned' : 'Field validation pending'}</span>
       </button>)}</div>
+    {system && <Compatibility profile={compatibilityFor(system.id)} />}
     {system && collector && <KeptForm kind="setup.register" locationId={/locations\/([0-9a-f-]{36})/u.exec(url)?.[1] ?? ''} record={`new-${system.id}`} label="Register connection" className="module-form settings-form" onSubmit={(e) => void save(e)} noValidate>
       <RegisterSteps system={system} />
       {system.collectors.length > 1 && <fieldset className="register-collectors"><legend>How the store computer reaches the files</legend>
@@ -193,6 +219,7 @@ function ConnectionCard({ url, connection: c, catalog, locationId, onChange }: {
       <div><h2 id={`register-${c.id}`}>{c.label}</h2><p>{system?.name ?? c.system} · {collectorOf(system ?? ({ collectors: [] } as unknown as SystemDef), c.collector)?.label ?? c.collector}</p></div>
       <span className={`register-pill register-pill--${status.tone}`} role="status">{status.text}</span>
     </div>
+    {system && <Compatibility profile={compatibilityFor(system.id)} />}
     {c.state !== 'off' && system?.status === 'ready' && <ol className="register-progress">{steps.map((s) => <li key={s.text} className={s.done ? 'is-done' : ''}>{s.done ? '✓ ' : ''}{s.text}</li>)}</ol>}
     {c.state !== 'off' && <p className="register-facts">
       {c.last_received_at ? <>Last sale received {ago(c.last_received_at)} · {c.today_count} today · </> : null}

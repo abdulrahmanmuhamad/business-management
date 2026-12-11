@@ -27,7 +27,7 @@ export const missingRowRecoveryTables = Object.freeze([
   "permanent_vendor_lifecycle_facts", "permanent_vendor_location_lifecycle_facts", "permanent_vendor_locations", "permanent_vendors",
   "personal_entry_evidence_bindings", "pnc_auto_posts", "pnc_candidate_revisions", "pnc_candidates", "pnc_day_reasons",
   "pnc_image_extractions", "pnc_receipts", "pnc_report_heads", "pnc_reports", "pnc_source_revisions", "pnc_windows",
-  "pos_doc_photos", "pos_docs", "pos_reports", "register_documents", "register_transactions",
+  "pos_doc_photos", "pos_docs", "pos_reports", "register_documents", "register_intake_exceptions", "register_transactions",
   "reporting_inputs", "reporting_revisions", "reporting_rows", "reporting_series", "safe_drop_cancellations", "safe_drop_revisions",
   "sales_category_availability_history", "sales_category_versions", "sales_history", "sales_history_uploads",
   "schedule_configuration_snapshots", "schedule_publication_review_receipts", "submission_intents",

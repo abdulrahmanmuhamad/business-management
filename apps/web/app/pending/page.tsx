@@ -4,6 +4,7 @@ import { readAccountantMe, readMyGuestAccess } from "@bm/database";
 import { authenticatedContext, policyPool } from "../../lib/server-context";
 import { AuthFrame } from "../auth-frame";
 import { SupportBootstrapClient } from "./support-bootstrap-client";
+import { customerOnboardingUiAllowed } from "../../lib/customer-onboarding-ui";
 
 export default async function PendingPage() {
   const current = await authenticatedContext();
@@ -25,6 +26,8 @@ export default async function PendingPage() {
       <p>Your identity is verified, but it does not have an active business or location assignment yet.</p>
       <p className="muted">No customer, tenant, employee, transaction, or financial information is available in this state.</p>
       {current.policy.platformAdministrator?<><Link className="button-link" href="/platform">Technical dashboard</Link><SupportBootstrapClient/></>:null}
+      {customerOnboardingUiAllowed(current.session.user.id) && !current.policy.support && !current.policy.supportGrantId
+        && typeof current.session.session.selectedSupportGrantId !== 'string' ? <Link className="button-link" href="/customer-setup">Review business setup</Link> : null}
       <Link className="text-link" href="/account/security">Manage account security</Link>
     </main></AuthFrame>
   );

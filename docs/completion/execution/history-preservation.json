@@ -1,0 +1,11 @@
+{
+  "scope": "Preserve all original local code/review/handoff commits while authenticated GitHub API publishes an identical source-tree snapshot from existing main. Existing remote history is not rewritten.",
+  "bundle": "docs/completion/execution/original-local-history.bundle",
+  "sha256": "cb607c276d3f6de2058080e8db6aa0decd4986c5bd35e8ed1b74fc00efc1f3b6",
+  "prerequisite": "f04dd45ca0fe53f66569e19cb1dce1a1cce30829",
+  "captured_ref": "refs/heads/codex/completion-handoff-20261210",
+  "captured_head": "cacd212aef5251b02ac55a96f2f52b065653ed8d",
+  "reviewed_code_checkpoint": "de5545e614a6dcface2b83e4143dca98dbe31a78",
+  "local_commits_preserved": 71,
+  "automatic_runtime_effect": "None. This is an inert Git-history archive; local Codex may verify/import its objects into a separate preservation ref without changing checked-out source or main."
+}

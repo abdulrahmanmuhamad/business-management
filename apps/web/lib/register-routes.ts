@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   createRegisterConnection, databaseErrorCode, databaseErrorConstraint, newRegisterPairingCode, pairRegisterDevice, readRegisterDay, readRegisterPage, readRegisterSecretsEnc,
-  receiveRegisterDocuments, registerDeviceContext, registerHeartbeat, removeRegisterDevice, saveRegisterConnection, type RegisterPage, type RegisterState
+  receiveRegisterDocuments, readRegisterIntakePolicy, registerDeviceContext, registerHeartbeat, removeRegisterDevice, saveRegisterConnection, type RegisterPage, type RegisterState
 } from "@bm/database";
 import { authenticatedContext, policyPool } from "./server-context";
 import { requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
@@ -249,6 +249,10 @@ export async function connectorDocumentsRoute(request: Request) {
     const system = systemById(ctx.system);
     if (system === undefined || system.status !== "ready") return deviceError("NOT_SUPPORTED", 409, "This register type cannot send sales yet.");
     if (ctx.state !== "on") return json({ state: ctx.state, accepted: [], added: 0, duplicates: 0 });
-    return json(await receiveRegisterDocuments(policyPool(), hash, readDocuments(system.format, docs)));
+    // This is a durable strict-parser designation, not the current ingestion switch.
+    // A kill/disable must never reinterpret quarantined strict source files as legacy.
+    // SQL separately checks the locked active gate and holds disabled designated input.
+    const strictRequired = await readRegisterIntakePolicy(policyPool(), hash);
+    return json(await receiveRegisterDocuments(policyPool(), hash, readDocuments(system.format, docs, { strict: strictRequired })));
   } catch (e) { return deviceFailure(e); }
 }

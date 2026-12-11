@@ -125,7 +125,7 @@ test("R2-02 running worker and web survive database loss and recover without res
     Object.assign(evidence, { workerPid: worker.pid, workerPort, proxyPort: proxyDatabase.port, applicationName });
     worker.stdout?.on("data", (chunk: Buffer) => { workerLog += chunk.toString(); });
     worker.stderr?.on("data", (chunk: Buffer) => { workerLog += chunk.toString(); });
-    const web = spawn(process.execPath, [resolve("apps/web/node_modules/next/dist/bin/next"), "start", "--port", String(webPort)], {
+    const web = spawn(process.execPath, [resolve("apps/web/node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(webPort)], {
       cwd: resolve("apps/web"), env: { ...process.env, DATABASE_URL: proxy.url },
       stdio: ["ignore", "pipe", "pipe"], windowsHide: true
     });

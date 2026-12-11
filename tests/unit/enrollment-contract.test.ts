@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("5b29be81a26cfa6741e2bbfc7883c525dff8b5d1a474488e85c4be984ba5ffb2");
+      .toBe("fde2f78d09fbd2c17770e3dab89e83259c3d43318ea4dd54db319e4fa754d3bb");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -174,6 +174,66 @@ describe("controlled enrollment OpenAPI contract", () => {
       }
     }
     type CommercialDocument={paths:Record<string,Record<string,unknown>>;components:{schemas:Record<string,unknown>};info?:unknown};
+    // Controlled onboarding adds three exact operations/four reply schemas and
+    // an optional session precondition on eight existing operations. Verify the
+    // complete delta before applying every unchanged historical guard below.
+    const onboardingDeltaBytes=readFileSync('docs/m0/contracts/customer-onboarding-contract-delta.json');
+    expect(createHash('sha256').update(onboardingDeltaBytes).digest('hex')).toBe('99f532554a4c2fc5b8a96635d2972f0de33b2b0f7d7a34d4d394ec10d86f1ddc');
+    const onboardingDelta=JSON.parse(onboardingDeltaBytes.toString('utf8')) as {
+      parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;new_schemas:Record<string,string>;
+      existing_operations:Record<string,{before:string;after:string}>;
+    };
+    expect(onboardingDelta.parent_blob).toBe('f04dd45ca0fe53f66569e19cb1dce1a1cce30829:docs/m0/contracts/openapi.json');
+    const onboardingParentBytes=execFileSync('git',['show',onboardingDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(onboardingParentBytes).digest('hex')).toBe('5b29be81a26cfa6741e2bbfc7883c525dff8b5d1a474488e85c4be984ba5ffb2');
+    expect(onboardingDelta.parent_file_sha256).toBe('5b29be81a26cfa6741e2bbfc7883c525dff8b5d1a474488e85c4be984ba5ffb2');
+    const onboardingParent=JSON.parse(onboardingParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreOnboardingBaseline(current:CommercialDocument):void{
+      expect(Object.keys(onboardingDelta.new_operations).sort()).toEqual([
+        'get /me/customer-onboarding/{setupId}','get /platform/customer-onboarding','post /platform/customer-onboarding'
+      ]);
+      for(const[key,hash]of Object.entries(onboardingDelta.new_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1),item=current.paths[path];
+        expect(onboardingParent.paths[path]?.[method],key).toBeUndefined();
+        if(item===undefined)throw new Error('Missing reviewed onboarding operation');
+        expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(item,method);
+        if(Object.keys(item).length===0)Reflect.deleteProperty(current.paths,path);
+      }
+      expect(Object.keys(onboardingDelta.new_schemas).sort()).toEqual([
+        'CodeCustomerSetupRecovery','CodeCustomerSetupRecoveryCursor','CodeCustomerSetupRecoveryPage','CodeCustomerSetupReview'
+      ]);
+      for(const[name,hash]of Object.entries(onboardingDelta.new_schemas)){
+        expect(onboardingParent.components.schemas[name],name).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(Object.keys(onboardingDelta.existing_operations).sort()).toEqual([
+        'get /customer/lifecycle','get /me/customer-setups','get /platform/customer-setups/{setupId}',
+        'post /me/customer-setups/{setupId}/accept','post /platform/customer-setups',
+        'post /platform/customer-setups/{setupId}/provision','post /platform/customers/{tenantId}/lifecycle','post /session/tenant'
+      ]);
+      for(const[key,patch]of Object.entries(onboardingDelta.existing_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1),item=current.paths[path];
+        const before=onboardingParent.paths[path]?.[method] as JsonObject;
+        if(item===undefined)throw new Error('Missing reviewed onboarding session precondition');
+        const after=item[method] as JsonObject;
+        expect(operationHash(before),key).toBe(patch.before);expect(operationHash(after),key).toBe(patch.after);
+        const restored=structuredClone(after),parameters=restored.parameters as {in:string;name:string;required?:boolean}[];
+        const added=parameters.filter(p=>p.in==='header'&&p.name==='x-bm-expected-session');
+        expect(added,key).toHaveLength(1);expect(added[0]?.required,key).toBe(false);
+        restored.parameters=parameters.filter(p=>p!==added[0]);
+        if(before.parameters===undefined){expect(restored.parameters,key).toEqual([]);Reflect.deleteProperty(restored,'parameters');}
+        const rules=restored['x-bm-parameter-rules'] as JsonObject;
+        expect(rules['header:x-bm-expected-session'],key).toBeDefined();Reflect.deleteProperty(rules,'header:x-bm-expected-session');
+        if(before['x-bm-parameter-rules']===undefined){expect(rules,key).toEqual({});Reflect.deleteProperty(restored,'x-bm-parameter-rules');}
+        if(key==='post /session/tenant'){
+          const oldResponses=before.responses as JsonObject,responses=restored.responses as JsonObject;
+          expect(oldResponses['409']).toBeUndefined();expect(responses['409']).toBeDefined();Reflect.deleteProperty(responses,'409');
+        }
+        expect(restored,key+' unchanged payloads and success replies').toEqual(before);
+        item[method]=structuredClone(before);
+      }
+      expect(current).toEqual(onboardingParent);
+    }
     // Migration 258 adds only the independent nullable cancellation note to
     // four inline responses and the shared existing UnscheduledWork definition.
     const workforceDeltaBytes=readFileSync('docs/m0/contracts/workforce-contract-delta.json');
@@ -261,6 +321,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(licenseDelta.parent_file_sha256).toBe('bebff89572b98e209655e7a0728306aa5c60ed30b6acb3db1f663c840d1c2b7e');
     const licenseParent=JSON.parse(licenseParentBytes.toString('utf8')) as CommercialDocument;
     function restoreLicenseBaseline(current:CommercialDocument):void{
+      restoreOnboardingBaseline(current);
       restoreSmsBaseline(current);
       expect(Object.keys(licenseDelta.license_operations).sort()).toEqual(["get /locations/{locationId}/licenses","get /locations/{locationId}/licenses/{licenseId}","get /locations/{locationId}/licenses/{licenseId}/documents/{documentId}/content","patch /locations/{locationId}/licenses/{licenseId}","post /locations/{locationId}/licenses"]);
       for(const[key,hash]of Object.entries(licenseDelta.license_operations)){

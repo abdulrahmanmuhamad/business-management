@@ -34,6 +34,24 @@ export interface CustomerSetupIntent {
   readonly pnc_window_cutoff?: string;
 }
 
+/** New opt-in views preserve the old CustomerSetup projection and expose its immutable calendar intent separately. */
+export interface CustomerSetupReview {
+  readonly setup: CustomerSetup;
+  readonly intent: Required<CustomerSetupIntent>;
+}
+export interface CustomerSetupRecovery extends CustomerSetupReview {
+  readonly command_key: string;
+  readonly intent_sha256: string;
+}
+export interface CustomerSetupRecoveryCursor {
+  readonly created_at: string;
+  readonly id: string;
+}
+export interface CustomerSetupRecoveryPage {
+  readonly items: readonly CustomerSetupRecovery[];
+  readonly next_cursor: CustomerSetupRecoveryCursor | null;
+}
+
 export type CustomerState = "trial" | "active" | "past_due" | "suspended" | "canceled";
 export interface CustomerLifecycle {
   readonly tenant_id: string;
@@ -60,6 +78,21 @@ async function command<T>(pool: DatabasePool, sql: string, values: readonly unkn
 
 export function startCustomerSetup(pool: DatabasePool, sessionId: string, intent: CustomerSetupIntent, idempotencyKey: string): Promise<CustomerSetup> {
   return command(pool, "SELECT bm.customer_setup_start($1::uuid,$2::jsonb,$3::text) AS result", [sessionId, JSON.stringify(intent), idempotencyKey]);
+}
+
+/** Requires the current verified passkey operator AND the separately controlled global/user rollout gates. */
+export function startRecoverableCustomerSetup(pool: DatabasePool, sessionId: string, intent: CustomerSetupIntent, idempotencyKey: string): Promise<CustomerSetupRecovery> {
+  return command(pool, "SELECT bm.customer_setup_start_recoverable($1::uuid,$2::jsonb,$3::text) AS result", [sessionId, JSON.stringify(intent), idempotencyKey]);
+}
+
+export function readOperatorCustomerSetupRecovery(pool: DatabasePool, sessionId: string, cursor?: CustomerSetupRecoveryCursor): Promise<CustomerSetupRecoveryPage> {
+  return command(pool, "SELECT bm.customer_setup_operator_recovery($1::uuid,$2::timestamptz,$3::uuid) AS result",
+    [sessionId, cursor?.created_at ?? null, cursor?.id ?? null]);
+}
+
+/** Exact stored intent is visible only to its verified addressed owner, independently of platform/operator recovery. */
+export function readOwnCustomerSetupReview(pool: DatabasePool, sessionId: string, setupId: string): Promise<CustomerSetupReview> {
+  return command(pool, "SELECT bm.customer_setup_owner_review($1::uuid,$2::uuid) AS result", [sessionId, setupId]);
 }
 
 export function readCustomerSetup(pool: DatabasePool, sessionId: string, setupId: string): Promise<CustomerSetup> {

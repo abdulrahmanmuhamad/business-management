@@ -221,9 +221,11 @@ test('FX-06 Schedule: legacy template and published shift removal keep values pe
   const pool=runtimePool(), target=await createHttpTenant(pool,'FX06 schedule'), [location,other]=target.locations;
   const person=await createTenantActor(pool,target,'employee',[location],'Schedule proof'), now=Math.floor(Date.now()/60_000)*60_000;
   await published(pool,target,person,location,now+24*3600_000,now+28*3600_000);
+  // Open the week of the shift: on a Sunday, "tomorrow" is already in next week's Team week view.
+  const shiftDate=new Date(now+24*3600_000).toISOString().slice(0,10);
   const context=await actorContext(browser,target.owner,'UTC');
   try {
-    const page=await context.newPage();await page.goto(`/schedule?location=${location}&builder=legacy`);const template=kept(page,'schedule.template');
+    const page=await context.newPage();await page.goto(`/schedule?location=${location}&builder=legacy&date=${shiftDate}`);const template=kept(page,'schedule.template');
     await expect(template).toBeVisible();await template.getByLabel('Name',{exact:true}).fill('Early proof');await template.getByLabel('Local start',{exact:true}).fill('05:30');await template.getByLabel('Grace after minutes',{exact:true}).fill('45');
     const choose=(id:string)=>chooseLocation(page,id);
     await choose(other);await expect(page).toHaveURL(/builder=legacy/u);await expect(template.getByLabel('Name',{exact:true})).toHaveValue('');await expect(template.getByLabel('Local start',{exact:true})).toHaveValue('08:00');await template.getByLabel('Name',{exact:true}).fill('Other location draft');await template.getByLabel('Local start',{exact:true}).fill('10:15');await page.goBack();await expect(page).toHaveURL(new RegExp(`location=${location}`));await expect(template.getByLabel('Name',{exact:true})).toHaveValue('Early proof');await expect(template.getByLabel('Local start',{exact:true})).toHaveValue('05:30');await expect(template.getByLabel('Grace after minutes',{exact:true})).toHaveValue('45');

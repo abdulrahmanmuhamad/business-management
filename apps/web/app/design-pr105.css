@@ -1263,6 +1263,12 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .fuel-ledger__costs li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center; min-height: 32px; }
 .fuel-ledger__cost { margin: 0 0 8px; font-size: 14px; }
 .fuel-ledger__cost-missing { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 13px; background: #fff8df; color: #694c00; border: 1px solid #e5c46e; }
+/* Owner, 12 Dec 2026: the cost invoice is added from the delivery popup; every delivery invoice is reachable from the Fuel page. */
+.fuel-ledger__cost-upload { display: grid; gap: var(--space-2); padding: var(--space-3); border: 2px solid var(--primary, #075a68); border-radius: 8px; background: var(--surface, #fff); }
+.fuel-ledger__cost-upload h3, .fuel-ledger__photos-h { margin: 0; font-size: 15px; }
+.fuel-ledger__cost-upload .fuel-ledger__actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fuel-ledger__cost-upload .module-message { margin: 0; }
+.fuel-ledger__cost-link { min-height: 36px; display: inline-flex; align-items: center; text-decoration: none; }
 
 /* PR 2 (23 Nov 2026): a new POS scan waiting for review. */
 .pos-pending { border: 2px solid var(--warning-border, #e0a95c); }

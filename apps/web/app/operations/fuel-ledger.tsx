@@ -108,6 +108,7 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
     {started && <Reconciliation root={root} data={data} month={month} tab={activeTab} tabs={tabs}
       onMonth={(next) => setMonth(next)} onTab={setTab} onSaved={load} onInvoice={(day, product) => setInvoice({ date: day, product })} />}
     {started && data.can_change_start === true && <ChangeStart root={root} data={data} onSaved={load} />}
+    {costs !== null && costs.can_manage && <SavedInvoices locationId={locationId} costs={costs} />}
     <OldPhotoReview root={root} />
     {invoice !== null && <InvoiceViewer root={root} data={data} date={invoice.date} product={invoice.product} costs={costs} locationId={locationId} onClose={() => setInvoice(null)} onSaved={load} />}
     {deliveryOpen && <DeliveryDialog root={root} locationId={locationId} data={data} date={businessDate} onClose={() => setDeliveryOpen(false)}
@@ -170,8 +171,65 @@ function CostMissing({ locationId, costs }: { readonly locationId: string; reado
     <h2 id="fuel-costs-h">Cost missing</h2>
     <p className="field-note">Upload the invoice and add the cost of {missing.length === 1 ? "this delivery" : `these ${missing.length} deliveries`}.</p>
     <ul>{missing.map((item) => <li key={item.record_id}><span>Delivery {longDate(item.business_date)}{item.read_state === "reading" ? " · reading the invoice photo…" : ""}</span>
-      <a className="text-link" href={invoiceHref(locationId, item.record_id)}>Add the invoice cost</a></li>)}</ul>
+      <a className="module-button module-button--secondary fuel-ledger__cost-link" href={invoiceHref(locationId, item.record_id)}>Add the invoice cost</a></li>)}</ul>
   </section>;
+}
+
+/**
+ * Owner (12 Dec 2026): the Fuel page always leads to the delivery invoices, not only while a cost is missing. Lists the
+ * deliveries of the month whose cost is saved, each with a link to its invoice page (cost invoice photo, reader, lines).
+ */
+function SavedInvoices({ locationId, costs }: { readonly locationId: string; readonly costs: DeliveryCosts }) {
+  const saved = costs.items.filter((item) => item.cost_state === "saved");
+  if (saved.length === 0) return null;
+  return <section className="module-card fuel-ledger__costs" aria-labelledby="fuel-invoices-h">
+    <h2 id="fuel-invoices-h">Delivery invoices</h2>
+    <p className="field-note">Open a delivery to see or replace its cost invoice photo and the saved cost. Owners, partners, managers and the accountant only.</p>
+    <ul>{[...saved].reverse().map((item) => <li key={item.record_id}>
+      <span>Delivery {longDate(item.business_date)}{item.total_cents !== null ? <> · <strong>{money(item.total_cents)}</strong></> : null}{item.read_state === "reading" ? " · reading the new photo…" : ""}</span>
+      <a className="text-link" href={invoiceHref(locationId, item.record_id)} aria-label={`Open the invoice of the delivery on ${longDate(item.business_date)}`}>Open the invoice</a></li>)}</ul>
+  </section>;
+}
+
+/**
+ * Owner (12 Dec 2026): the cost invoice (supplier's paper with prices) can be added straight from the delivery's popup.
+ * The photo is saved as a cost photo (never shown to employees) and the reader reads it; the lines are checked and saved
+ * on the invoice page.
+ */
+function CostInvoiceUpload({ root, locationId, deliveryId, record, cost, onSaved }: {
+  readonly root: string; readonly locationId: string; readonly deliveryId: string; readonly record: string;
+  readonly cost: DeliveryCosts["items"][number]; readonly onSaved: () => Promise<void>;
+}) {
+  const photos = useInvoicePhotos(locationId);
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState<{ readonly ok: boolean; readonly text: string } | null>(null);
+  async function send() {
+    if (photos.busy) { setMessage({ ok: false, text: "Wait until the photos finish uploading." }); return; }
+    if (photos.evidenceIds.length === 0) { setMessage({ ok: false, text: "Take or choose a photo of the cost invoice first." }); return; }
+    setBusy(true); setMessage(null);
+    try {
+      for (const evidenceId of photos.evidenceIds) {
+        await apiSend(`${root}/deliveries/${deliveryId}/photos`, "POST", { evidence_id: evidenceId, kind: "cost" }, idempotencyKey("fuel-cost-invoice-add"));
+      }
+      photos.clear();
+      setMessage({ ok: true, text: "Cost invoice added. The reader is filling in the invoice lines now. Open the invoice to check them and save the cost." });
+      await onSaved();
+    } catch (error) { setMessage({ ok: false, text: errorText(error) }); }
+    finally { setBusy(false); }
+  }
+  return <div className="fuel-ledger__cost-upload" role="group" aria-label="Cost invoice">
+    <div className="fuel-ledger__section-head"><h3>Cost invoice</h3><span className="field-note">Owner, partners, managers, accountant</span></div>
+    <p className="fuel-ledger__cost">{cost.cost_state === "saved" && cost.total_cents !== null
+      ? <>Invoice cost <strong>{money(cost.total_cents)}</strong></>
+      : <span className="fuel-ledger__cost-missing">Cost missing</span>}
+      {cost.read_state === "reading" ? " · reading the invoice photo…" : ""}</p>
+    <InvoicePhotoPicker label="Upload the cost invoice" name="Cost invoice" required={false} photos={photos.photos} onAdd={photos.add} onRemove={photos.remove}
+      hint="The supplier's invoice with the prices. Employees never see it. The reader fills in the cost from it." />
+    <div className="fuel-ledger__actions">
+      {photos.photos.length > 0 && <button type="button" className="module-button" disabled={busy || photos.busy} onClick={() => void send()}>Add cost invoice and read it</button>}
+      <a className="module-button module-button--secondary" href={invoiceHref(locationId, record)}>{cost.cost_state === "saved" ? "Open the invoice" : "Add the invoice cost"}</a>
+    </div>
+    {message && <p className={`module-message module-message--${message.ok ? "success" : "error"}`} role={message.ok ? "status" : "alert"}>{message.text}</p>}
+  </div>;
 }
 
 function StartingInventory({ root, products, canManage, today, onSaved }: {
@@ -517,9 +575,10 @@ function InvoiceViewer({ root, data, date, product, costs, locationId, onClose, 
       const deliveryCount = photos.filter((item) => item.kind !== "cost").length;
       const cost = costs?.items.find((item) => item.record_id === record);
       return <section key={record} className="fuel-ledger__invoice-record" aria-label="Invoice">
-        {cost !== undefined && <p className="fuel-ledger__cost">{cost.cost_state === "saved" && cost.total_cents !== null
-          ? <>Invoice cost <strong>{money(cost.total_cents)}</strong>{costs?.can_manage ? <> · <a className="text-link" href={invoiceHref(locationId, record)}>Open the invoice</a></> : null}</>
-          : <><span className="fuel-ledger__cost-missing">Cost missing</span>{costs?.can_manage ? <> · <a className="text-link" href={invoiceHref(locationId, record)}>Add the invoice cost</a></> : null}</>}</p>}
+        {cost !== undefined && !costs?.can_manage && <p className="fuel-ledger__cost">{cost.cost_state === "saved" && cost.total_cents !== null
+          ? <>Invoice cost <strong>{money(cost.total_cents)}</strong></> : <span className="fuel-ledger__cost-missing">Cost missing</span>}</p>}
+        {cost !== undefined && costs?.can_manage && inRecord[0] && <CostInvoiceUpload root={root} locationId={locationId} deliveryId={inRecord[0].id} record={record} cost={cost} onSaved={onSaved} />}
+        <h3 className="fuel-ledger__photos-h">Invoice photos</h3>
         <p className="field-note">{inRecord.map((item) => `${PRODUCT_LABEL[item.product]} net ${gallons(item.net)}`).join(" · ")}{" "}
           {data.deliveries.filter((item) => item.record_id === record && item.id !== inRecord[0]?.id && !(item.business_date === date && item.product === product)).map((item) => `· same invoice: ${PRODUCT_LABEL[item.product]} net ${gallons(item.net)}`).join(" ")}</p>
         {photos.length === 0 ? <p className="module-message" role="status">No invoice photo on file for this delivery.{data.can_manage ? " Add one below." : " Ask a manager to add it."}</p>
@@ -530,12 +589,13 @@ function InvoiceViewer({ root, data, date, product, costs, locationId, onClose, 
                 return <button type="button" className="text-button" disabled={busy || last} title={last ? "A delivery keeps at least one photo" : undefined} onClick={() => void removePhoto(photo.id)}>Remove</button>; })()}
             </li>)}</ul>}
         {data.can_manage && inRecord[0] && <div className="fuel-ledger__invoice-add">
-          <InvoicePhotoPicker label="Add photos" required={false} photos={invoice.photos} onAdd={invoice.add} onRemove={invoice.remove} />
+          <InvoicePhotoPicker label="Add delivery photos" name="Delivery invoice" required={false} photos={invoice.photos} onAdd={invoice.add} onRemove={invoice.remove}
+            hint="The delivery ticket the truck left. Everyone with Fuel access can see it." />
           {invoice.photos.length > 0 && <button type="button" className="module-button" disabled={busy || invoice.busy} onClick={() => void attach(inRecord[0]?.id ?? "")}>Add to this invoice</button>}
         </div>}
       </section>;
     })}
-    <p className="field-note">{data.can_manage ? "Everyone who can see the Fuel page can view the delivery photos. The cost invoice (added on the invoice page) is for owners, partners, managers and the accountant only. Every change is logged." : "Only owners and managers can add or remove photos."}</p>
+    <p className="field-note">{data.can_manage ? "Everyone who can see the Fuel page can view the delivery photos. The cost invoice is for owners, partners, managers and the accountant only. Every change is logged." : "Only owners and managers can add or remove photos."}</p>
     {message && <p className="module-message module-message--error" role="alert">{message}</p>}
   </dialog>;
 }

@@ -194,6 +194,34 @@ describe("delivery invoice cost", () => {
     expect((await readFuelInvoice(pool, manager, station, record)).photos.map((item) => item.kind)).toEqual(["delivery"]);
   });
 
+  // Owner, 12 Dec 2026 (migration 264): a cost invoice photo always asks the reader, also after the cost was saved; the
+  // reading is kept beside the saved lines and never replaces them. A delivery photo still reads only while the cost is missing.
+  it("a cost invoice photo added after the cost was saved is read again without changing the saved cost", async () => {
+    const record = (await deliver(day(-3))).record_id;
+    const first = await claimOurs();
+    if (first === null || first.status !== "claimed") throw Error("no claim");
+    await failFuelInvoiceReading(worker, record, first.token);
+    const saved = await saveFuelInvoice(pool, owner, station, record, { expected_version: 1, supplier: "Howard Energy", invoice_number: "2713018",
+      due_date: null, note: "", lines: howard, total_cents: 2_273_965 });
+    expect(saved.invoice).toMatchObject({ cost_state: "saved", total_cents: 2_273_965 });
+    const delivery = (await inspect.query<{ id: string }>("SELECT id FROM bm.fuel_ledger_deliveries WHERE tenant_id = $1 AND record_id = $2 LIMIT 1", [tenant, record])).rows[0]?.id ?? "";
+    await addFuelLedgerPhoto(pool, { sessionId: manager, locationId: station, deliveryId: delivery, evidenceId: await photo(manager) });
+    expect((await readFuelInvoice(pool, owner, station, record)).invoice?.read_state).not.toBe("reading");
+    const costPhoto = await photo(manager);
+    await addFuelLedgerPhoto(pool, { sessionId: manager, locationId: station, deliveryId: delivery, evidenceId: costPhoto, kind: "cost" });
+    expect((await readFuelInvoice(pool, owner, station, record)).invoice?.read_state).toBe("reading");
+    const claim = await claimOurs();
+    if (claim === null || claim.status !== "claimed") throw Error("no claim");
+    expect(claim.photos.map((item) => item.evidence_id)).toEqual([costPhoto]);
+    const readLines = howard.map((line, index) => index === 0 ? { ...line, amount_cents: 1_452_400 } : line);
+    await settleFuelInvoiceReading(worker, record, claim.token, { ok: true, supplier: "Howard Energy", invoice_number: "2713018", due_date: null,
+      total_cents: 2_274_065, lines: readLines });
+    const after = (await readFuelInvoice(pool, owner, station, record)).invoice;
+    expect(after).toMatchObject({ cost_state: "saved", total_cents: 2_273_965, read_state: "read" });
+    expect(after?.lines[0]?.amount_cents).toBe(1_452_300);
+    expect(after?.read?.lines[0]?.amount_cents).toBe(1_452_400);
+  });
+
   it("a commission station has no delivery cost", async () => {
     await saveFuelEarnings(pool, owner, station, { model: "commission", model_starts_on: month(1), rates: [], rates_start_on: null });
     const c = await inspect.connect();

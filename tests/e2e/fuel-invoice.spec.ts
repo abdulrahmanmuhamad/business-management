@@ -40,6 +40,18 @@ test('The owner opens a delivery with its cost missing, fixes a line the reader 
     await owner.goto(`/operations?location=${station}&module=fuel&date=${today}`);
     const missing = owner.getByRole('region', { name: 'Cost missing' });
     await expect(missing).toBeVisible();
+    // Owner, 12 Dec 2026: the delivery's popup offers the cost invoice upload (read by the reader) and the invoice page.
+    await owner.getByRole('button', { name: /delivered .*: show the invoice$/u }).first().click();
+    const popup = owner.getByRole('dialog', { name: /^Delivery invoice · Regular/u });
+    const costPanel = popup.getByRole('group', { name: 'Cost invoice', exact: true });
+    await expect(costPanel.getByText('Cost missing')).toBeVisible();
+    await expect(costPanel.getByText('Take photo', { exact: true })).toBeVisible();
+    await expect(costPanel.getByText('Choose photos', { exact: true })).toBeVisible();
+    await expect(costPanel.getByLabel('Cost invoice: choose photos', { exact: true })).toBeAttached();
+    await expect(costPanel.getByRole('link', { name: 'Add the invoice cost' })).toHaveAttribute('href', `/operations/invoice?location=${station}&record=${record}`);
+    await expect(popup.getByText('Add delivery photos', { exact: true })).toBeVisible();
+    await owner.screenshot({ path: info.outputPath('fuel-popup-cost-invoice.png') });
+    await popup.getByRole('button', { name: 'Close', exact: true }).click();
     await missing.getByRole('link', { name: 'Add the invoice cost' }).click();
 
     const day = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' }).format(new Date(`${today}T00:00:00Z`));
@@ -86,6 +98,10 @@ test('The owner opens a delivery with its cost missing, fixes a line the reader 
     await owner.goto(`/operations?location=${station}&module=fuel&date=${today}`);
     await expect(owner.getByRole('heading', { name: 'Fuel', exact: true }).first()).toBeVisible();
     await expect(owner.getByRole('region', { name: 'Cost missing' })).toHaveCount(0);
+    // It stays reachable from the Fuel page under "Delivery invoices".
+    const invoices = owner.getByRole('region', { name: 'Delivery invoices' });
+    await expect(invoices.getByText('$22,739.65')).toBeVisible();
+    await expect(invoices.getByRole('link', { name: /^Open the invoice of the delivery on / })).toHaveAttribute('href', `/operations/invoice?location=${station}&record=${record}`);
   } finally {
     await ownerContext.close();
     await Promise.all([pool.end(), inspect.end()]);

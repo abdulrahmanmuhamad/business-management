@@ -7,7 +7,7 @@ import { apiGet } from '../../module-client-utils';
 
 const money = (minor: number) => `${minor < 0 ? '-' : ''}$${(Math.abs(minor) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const clock = (iso: string, tz: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: tz });
-const KIND: Readonly<Record<string, string>> = { sale: 'Sale', refund: 'Refund', void: 'Void', no_sale: 'No sale', pay_in: 'Pay in', pay_out: 'Pay out', safe_drop: 'Safe drop', other: 'Other' };
+const KIND: Readonly<Record<string, string>> = { sale: 'Sale', refund: 'Refund', void: 'Void', no_sale: 'No sale', pay_in: 'Pay in', pay_out: 'Pay out', safe_drop: 'Safe drop', other: 'Other', day_close: 'Day closed' };
 const TENDER: Readonly<Record<string, string>> = { cash: 'Cash', credit: 'Credit', debit: 'Debit', ebt: 'EBT', check: 'Check', gift: 'Gift card', fleet: 'Fleet', mobile: 'Mobile pay', coupon: 'Coupon', other: 'Other' };
 type Line = { type?: string; description?: string; department?: string; grade?: string; qty?: string; amount_minor?: number; voided?: boolean };
 

@@ -6,3 +6,11 @@
 .tank-gauge-tanks th, .tank-gauge-tanks td { padding: 0.4rem 0.5rem; text-align: start; border-top: 1px solid var(--border, #e4e7ec); }
 .tank-gauge-tanks .num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tank-gauge-tanks select, .tank-gauge-tanks input { min-height: 2.5rem; font: inherit; }
+.tank-gauge-switch { display: flex; gap: 0.7rem; align-items: flex-start; cursor: pointer; }
+.tank-gauge-switch input { width: 1.25rem; height: 1.25rem; margin-top: 0.15rem; flex: none; }
+.tank-gauge-switch span { display: grid; gap: 0.2rem; }
+.tank-gauge-switch small { color: var(--muted, #667085); }
+.tank-gauge-guide details { border-top: 1px solid var(--border, #e4e7ec); padding: 0.4rem 0; }
+.tank-gauge-guide summary { cursor: pointer; font-weight: 600; }
+.tank-gauge-guide ol { margin: 0.4rem 0 0.2rem; padding-left: 1.2rem; display: grid; gap: 0.3rem; }
+.tank-gauge-guide__model { background: #eff6ff; border-radius: 0.5rem; padding: 0.5rem 0.7rem; }

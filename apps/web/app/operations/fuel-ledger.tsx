@@ -118,7 +118,8 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
     {live !== null && live.connected && (live.deliveries?.length ?? 0) > 0 && <GaugeDeliveries live={live} />}
     {started && <DayEntry key={`${businessDate}:${data.days.filter((day) => day.business_date === businessDate).map((day) => `${day.product}${day.updated_at}`).join()}`}
       root={root} locationId={locationId} data={data} date={businessDate} onSaved={load} />}
-    {started && <Reconciliation root={root} data={data} month={month} tab={activeTab} tabs={tabs}
+    {live?.fill_table && <AutoFillStatus live={live} />}
+    {started && <Reconciliation root={root} data={data} month={month} tab={activeTab} tabs={tabs} fills={live?.fills ?? []}
       onMonth={(next) => setMonth(next)} onTab={setTab} onSaved={load} onInvoice={(day, product) => setInvoice({ date: day, product })} />}
     {started && data.can_change_start === true && <ChangeStart root={root} data={data} onSaved={load} />}
     {costs !== null && costs.can_manage && <SavedInvoices locationId={locationId} costs={costs} />}
@@ -342,6 +343,7 @@ function Tanks({ data, date, live, locationId }: { readonly data: LedgerData; re
       <span className="field-note">{gauge !== null && today
         ? <>Live from the tank gauge · read {sinceText(live?.last_read_at)}{live?.last_problem ? <span className="field-error"> · {live.last_problem}</span> : null}</>
         : <>Opening + deliveries today.{live?.connected ? "" : live?.can_manage ? <> <a className="text-link" href={settings}>Connect the tank gauge</a> for live levels.</> : " Live levels replace this once the tank gauge is connected."}</>}</span></div>
+    {live?.connected && live.can_manage && <p className="field-note"><a className="text-link" href={`/fuel-compliance?location=${locationId}`}>Tank compliance (CSLD leak tests by month)</a></p>}
     {gauge !== null && today && gauge.unmapped > 0 && <p className="field-note">{gauge.unmapped} tank(s) have no grade yet.{live?.can_manage ? <> Set them in <a className="text-link" href={settings}>Settings → Tank gauge</a>.</> : null}</p>}
     <div className="fuel-ledger__tanks">
       {tanks.map((product) => {
@@ -368,6 +370,22 @@ function Tanks({ data, date, live, locationId }: { readonly data: LedgerData; re
 }
 
 const GRADE_NAME = (product: FuelProduct | null, tank: number) => product === null ? `Tank ${tank}` : `${PRODUCT_LABEL[product]} (tank ${tank})`;
+
+/** The fuel table is filled from the tank gauge and the register after each business day (migration 266). */
+function AutoFillStatus({ live }: { readonly live: TankGaugeLive }) {
+  const days = (live.fill_days ?? []).slice(0, 7);
+  return <section className="module-card fuel-ledger__autofill" aria-labelledby="fuel-autofill-h">
+    <div className="fuel-ledger__section-head"><h2 id="fuel-autofill-h">Filled automatically</h2>
+      <span className="field-note">After each business day closes: closing and deliveries from the tank gauge (TG), gallons sold from the register (REG).
+        Only owners and managers can change them.</span></div>
+    {days.length === 0 ? <p className="field-note">The first day is filled after today’s business day closes{live.fill_from ? ` (from ${shortDate(live.fill_from)})` : ""}.</p>
+      : <ul>{days.map((d) => <li key={d.business_date} className={d.status === "filled" ? "is-ok" : "is-check"}>
+        <strong>{shortDate(d.business_date)}</strong> · {d.status === "filled" ? "Filled" : d.status === "skipped" ? "Not filled" : "Partly filled"}
+        {" "}· closed {d.close_source === "register" ? "at the register's day close" : "at the business-day cutoff"} {stamp(d.closed_at)}
+        {d.problems.length > 0 && <ul className="fuel-ledger__autofill-problems">{d.problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+      </li>)}</ul>}
+  </section>;
+}
 
 /** Open alarms on the tank gauge. */
 function GaugeAlarms({ live }: { readonly live: TankGaugeLive }) {
@@ -686,8 +704,10 @@ function Reconciliation(props: Parameters<typeof ReconciliationScope>[0]) {
   return <ReconciliationScope key={`${locationOf(props.root)}:${props.tab}:${props.month}`} {...props} />;
 }
 
-function ReconciliationScope({ root, data, month, tab, tabs, onMonth, onTab, onSaved, onInvoice }: {
+function ReconciliationScope({ root, data, month, tab, tabs, onMonth, onTab, onSaved, onInvoice, fills }: {
   readonly root: string; readonly data: LedgerData; readonly month: string; readonly tab: FuelProduct; readonly tabs: readonly FuelProduct[];
+  /** Cells filled from the tank gauge or the register (migration 266). */
+  readonly fills: NonNullable<TankGaugeLive["fills"]>;
   readonly onMonth: (month: string) => void; readonly onTab: (product: FuelProduct) => void; readonly onSaved: () => Promise<void>;
   readonly onInvoice: (date: string, product: FuelProduct) => void;
 }) {
@@ -739,13 +759,21 @@ function ReconciliationScope({ root, data, month, tab, tabs, onMonth, onTab, onS
     if (!editing || row.state === "before_start" || row.state === "future") {
       // Red: an owner or manager typed over this number (water is always typed by hand, so it is not marked).
       const edit = data.edits.find((item) => item.business_date === row.date && item.product === tab && item.field === (field === "water" ? "" : field));
-      const mark = field !== "water" && (edit !== undefined || row.overridden.includes(column as "a" | "b" | "c" | "e"));
+      // A cell the server filled from the tank gauge or the register, still holding that number, is tagged instead of red.
+      const auto = field === "water" || field === "opening" || edit !== undefined ? undefined
+        : fills.find((item) => item.business_date === row.date && item.product === tab && item.field === field && item.value === value);
+      const mark = auto === undefined && field !== "water" && (edit !== undefined || row.overridden.includes(column as "a" | "b" | "c" | "e"));
       const hint = edit === undefined ? "Changed by an owner or manager" : `Changed by ${edit.edited_by} on ${stamp(edit.edited_at)}${edit.original === null ? "" : `: was ${gallons(edit.original)}`}`;
       const hasDelivery = field === "delivered" && data.deliveries.some((item) => item.business_date === row.date && item.product === tab);
       const text = `${gallons(value)}${mark ? " ✎" : ""}`;
       if (field === "delivered" && (hasDelivery || mark) && value !== null && (value !== 0 || mark)) {
         return <td className={mark ? "fuel-ledger__overridden" : undefined}><button type="button" className={`fuel-ledger__invoice-link${mark ? " fuel-ledger__invoice-link--edited" : ""}`}
           title={mark ? hint : "Show the invoice"} aria-label={`${shortDate(row.date)} delivered ${gallons(value)}${mark ? ", edited" : ""}: show the invoice`} onClick={() => onInvoice(row.date, tab)}>{text}</button></td>;
+      }
+      if (auto !== undefined) {
+        const from = auto.source === "register" ? "From the register" : "From the tank gauge";
+        return <td className="fuel-ledger__auto" title={`${from}. Only an owner or a manager can change it.`}>{text}
+          <span className="fuel-ledger__auto-tag" aria-label={from}>{auto.source === "register" ? "REG" : "TG"}</span></td>;
       }
       return <td className={mark ? "fuel-ledger__overridden" : undefined} title={mark ? hint : undefined}>{mark ? <><span className="visually-hidden">Edited: </span>{text}</> : text}</td>;
     }

@@ -74,8 +74,15 @@ function MethodChoice({ gauge, value, onChange, name }: { readonly gauge: GaugeD
       <span><strong>{m.label}</strong>{m.status === 'planned' && <span className="register-pill register-pill--idle"> Coming soon</span>}<small>{m.summary}</small></span></label>)}
   </fieldset>;
 }
-function Steps({ method }: { readonly method: MethodDef }) {
-  return <div className="register-checklist"><h3>At the station</h3><ol>{method.steps.map((s) => <li key={s}>{s}</li>)}</ol>
+/** Full instructions for the chosen way (owner, 13 Dec 2026), with what to know about the chosen model. */
+function Steps({ method, gauge, modelId }: { readonly method: MethodDef; readonly gauge?: GaugeDef | undefined; readonly modelId?: string | undefined }) {
+  const model = gauge?.models.find((m) => m.id === modelId);
+  const modelNote = model?.notes?.[method.id];
+  const unsupported = model?.unsupported?.includes(method.id) ?? false;
+  return <div className="register-checklist tank-gauge-guide"><h3>How to set it up: {method.label}</h3>
+    {model && modelNote && <p className={unsupported ? 'field-error' : 'tank-gauge-guide__model'}><strong>{model.name}:</strong> {modelNote}</p>}
+    {method.guide.map((section, i) => <details key={section.title} open={i < 2}><summary>{section.title}</summary>
+      <ol>{section.items.map((item) => <li key={item}>{item}</li>)}</ol></details>)}
     {method.note && <p className="field-note">{method.note}</p>}</div>;
 }
 
@@ -118,7 +125,7 @@ function NewConnection({ url, catalog, onDone }: { readonly url: string; readonl
         <select id="tank-gauge-model" name="model" value={modelId} onChange={(e) => setModelId(e.target.value)}>
           {gauge.models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
       <MethodChoice gauge={gauge} value={methodId} onChange={pickMethod} name="tank-gauge-method" />
-      <Steps method={method} />
+      <Steps method={method} gauge={gauge} modelId={modelId} />
       <div className="form-field"><label htmlFor="tank-gauge-label">Name</label>
         <input id="tank-gauge-label" name="label" value={label} maxLength={60} aria-invalid={bad.includes('label') || undefined} onChange={(e) => setLabel(e.target.value)} /></div>
       <Fields collector={method} values={values} onChange={(k, v) => setValues((x) => ({ ...x, [k]: v }))} savedSecrets={[]} bad={bad} disabled={busy} />
@@ -198,6 +205,7 @@ function ConnectionCard({ url, page, connection: c, locationId, onChange }: {
     {c.state !== 'off' && c.method === 'tunnel' && <TunnelSetup connection={c} tunnel={page.tunnel} />}
 
     {c.state !== 'off' && c.tanks.length > 0 && <TankGrades url={url} connection={c} onChange={onChange} />}
+    {c.state !== 'off' && method?.status === 'ready' && <FillSwitch url={url} connection={c} locationId={locationId} onChange={onChange} />}
 
     {editing ? <EditConnection url={url} connection={c} gauge={gauge} onDone={(p) => { onChange(p); setEditing(false); }} onCancel={() => setEditing(false)} />
       : <div className="settings-form__actions">
@@ -208,7 +216,7 @@ function ConnectionCard({ url, page, connection: c, locationId, onChange }: {
         {c.state !== 'off' && <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void setState('off')}>Turn off</button>}
       </div>}
 
-    {method && c.state !== 'off' && <details><summary>Steps at the station</summary><Steps method={method} /></details>}
+    {method && c.state !== 'off' && <details><summary>How to set it up</summary><Steps method={method} gauge={gauge} modelId={c.model} /></details>}
     <details><summary>Activity</summary><ul className="register-activity">{c.activity.map((a) => <li key={`${a.at}:${a.kind}`}>
       <time dateTime={a.at}>{time(a.at)}</time> {ACTIVITY[a.kind] ?? a.kind}{a.detail ? `: ${a.detail}` : ''}{a.by ? ` · ${a.by}` : ''}</li>)}</ul></details>
   </section>;
@@ -235,6 +243,34 @@ function TunnelSetup({ connection: c, tunnel }: { readonly connection: TankGauge
       <li>Press <strong>Read now</strong>. The first reading appears here within a minute.</li>
     </ol>
     <p className="field-note">The gauge stays private: only our server, through this tunnel, can reach it.</p>
+  </div>;
+}
+
+/**
+ * Owner, 13 Dec 2026: fill the fuel table after each business day closes. Closing and deliveries come from the gauge,
+ * gallons sold only from the register; the day closes at the register's day close, else at the business-day cutoff.
+ */
+function FillSwitch({ url, connection: c, locationId, onChange }: { readonly url: string; readonly connection: TankGaugeConnection; readonly locationId: string; readonly onChange: (p: Page) => void }) {
+  const toast = useToast(), confirm = useConfirm();
+  const [busy, setBusy] = useState(false);
+  const unmapped = c.tanks.filter((t) => t.product === null).length;
+  async function toggle(enabled: boolean) {
+    if (enabled && !(await confirm({ title: 'Fill the fuel table automatically?', confirmLabel: 'Turn on',
+      message: 'From today, after each business day closes the app fills that day: closing and deliveries from the tank gauge, gallons sold from the register. Numbers people entered are never replaced. Only owners and managers can change the filled numbers.' })).confirmed) return;
+    setBusy(true);
+    try { onChange(await apiSend<Page>(`${url}/${c.id}/fill`, 'PUT', { enabled }, idempotencyKey('tank-gauge-fill'))); toast.success(enabled ? 'The fuel table will be filled after each business day.' : 'Stopped filling the fuel table.'); }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Could not change it.'); } finally { setBusy(false); }
+  }
+  return <div className="register-block" role="group" aria-labelledby={`tank-fill-${c.id}`}>
+    <h3 id={`tank-fill-${c.id}`}>Fuel table</h3>
+    <label className="tank-gauge-switch"><input type="checkbox" role="switch" checked={c.fill_table} disabled={busy} onChange={(e) => void toggle(e.target.checked)} />
+      <span><strong>Fill the fuel table from the tank gauge and the register</strong>
+        <small>After each business day closes (at the register&apos;s day close, or at the business-day cutoff when the register has none): E closing and B deliveries
+          from the tank gauge, C gallons sold from the register only. Empty cells only; owners and managers can correct them.</small></span></label>
+    {c.fill_table && c.fill_from && <p className="field-note">On since {new Date(`${c.fill_from}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' })}.
+      Gallons sold need the <a className="text-link" href={`/settings/register?location=${locationId}`}>register connection</a>.</p>}
+    {c.fill_table && unmapped > 0 && <p className="field-error">{unmapped} tank(s) have no grade yet. Their closing cannot be filled.</p>}
+    <p className="field-note"><a className="text-link" href={`/fuel-compliance?location=${locationId}`}>Tank compliance (CSLD leak tests by month)</a></p>
   </div>;
 }
 

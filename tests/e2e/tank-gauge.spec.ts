@@ -42,6 +42,15 @@ test('The owner connects the tank gauge, pairs the store computer and sees live 
     for (const way of ['Store computer on the station network', 'Store computer on the serial cable', 'Secure tunnel (no computer at the station)', 'Veeder-Root cloud (Device Management API)']) {
       await expect(owner.getByRole('radio', { name: new RegExp(way.replace(/[()]/gu, '\\$&'), 'u') })).toBeVisible();
     }
+    // The chosen way comes with full instructions, and notes for the chosen model (owner, 13 Dec 2026).
+    await expect(owner.getByRole('heading', { name: 'How to set it up: Store computer on the station network' })).toBeVisible();
+    await expect(owner.getByText('TLS4C:', { exact: false }).first()).toBeVisible();
+    await owner.getByLabel('Model').selectOption('tls_350');
+    await owner.getByRole('radio', { name: /Veeder-Root cloud/u }).check();
+    await expect(owner.getByText('The TLS-350 cannot connect to Veeder-Root', { exact: false }).first()).toBeVisible();
+    await owner.getByRole('radio', { name: /station network/u }).check();
+    await expect(owner.getByText('Ethernet TCP/IP interface card', { exact: false }).first()).toBeVisible();
+    await owner.getByLabel('Model').selectOption('tls4c');
     await owner.getByRole('button', { name: 'Save and continue' }).click();
     await expect(owner.getByText('Check the highlighted fields.')).toBeVisible();
     await owner.getByLabel('Gauge IP address').fill('127.0.0.1');
@@ -65,7 +74,7 @@ test('The owner connects the tank gauge, pairs the store computer and sees live 
     agent = spawn(process.execPath, [connector, 'run'], { env });
     await expect.poll(async () => (await inspect.query("SELECT count(*)::int AS n FROM bm.tank_gauge_readings WHERE tenant_id = $1", [target.tenantId])).rows[0]?.n,
       { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
-    expect(sim.received.every((c) => ['i20100', 'i20200', 'i20500'].includes(c))).toBe(true);
+    expect(sim.received.every((c) => ['i20100', 'i20200', 'i20500', 'i25100', 'i21200'].includes(c))).toBe(true);
 
     // The settings page shows the tanks; the owner sets their grades.
     await owner.reload();
@@ -75,6 +84,23 @@ test('The owner connects the tank gauge, pairs the store computer and sees live 
     await owner.getByRole('button', { name: 'Save tank grades' }).click();
     await expect(owner.getByText('Tank grades saved.')).toBeVisible();
     await owner.screenshot({ path: info.outputPath('tank-gauge-live.png'), fullPage: true });
+
+    // Fill the fuel table after each business day: closing and deliveries from the gauge, sold from the register.
+    await owner.getByRole('switch', { name: /Fill the fuel table from the tank gauge and the register/u }).click();
+    await owner.getByRole('button', { name: 'Turn on' }).click();
+    await expect(owner.getByText('The fuel table will be filled after each business day.')).toBeVisible();
+    await expect(owner.getByRole('switch', { name: /Fill the fuel table/u })).toBeChecked();
+    await expect(owner.getByText(/^On since /u)).toBeVisible();
+    // Monthly CSLD compliance: this console reports no leak tests yet, so this month is still in progress.
+    await owner.getByRole('link', { name: 'Tank compliance (CSLD leak tests by month)' }).click();
+    await expect(owner.getByRole('heading', { name: 'Tank compliance', level: 1 })).toBeVisible();
+    await expect(owner.getByRole('button', { name: 'Print or save as PDF' })).toBeVisible();
+    // Connected today: only this month is shown; months before the gauge was connected are not "missing".
+    await expect(owner.locator('.tank-compliance__month')).toHaveCount(1);
+    const thisMonth = owner.locator('.tank-compliance__month').first();
+    await expect(thisMonth.locator('.register-pill')).toHaveText('In progress');
+    await expect(thisMonth.getByRole('row', { name: /No test yet this month/u })).toHaveCount(2);
+    await owner.screenshot({ path: info.outputPath('tank-compliance.png'), fullPage: true });
 
     // The Fuel page: live levels, the gauge's alarm and the delivery it saw next to what was entered.
     await owner.goto(`/operations?location=${station}&module=fuel&date=${today}`);
@@ -86,6 +112,8 @@ test('The owner connects the tank gauge, pairs the store computer and sees live 
     const deliveries = owner.getByRole('region', { name: 'Deliveries the tank gauge saw' });
     await expect(deliveries.getByRole('row', { name: /Regular/u })).toContainText('5,991');
     await expect(deliveries.getByRole('row', { name: /Regular/u })).toContainText('Not entered');
+    await expect(owner.getByRole('heading', { name: 'Filled automatically' })).toBeVisible();
+    await expect(owner.getByText('The first day is filled after today’s business day closes', { exact: false })).toBeVisible();
     await owner.screenshot({ path: info.outputPath('tank-gauge-fuel.png'), fullPage: true });
 
     // The alarm also reached the owner's notices.

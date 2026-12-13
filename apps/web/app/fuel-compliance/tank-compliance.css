@@ -1,0 +1,20 @@
+/* Tank compliance (owner, 13 Dec 2026). Pills come from the register settings styles. */
+.tank-compliance__tools { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem; }
+.tank-compliance__table { border-collapse: collapse; width: 100%; margin-top: 0.75rem; font-size: 0.95rem; }
+.tank-compliance__table th, .tank-compliance__table td { padding: 0.45rem 0.5rem; text-align: start; border-top: 1px solid var(--border, #e4e7ec); font-size: 0.95rem; }
+.tank-compliance__table tbody th { font-weight: 600; text-transform: none; letter-spacing: normal; color: inherit; }
+.tank-compliance__table thead th { font-size: 0.8rem; }
+.tank-compliance__table thead th { background: var(--surface-muted, #f1f4f6); font-weight: 700; }
+.tank-compliance__table .num { text-align: end; font-variant-numeric: tabular-nums; }
+.tank-compliance__pass { color: #166534; font-weight: 700; }
+.tank-compliance__fail, .tank-compliance__table tr.is-missing td:last-child { color: #b42318; font-weight: 700; }
+.tank-compliance__table tr.is-failed td, .tank-compliance__table tr.is-missing td { background: #fef3f2; }
+.register-pill { display: inline-block; padding: 0.2rem 0.65rem; border-radius: 999px; font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+.register-pill--ok { background: #dcfce7; color: #166534; } .register-pill--warn { background: #fef3c7; color: #92400e; }
+.register-pill--bad { background: #fee2e2; color: #991b1b; } .register-pill--idle { background: #e5e7eb; color: #374151; }
+.register-connection__head { display: flex; justify-content: space-between; gap: 1rem; align-items: center; }
+.register-connection__head h2 { margin: 0; }
+@media print {
+  .no-print, nav, aside, header.app-header { display: none !important; }
+  .tank-compliance__month { break-inside: avoid; box-shadow: none; border: 1px solid #ccc; }
+}

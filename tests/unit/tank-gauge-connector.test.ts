@@ -53,9 +53,9 @@ describe("tank gauge catalog", () => {
 });
 
 describe("store computer (bm-connector tank gauge mode)", () => {
-  it("can only ever send the three read reports", () => {
-    expect(VERSION).toBe("1.1.0");
-    expect(TANK_COMMANDS).toEqual(["i20100", "i20200", "i20500"]);
+  it("can only ever send the five read reports", () => {
+    expect(VERSION).toBe("1.2.0");
+    expect(TANK_COMMANDS).toEqual(["i20100", "i20200", "i20500", "i25100", "i21200"]);
     expect(() => tankCommand("S50100", null)).toThrow(/read-only/u);
     expect(() => tankCommand("i20100", "bad")).toThrow(/six/u);
     expect(tankCommand("i20500", "QX12AB")).toBe("\u0001QX12ABi20500");
@@ -67,9 +67,9 @@ describe("store computer (bm-connector tank gauge mode)", () => {
   it("reads a console over the network and forwards its answers unchanged", async () => {
     const sim = await startVeederRootSimulator({ clock, securityCode: "QX12AB" }) as Sim; open.push(sim);
     const replies = await readGaugeNetwork({ host: "127.0.0.1", port: sim.port, securityCode: "QX12AB" });
-    expect(Object.keys(replies)).toEqual(["i20100", "i20200", "i20500"]);
+    expect(Object.keys(replies)).toEqual(["i20100", "i20200", "i20500", "i25100", "i21200"]);
     expect(replies.i20100).toBe(answer(sim.state, "i20100"));
-    expect(sim.received).toEqual(["i20100", "i20200", "i20500"]);
+    expect(sim.received).toEqual(["i20100", "i20200", "i20500", "i25100", "i21200"]);
     // What the app does with them.
     const body = parseReadingBody({ replies, problem: null });
     expect(body?.problem).toBeNull();

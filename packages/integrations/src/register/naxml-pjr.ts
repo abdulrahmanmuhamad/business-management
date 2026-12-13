@@ -10,7 +10,7 @@ import { child, children, find, parseXml, textAt, XmlError, type XmlElement } fr
  * from each register model before relying on the totals (docs/register-connector.md, "First live day").
  */
 
-export type RegisterKind = "sale" | "refund" | "void" | "no_sale" | "pay_in" | "pay_out" | "safe_drop" | "other";
+export type RegisterKind = "sale" | "refund" | "void" | "no_sale" | "pay_in" | "pay_out" | "safe_drop" | "other" | "day_close";
 export type TenderType = "cash" | "credit" | "debit" | "ebt" | "check" | "gift" | "fleet" | "mobile" | "coupon" | "other";
 export interface RegisterLine {
   readonly type: "item" | "fuel" | "prepay" | "department";
@@ -98,9 +98,13 @@ function eventKind(e: XmlElement): RegisterKind | null {
     if (/safedrop/u.test(names)) return "safe_drop";
     return "other";
   }
+  // Owner, 13 Dec 2026: the register's end of the business day (store / period / day close), used to fill the fuel table.
+  // Matched by name, since registers spell it differently; confirm with real files.
+  if (n.endsWith("event") && DAY_CLOSE.test([n, ...e.children.map((c) => c.name.toLowerCase())].join(" "))) return "day_close";
   if (n.endsWith("event")) return "other";
   return null;
 }
+const DAY_CLOSE = /(store|period|day|business ?day)[-_ ]?(close|end)|endof(day|period|businessday)|closeperiod|dayend/u;
 
 function readLine(line: XmlElement, voided: boolean): RegisterLine | null {
   const name = line.name.toLowerCase();

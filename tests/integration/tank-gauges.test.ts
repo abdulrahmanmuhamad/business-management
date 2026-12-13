@@ -184,7 +184,7 @@ describe("tank gauge connection", () => {
         reader: (o) => { expect(o.host).toBe(saved?.tunnel_address); expect(o.securityCode).toBe("QX12AB");
           return import("@bm/integrations").then((m) => m.readVeederRootTcp({ ...o, host: "127.0.0.1" })); } });
       expect(read).toEqual({ status: "read" });
-      expect(sim.received).toEqual(["i20100", "i20200", "i20500"]);
+      expect(sim.received).toEqual(["i20100", "i20200", "i20500", "i25100", "i21200"]);
       expect((await readTankGaugePage(pool, owner, station)).connections[0]).toMatchObject({ last_problem: null, read_requested_at: null });
       // Not due again until its interval passes.
       expect(await processOneTankGaugeTunnelRead(worker, { network: "10.88.0.0/16", env: { REGISTER_KEY_SECRET: secret } })).toEqual({ status: "idle" });

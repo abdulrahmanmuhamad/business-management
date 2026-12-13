@@ -21,6 +21,8 @@ export interface TankGaugeConnection {
   readonly settings: Record<string, string | number>; readonly secret_names: readonly string[]; readonly version: number;
   readonly tunnel_address: string | null; readonly read_requested_at: string | null; readonly last_attempt_at: string | null;
   readonly last_read_at: string | null; readonly last_problem: string | null; readonly created_at: string; readonly updated_at: string;
+  /** Migration 266: the fuel table is filled from the gauge and the register, from this business date on. */
+  readonly fill_table: boolean; readonly fill_from: string | null;
   readonly pairing_code_expires_at: string | null; readonly devices: readonly TankGaugeDevice[]; readonly tanks: readonly TankGaugeTank[];
   readonly activity: readonly { readonly at: string; readonly kind: string; readonly detail: string | null; readonly by: string | null }[];
 }
@@ -36,11 +38,18 @@ export interface TankGaugeStoredReading {
   readonly tanks: readonly Record<string, unknown>[];
   readonly deliveries: readonly Record<string, unknown>[];
   readonly alarms: readonly { readonly tank: number; readonly code: number; readonly name: string; readonly serious: boolean }[] | null;
+  /** Leak tests for compliance (migration 266): passed tests from the history, and each tank's CSLD result. */
+  readonly tests?: { readonly history: readonly Record<string, unknown>[] | null; readonly csld: readonly { readonly tank: number; readonly result: string }[] | null };
 }
 export interface TankGaugeStoreResult { readonly state: TankGaugeState; readonly tanks: number; readonly deliveries_added: number; readonly alarms_raised: number }
 export interface TankGaugeLive {
   readonly connected: boolean; readonly can_manage: boolean; readonly state?: TankGaugeState; readonly method?: TankGaugeMethod; readonly label?: string;
   readonly last_read_at?: string | null; readonly last_problem?: string | null;
+  readonly fill_table?: boolean; readonly fill_from?: string | null;
+  readonly fills?: readonly { readonly business_date: string; readonly product: TankProduct; readonly field: "closing" | "delivered" | "sold"; readonly value: number;
+    readonly source: "tank_gauge" | "register" }[];
+  readonly fill_days?: readonly { readonly business_date: string; readonly status: "filled" | "partial" | "skipped"; readonly close_source: "register" | "cutoff";
+    readonly closed_at: string; readonly problems: readonly string[] }[];
   readonly tanks?: readonly { readonly tank: number; readonly product: TankProduct | null; readonly label: string | null; readonly read_at: string | null;
     readonly volume: number | null; readonly tc_volume: number | null; readonly ullage: number | null; readonly height: number | null; readonly water: number | null;
     readonly temperature: number | null; readonly delivery_in_progress: boolean }[];
@@ -129,3 +138,32 @@ export const claimTankGaugeServerRead = (pool: DatabasePool, leaseSeconds = 60) 
 export const settleTankGaugeServerRead = (pool: DatabasePool, input: { tenantId: string; connectionId: string; token: string; reading: TankGaugeStoredReading | null; problem: string | null }) =>
   worker<{ status: "settled" | "stale" } & Partial<TankGaugeStoreResult>>(pool, "SELECT bm.tank_gauge_server_settle($1::uuid,$2::uuid,$3::uuid,$4::jsonb,$5) AS result",
     [input.tenantId, input.connectionId, input.token, input.reading === null ? null : JSON.stringify(input.reading), input.problem]);
+
+// --- Filling the fuel table and monthly compliance (migration 266) ----------------------------------------------------
+
+export interface TankLeakTest {
+  readonly id: string; readonly started_at: string; readonly method: "csld" | "standard" | "unknown"; readonly test_type: string;
+  readonly hours: number | null; readonly volume: number | null; readonly percent: number | null; readonly result: "passed" | "failed";
+  readonly source: "history" | "csld_result" | "alarm"; readonly detail: string | null;
+}
+export type TankComplianceStatus = "passed" | "failed" | "missing" | "in_progress" | "no_tanks";
+export interface TankComplianceMonth {
+  readonly month: string; readonly current: boolean; readonly status: TankComplianceStatus; readonly decided_at: string | null;
+  readonly tanks: readonly { readonly tank: number; readonly product: TankProduct | null; readonly label: string | null;
+    readonly status: "passed" | "failed" | "missing"; readonly tests: readonly TankLeakTest[] }[];
+}
+export interface TankCompliancePage { readonly location_name: string; readonly timezone: string; readonly months: readonly TankComplianceMonth[] }
+
+export const setTankGaugeFill = (pool: DatabasePool, sessionId: string, locationId: string, connectionId: string, enabled: boolean) =>
+  one<TankGaugePage>(pool, "SELECT bm.tank_gauge_fill_set($1::uuid,$2::uuid,$3::uuid,$4) AS result", [sessionId, locationId, connectionId, enabled]);
+
+export const readTankCompliance = (pool: DatabasePool, sessionId: string, locationId: string, months = 12) =>
+  one<TankCompliancePage>(pool, "SELECT bm.tank_compliance_read($1::uuid,$2::uuid,$3) AS result", [sessionId, locationId, months]);
+
+/** Worker: fill the business days that closed (at most `budget` days). Returns how many days were looked at. */
+export const runFuelAutoFill = (pool: DatabasePool, budget = 20) =>
+  worker<number>(pool, "SELECT bm.fuel_auto_fill_run($1) AS result", [budget]);
+
+/** Worker: decide the months that are over. Returns how many months changed. */
+export const closeTankComplianceMonths = (pool: DatabasePool) =>
+  worker<number>(pool, "SELECT bm.tank_compliance_close_months() AS result", []);

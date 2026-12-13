@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   parseInventory, readVeederRootReplies, readVeederRootTcp, tankAlarmName, veederRootChecksum, veederRootCommand, veederRootData, veederRootFrame,
-  VEEDER_ROOT_READ_COMMANDS, VeederRootError
+  VEEDER_ROOT_READ_COMMANDS, VeederRootError, parseCsldResults, parseLeakTestHistory
 } from "@bm/integrations";
 // @ts-expect-error plain JavaScript test helper
 import { answer, startVeederRootSimulator } from "../support/veeder-root-simulator.mjs";
@@ -65,8 +65,35 @@ describe("Veeder-Root computer format", () => {
     const reading = await readVeederRootTcp({ host: "127.0.0.1", port: sim.port, securityCode: "QX12AB", timeoutMs: 3000 });
     expect(reading.problems).toEqual([]);
     expect(reading.tanks.map((t) => t.tank)).toEqual([1, 2]);
-    expect(sim.received).toEqual(["i20100", "i20200", "i20500"]);
+    expect(sim.received).toEqual(["i20100", "i20200", "i20500", "i25100", "i21200"]);
+    expect(reading.tests).toEqual({ history: null, csld: null });
     await expect(readVeederRootTcp({ host: "127.0.0.1", port: sim.port, securityCode: null, timeoutMs: 3000 })).rejects.toThrow();
+  });
+
+  it("reads CSLD results and the leak test history (owner, 13 Dec 2026)", () => {
+    const tanks = [1, 2].map((tank) => ({ tank, product: String(tank), volume: 1, tcVolume: 1, ullage: 1, height: 1, water: 0, temperature: 60, waterVolume: 0 }));
+    const state = { clock, tanks, deliveries: [], alarms: [], csld: [{ tank: 1, code: "01" }, { tank: 2, code: "02" }, { tank: 3, code: "03" }],
+      leakTests: [
+        { tank: 1, kind: "02", type: "00", start: new Date(2023, 1, 1, 21, 2), hours: 6, volume: 6420.5, percent: 53.5, method: "csld" },
+        { tank: 1, kind: "00", type: "02", start: new Date(2023, 1, 15, 3, 0), hours: 2, volume: 3000, percent: 25, method: "standard" }
+      ] };
+    expect(parseCsldResults(veederRootData(answer(state, "i25100"), "i25100"))).toEqual([
+      { tank: 1, result: "pass" }, { tank: 2, result: "fail" }, { tank: 3, result: "none" }]);
+    const history = parseLeakTestHistory(veederRootData(answer(state, "i21200"), "i21200"));
+    expect(history).toHaveLength(2);
+    expect(history[0]).toMatchObject({ tank: 1, kind: "periodic", test_type: "0.20", method: "csld", started_local: "2023-02-01T21:02", hours: 6, percent: 53.5 });
+    expect(history[0]?.volume).toBeCloseTo(6420.5, 1);
+    expect(history[1]).toMatchObject({ tank: 1, kind: "last", test_type: "gross", method: "standard", started_local: "2023-02-15T03:00" });
+    const reading = readVeederRootReplies({ i20100: answer(state, "i20100"), i20200: answer(state, "i20200"), i20500: answer(state, "i20500"),
+      i25100: answer(state, "i25100"), i21200: answer(state, "i21200") });
+    expect(reading.problems).toEqual([]);
+    expect(reading.tests.csld).toHaveLength(3);
+    expect(reading.tests.history).toHaveLength(2);
+    // An older console answers 9999FF1B to these reports: not a problem, just no tests.
+    const old = readVeederRootReplies({ i20100: answer(state, "i20100"), i20200: answer(state, "i20200"), i20500: answer(state, "i20500"),
+      i25100: "\u00019999FF1B\u0003", i21200: "\u00019999FF1B\u0003" });
+    expect(old.problems).toEqual([]);
+    expect(old.tests).toEqual({ history: null, csld: null });
   });
 
   it("explains a console that cannot be reached", async () => {

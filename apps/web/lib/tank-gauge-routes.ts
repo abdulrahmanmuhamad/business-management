@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   createTankGaugeConnection, databaseErrorCode, databaseErrorConstraint, newTankGaugePairingCode, pairTankGaugeDevice, readTankGaugeLive, readTankGaugePage,
-  readTankGaugeSecretsEnc, receiveTankGaugeReading, removeTankGaugeDevice, requestTankGaugeRead, saveTankGaugeConnection, saveTankGaugeTanks,
+  readTankCompliance, readTankGaugeSecretsEnc, receiveTankGaugeReading, removeTankGaugeDevice, requestTankGaugeRead, saveTankGaugeConnection, saveTankGaugeTanks, setTankGaugeFill,
   tankGaugeDeviceContext, tankGaugeHeartbeat, type TankGaugeMethod, type TankGaugePage, type TankGaugeState, type TankProduct
 } from "@bm/database";
 import { authenticatedContext, policyPool } from "./server-context";
@@ -149,6 +149,27 @@ export async function tankGaugeTanksRoute(request: Request, context: { params: P
     mapping.push({ tank: Number(t.tank), product: (t.product ?? null) as TankProduct | null, label });
   }
   try { return json(withCatalog(await saveTankGaugeTanks(policyPool(), c.sessionId, locationId, connectionId, mapping))); } catch (e) { return failure(e); }
+}
+
+/** PUT {enabled}: fill the fuel table from the gauge and the register after each business day closes (migration 266). */
+export async function tankGaugeFillRoute(request: Request, context: { params: Promise<{ locationId: string; connectionId: string }> }) {
+  const { locationId, connectionId } = await context.params;
+  const c = await signedIn(request, locationId, "write");
+  if (c instanceof Response) return c;
+  if (uuidString(connectionId) === null) return error("NOT_FOUND", 404);
+  const b = await body(request, ["enabled"]);
+  if (b === null || typeof b.enabled !== "boolean") return error("INVALID_REQUEST", 400);
+  try { return json(withCatalog(await setTankGaugeFill(policyPool(), c.sessionId, locationId, connectionId, b.enabled))); } catch (e) { return failure(e); }
+}
+
+/** GET [?months=1..36]: each month's leak tests and its compliance result (owners, partners, managers). */
+export async function tankComplianceRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  const c = await signedIn(request, locationId, "read");
+  if (c instanceof Response) return c;
+  const params = new URL(request.url).searchParams, months = params.get("months");
+  if (params.size > 1 || (params.size === 1 && (months === null || !/^\d{1,2}$/u.test(months) || Number(months) < 1 || Number(months) > 36))) return error("INVALID_REQUEST", 400);
+  try { return json(await readTankCompliance(policyPool(), c.sessionId, locationId, months === null ? 12 : Number(months))); } catch (e) { return failure(e); }
 }
 
 /** POST: read the gauge now (the store computer at its next check-in within a minute, or the server). */

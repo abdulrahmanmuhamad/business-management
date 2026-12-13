@@ -22,7 +22,9 @@ export const frame = (body) => { const head = `${SOH}${body}&&`; return `${head}
  *   securityCode: string | null,             six characters, or null for none
  *   tanks: [{ tank, product, volume, tcVolume, ullage, height, water, temperature, waterVolume, status }],
  *   deliveries: [{ tank, product, start: Date, end: Date, startVolume, endVolume, startHeight, endHeight, ... }],
- *   alarms: [{ tank, code }]
+ *   alarms: [{ tank, code }],
+ *   csld: [{ tank, code }] | undefined,      i251 result codes ("01" pass, "02" fail…); undefined = an older console without it
+ *   leakTests: [{ tank, kind, type, start: Date, hours, volume, percent, method }] | undefined   i212 history; method "csld" or "standard"
  * }
  */
 export function answer(state, command) {
@@ -43,6 +45,16 @@ export function answer(state, command) {
     return frame(`i20500${now}${state.tanks.map((t) => {
       const list = state.alarms.filter((a) => a.tank === t.tank);
       return `${two(t.tank)}${two(list.length.toString(16).toUpperCase())}${list.map((a) => two(a.code)).join("")}`;
+    }).join("")}`);
+  }
+  if (command === "i25100" && state.csld !== undefined) {
+    return frame(`i25100${now}${state.csld.map((r) => `${two(r.tank)}${r.code}`).join("")}`);
+  }
+  if (command === "i21200" && state.leakTests !== undefined) {
+    return frame(`i21200${now}${state.tanks.map((t) => {
+      const list = state.leakTests.filter((x) => x.tank === t.tank);
+      return `${two(t.tank)}${two(list.length.toString(16).toUpperCase())}${list.map((x, i) => `${x.kind ?? "00"}${two(i + 1)}${x.type ?? "00"}${yymmddhhmm(x.start)}${
+        [x.hours ?? 2, x.volume, x.percent].map(hex).join("")}01${x.method === "standard" ? "00000000" : "00000001"}`).join("")}`;
     }).join("")}`);
   }
   return `${SOH}9999FF1B${ETX}`;

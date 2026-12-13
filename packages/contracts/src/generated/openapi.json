@@ -98159,6 +98159,643 @@
           }
         }
       }
+    },
+    "/locations/{locationId}/tank-gauge/{connectionId}/fill": {
+      "put": {
+        "operationId": "putLocationsTankGaugeFill",
+        "summary": "",
+        "description": "PUT /locations/{locationId}/tank-gauge/{connectionId}/fill\n\nNeeds a signed-in session. The request must come from the app's own origin. Counts toward the business change rate limit.\n\nServed by `apps/web/app/api/v1/locations/[locationId]/tank-gauge/[connectionId]/fill/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/locations/[locationId]/tank-gauge/[connectionId]/fill/route.ts",
+        "x-bm-authority": [
+          "rate-limit",
+          "same-origin",
+          "session"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "catalog": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CodeGaugeDef"
+                      }
+                    },
+                    "tunnel": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "server_address": {
+                          "type": "string"
+                        },
+                        "network": {
+                          "type": "string"
+                        },
+                        "publicKey": {
+                          "type": "string"
+                        },
+                        "endpoint": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "server_address",
+                        "network",
+                        "publicKey",
+                        "endpoint"
+                      ]
+                    },
+                    "location_name": {
+                      "type": "string"
+                    },
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CodeTankGaugeConnection"
+                      }
+                    },
+                    "created_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "catalog",
+                    "tunnel",
+                    "location_name",
+                    "connections"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/locations/{locationId}/tank-compliance": {
+      "get": {
+        "operationId": "getLocationsTankCompliance",
+        "summary": "",
+        "description": "GET /locations/{locationId}/tank-compliance\n\nNeeds a signed-in session. The request must come from the app's own origin. Counts toward the business change rate limit.\n\nServed by `apps/web/app/api/v1/locations/[locationId]/tank-compliance/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/locations/[locationId]/tank-compliance/route.ts",
+        "x-bm-authority": [
+          "rate-limit",
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "months",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeTankCompliancePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -103588,6 +104225,25 @@
         ],
         "x-bm-from-code": "packages/database/src/guests.ts#GuestScheduleDay"
       },
+      "CodeGuideSection": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "items"
+        ],
+        "x-bm-from-code": "apps/web/lib/tank-gauge-catalog.ts#GuideSection"
+      },
       "CodeHealthLine": {
         "type": "object",
         "properties": {
@@ -106020,6 +106676,13 @@
             },
             "description": "Steps at the station before the first reading."
           },
+          "guide": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeGuideSection"
+            },
+            "description": "The full instructions, shown when the owner picks this way (owner, 13 Dec 2026)."
+          },
           "note": {
             "type": "string"
           }
@@ -106031,7 +106694,8 @@
           "reader",
           "status",
           "fields",
-          "steps"
+          "steps",
+          "guide"
         ],
         "x-bm-from-code": "apps/web/lib/tank-gauge-catalog.ts#MethodDef"
       },
@@ -106043,6 +106707,37 @@
           },
           "name": {
             "type": "string"
+          },
+          "notes": {
+            "type": "object",
+            "properties": {
+              "serial": {
+                "type": "string"
+              },
+              "network": {
+                "type": "string"
+              },
+              "tunnel": {
+                "type": "string"
+              },
+              "cloud": {
+                "type": "string"
+              }
+            },
+            "description": "What to know about this model, per way of connecting."
+          },
+          "unsupported": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cloud",
+                "network",
+                "serial",
+                "tunnel"
+              ]
+            },
+            "description": "Ways this model cannot use."
           }
         },
         "required": [
@@ -106893,6 +107588,7 @@
               "schedule_autocopy",
               "schedule_change",
               "source_failure",
+              "tank_compliance",
               "tank_gauge_alarm",
               "void_summary"
             ]
@@ -107895,6 +108591,7 @@
               "schedule_autocopy",
               "schedule_change",
               "source_failure",
+              "tank_compliance",
               "tank_gauge_alarm",
               "void_summary"
             ]
@@ -111726,6 +112423,115 @@
         ],
         "x-bm-from-code": "apps/web/lib/register-catalog.ts#SystemDef"
       },
+      "CodeTankComplianceMonth": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string"
+          },
+          "current": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "failed",
+              "in_progress",
+              "missing",
+              "no_tanks",
+              "passed"
+            ]
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tanks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tank": {
+                  "type": "number"
+                },
+                "product": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "diesel",
+                    "mid",
+                    "premium",
+                    "regular",
+                    null
+                  ]
+                },
+                "label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "failed",
+                    "missing",
+                    "passed"
+                  ]
+                },
+                "tests": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CodeTankLeakTest"
+                  }
+                }
+              },
+              "required": [
+                "tank",
+                "product",
+                "label",
+                "status",
+                "tests"
+              ]
+            }
+          }
+        },
+        "required": [
+          "month",
+          "current",
+          "status",
+          "decided_at",
+          "tanks"
+        ],
+        "x-bm-from-code": "packages/database/src/tank-gauge.ts#TankComplianceMonth"
+      },
+      "CodeTankCompliancePage": {
+        "type": "object",
+        "properties": {
+          "location_name": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "months": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeTankComplianceMonth"
+            }
+          }
+        },
+        "required": [
+          "location_name",
+          "timezone",
+          "months"
+        ],
+        "x-bm-from-code": "packages/database/src/tank-gauge.ts#TankCompliancePage"
+      },
       "CodeTankGaugeConnection": {
         "type": "object",
         "properties": {
@@ -111817,6 +112623,16 @@
           "updated_at": {
             "type": "string"
           },
+          "fill_table": {
+            "type": "boolean",
+            "description": "Migration 266: the fuel table is filled from the gauge and the register, from this business date on."
+          },
+          "fill_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "pairing_code_expires_at": {
             "type": [
               "string",
@@ -111885,6 +112701,8 @@
           "last_problem",
           "created_at",
           "updated_at",
+          "fill_table",
+          "fill_from",
           "pairing_code_expires_at",
           "devices",
           "tanks",
@@ -111991,6 +112809,102 @@
               "string",
               "null"
             ]
+          },
+          "fill_table": {
+            "type": "boolean"
+          },
+          "fill_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fills": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "business_date": {
+                  "type": "string"
+                },
+                "product": {
+                  "type": "string",
+                  "enum": [
+                    "diesel",
+                    "mid",
+                    "premium",
+                    "regular"
+                  ]
+                },
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "closing",
+                    "delivered",
+                    "sold"
+                  ]
+                },
+                "value": {
+                  "type": "number"
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "register",
+                    "tank_gauge"
+                  ]
+                }
+              },
+              "required": [
+                "business_date",
+                "product",
+                "field",
+                "value",
+                "source"
+              ]
+            }
+          },
+          "fill_days": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "business_date": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "filled",
+                    "partial",
+                    "skipped"
+                  ]
+                },
+                "close_source": {
+                  "type": "string",
+                  "enum": [
+                    "cutoff",
+                    "register"
+                  ]
+                },
+                "closed_at": {
+                  "type": "string"
+                },
+                "problems": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "business_date",
+                "status",
+                "close_source",
+                "closed_at",
+                "problems"
+              ]
+            }
           },
           "tanks": {
             "type": "array",
@@ -112300,6 +113214,80 @@
           "temperature"
         ],
         "x-bm-from-code": "packages/database/src/tank-gauge.ts#TankGaugeTank"
+      },
+      "CodeTankLeakTest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "csld",
+              "standard",
+              "unknown"
+            ]
+          },
+          "test_type": {
+            "type": "string"
+          },
+          "hours": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "volume": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "failed",
+              "passed"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "alarm",
+              "csld_result",
+              "history"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "started_at",
+          "method",
+          "test_type",
+          "hours",
+          "volume",
+          "percent",
+          "result",
+          "source",
+          "detail"
+        ],
+        "x-bm-from-code": "packages/database/src/tank-gauge.ts#TankLeakTest"
       },
       "CodeTenantMembershipSummary": {
         "type": "object",

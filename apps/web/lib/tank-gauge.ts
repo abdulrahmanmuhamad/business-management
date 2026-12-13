@@ -11,7 +11,8 @@ export function storedReading(reading: TankGaugeReading): TankGaugeStoredReading
     read_local: reading.read_local,
     tanks: reading.tanks.map((t) => ({ ...t })),
     deliveries: reading.deliveries.map((d) => ({ ...d })),
-    alarms: reading.alarms === null ? null : reading.alarms.map((a) => ({ tank: a.tank, code: a.code, name: tankAlarmName(a.code), serious: tankAlarmSerious(a.code) }))
+    alarms: reading.alarms === null ? null : reading.alarms.map((a) => ({ tank: a.tank, code: a.code, name: tankAlarmName(a.code), serious: tankAlarmSerious(a.code) })),
+    tests: { history: reading.tests.history === null ? null : reading.tests.history.map((t) => ({ ...t })), csld: reading.tests.csld === null ? null : reading.tests.csld.map((t) => ({ ...t })) }
   };
 }
 export const EMPTY_READING: TankGaugeStoredReading = { read_local: null, tanks: [], deliveries: [], alarms: null };

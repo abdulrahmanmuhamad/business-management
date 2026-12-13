@@ -14,8 +14,11 @@ import net from "node:net";
  */
 
 export const SOH = "\u0001", ETX = "\u0003";
-/** The only commands the app, the worker and the store computer may send: in-tank inventory, deliveries, tank alarms. */
-export const VEEDER_ROOT_READ_COMMANDS = ["i20100", "i20200", "i20500"] as const;
+/**
+ * The only commands the app, the worker and the store computer may send: in-tank inventory, deliveries, tank alarms,
+ * and for compliance (owner, 13 Dec 2026) the CSLD results and the in-tank leak test history.
+ */
+export const VEEDER_ROOT_READ_COMMANDS = ["i20100", "i20200", "i20500", "i25100", "i21200"] as const;
 export type VeederRootCommand = typeof VEEDER_ROOT_READ_COMMANDS[number];
 
 /** Tank alarm types of the i205 report (Serial Interface Manual, "In-Tank Status Report"). */
@@ -82,9 +85,18 @@ export interface TankGaugeReading {
   readonly deliveries: readonly TankDelivery[];
   /** Active tank alarms; null when the alarm report could not be read (then open alarms are left as they are). */
   readonly alarms: readonly TankAlarm[] | null;
+  /** Leak tests: passed tests from the history, and each tank's current CSLD result. Null when not available. */
+  readonly tests: { readonly history: readonly LeakTest[] | null; readonly csld: readonly CsldResult[] | null };
   /** Reports that could not be read, in plain words. */
   readonly problems: readonly string[];
 }
+export interface LeakTest {
+  readonly tank: number; readonly kind: "last" | "fullest" | "periodic" | "other";
+  /** Console local time, "YYYY-MM-DDTHH:mm". */
+  readonly started_local: string; readonly test_type: "0.20" | "0.10" | "gross" | "unknown"; readonly method: "csld" | "standard" | "unknown";
+  readonly hours: number | null; readonly volume: number | null; readonly percent: number | null;
+}
+export interface CsldResult { readonly tank: number; readonly result: "pass" | "fail" | "none" | "invalid" | "increase" | "warning" | "unknown" }
 
 export class VeederRootError extends Error {}
 
@@ -199,6 +211,46 @@ export function parseTankAlarms(data: string): TankAlarm[] {
   return out;
 }
 
+/** i251: each tank's CSLD result (01 pass, 02 fail, 03 no results, 04 invalid, 08 increase, 09 warning). */
+export function parseCsldResults(data: string): CsldResult[] {
+  const c = new Cursor(data);
+  veederRootTime(c.take(10));
+  const codes: Readonly<Record<string, CsldResult["result"]>> = { "01": "pass", "02": "fail", "03": "none", "04": "invalid", "08": "increase", "09": "warning" };
+  const out: CsldResult[] = [];
+  while (!c.done) {
+    const tank = c.dec(2), rr = c.take(2);
+    out.push({ tank, result: codes[rr] ?? "unknown" });
+    if (out.length > 99) throw new VeederRootError("The gauge reported too many tanks.");
+  }
+  return out;
+}
+
+/**
+ * i212: the in-tank leak test history (passed tests). Per tank: TT, NN (hex count), then for each test RR (00 last,
+ * 01 fullest, 02 fullest periodic), nn, tt (00 0.20 gal/h, 01 0.10 gal/h, 02 gross), start time, hours, volume,
+ * percent full (hex floats), zz (hex count of 8-character fields) and those fields (the first is the method:
+ * 00000000 standard, 00000001 CSLD).
+ */
+export function parseLeakTestHistory(data: string): LeakTest[] {
+  const c = new Cursor(data);
+  veederRootTime(c.take(10));
+  const out: LeakTest[] = [];
+  while (!c.done) {
+    const tank = c.dec(2), n = c.hex(2);
+    for (let i = 0; i < n; i++) {
+      const rr = c.take(2); c.take(2); const tt = c.take(2);
+      const started_local = veederRootTime(c.take(10));
+      const hours = hexFloat(c.take(8)), volume = hexFloat(c.take(8)), percent = hexFloat(c.take(8));
+      const extra = c.hex(2), fields = Array.from({ length: extra }, () => c.take(8));
+      const method = fields[0] === undefined ? "unknown" : fields[0] === "00000001" ? "csld" : fields[0] === "00000000" ? "standard" : "unknown";
+      out.push({ tank, kind: rr === "00" ? "last" : rr === "01" ? "fullest" : rr === "02" ? "periodic" : "other", started_local,
+        test_type: tt === "00" ? "0.20" : tt === "01" ? "0.10" : tt === "02" ? "gross" : "unknown", method, hours, volume, percent });
+    }
+    if (out.length > 2000) throw new VeederRootError("The gauge reported too many leak tests.");
+  }
+  return out;
+}
+
 /**
  * Turn the raw replies to the read commands into one reading. A reply that is missing or unreadable becomes a problem
  * in plain words; the others still count.
@@ -216,7 +268,15 @@ export function readVeederRootReplies(replies: Readonly<Partial<Record<VeederRoo
   if (inventory !== null) { read_local = inventory.read_local; tanks = inventory.tanks; }
   deliveries = each("i20200", "delivery", parseDeliveries) ?? [];
   alarms = each("i20500", "tank alarm", parseTankAlarms);
-  return { read_local, tanks, deliveries, alarms, problems };
+  // Compliance reports are optional: an older console that does not know them is not a problem.
+  const optional = <T>(command: VeederRootCommand, label: string, parse: (data: string) => T): T | null => {
+    const reply = replies[command];
+    if (typeof reply !== "string" || reply.length === 0 || reply.includes("9999FF1B")) return null;
+    try { return parse(veederRootData(reply, command)); }
+    catch (e) { problems.push(`${label} report: ${e instanceof Error ? e.message : "not readable."}`); return null; }
+  };
+  const csld = optional("i25100", "CSLD results", parseCsldResults), history = optional("i21200", "Leak test history", parseLeakTestHistory);
+  return { read_local, tanks, deliveries, alarms, tests: { history, csld }, problems };
 }
 
 /** Exchange one command over an open byte stream (TCP or serial): write it, collect until ETX. */

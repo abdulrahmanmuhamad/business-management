@@ -4,8 +4,8 @@
 // Runs on a small computer at the store. For a register it only READS the register's files (over FTP or from a shared
 // folder); it never deletes or changes anything on the register. Card numbers and customer details are removed from
 // each file before it leaves the store; the app removes them again and keeps only the sale.
-// For a tank gauge (owner, 12 Dec 2026) it only sends the gauge's three read-only reports (inventory, deliveries, tank
-// alarms) over the network or the serial cable, and forwards the answers as they are. It never sends a setup command.
+// For a tank gauge (owner, 12 Dec 2026) it only sends the gauge's read-only reports (inventory, deliveries, tank
+// alarms, and the CSLD results and leak test history for compliance) over the network or the serial cable, and forwards the answers as they are. It never sends a setup command.
 // Which one it does is decided by the pairing code (Settings -> Register connection, or Settings -> Tank gauge).
 //
 //   node bm-connector.mjs pair <app-address> <CODE>   connect this computer
@@ -25,7 +25,7 @@ import path from "node:path";
 import tls from "node:tls";
 import { pathToFileURL } from "node:url";
 
-export const VERSION = "1.1.0";
+export const VERSION = "1.2.0";
 const MAX_FILE_BYTES = 1_000_000, BATCH_FILES = 25, BATCH_BYTES = 2_000_000, HEARTBEAT_MS = 60_000, CONFIG_MS = 5 * 60_000;
 
 // --- Small helpers ------------------------------------------------------------------------------------------------
@@ -227,10 +227,10 @@ async function openCollector(config) {
   throw new Error(`This computer does not know how to collect "${config.collector}". Update the connector.`);
 }
 
-// --- Tank gauges (read-only: i201 inventory, i202 deliveries, i205 tank alarms; never a setup command) --------------
+// --- Tank gauges (read-only: i201 inventory, i202 deliveries, i205 alarms, i251 CSLD, i212 leak tests; never setup) -----
 
 /** The only commands this program ever sends to a tank gauge. */
-export const TANK_COMMANDS = Object.freeze(["i20100", "i20200", "i20500"]);
+export const TANK_COMMANDS = Object.freeze(["i20100", "i20200", "i20500", "i25100", "i21200"]);
 const SOH = "\u0001", ETX = "\u0003", TANK_TIMEOUT_MS = 15_000;
 /** The bytes for one read command, with the console's security code when it has one. */
 export function tankCommand(command, securityCode) {

@@ -27,7 +27,8 @@ export function insideNetwork(cidr: string): (address: string) => boolean {
 
 const stored = (r: TankGaugeReading): TankGaugeStoredReading => ({
   read_local: r.read_local, tanks: r.tanks.map((t) => ({ ...t })), deliveries: r.deliveries.map((d) => ({ ...d })),
-  alarms: r.alarms === null ? null : r.alarms.map((a) => ({ tank: a.tank, code: a.code, name: tankAlarmName(a.code), serious: tankAlarmSerious(a.code) }))
+  alarms: r.alarms === null ? null : r.alarms.map((a) => ({ tank: a.tank, code: a.code, name: tankAlarmName(a.code), serious: tankAlarmSerious(a.code) })),
+  tests: { history: r.tests.history === null ? null : r.tests.history.map((t) => ({ ...t })), csld: r.tests.csld === null ? null : r.tests.csld.map((t) => ({ ...t })) }
 });
 
 /** Read one due tunnel gauge, if any. */

@@ -9,7 +9,7 @@ vi.mock('@bm/database', () => {
     databaseErrorCode: (error: { code?: string }) => error?.code ?? 'UNKNOWN',
     processOneFoundationDelivery: lost, processOneNotificationEvent: lost, scheduleOneVoidSummary: lost, scheduleOnePosReportReminder: lost,
     scheduleDueLicenseReminders: lost, licenseReminderDeliveryHealthy: lost,
-    endDueGuests: lost, convertDueWeekendCash: lost, runCalendarAutocopy: lost, closeForgottenClocks: lost, processOneMonthCopy: lost,
+    endDueGuests: lost, convertDueWeekendCash: lost, runCalendarAutocopy: lost, runFuelAutoFill: lost, closeTankComplianceMonths: lost, closeForgottenClocks: lost, processOneMonthCopy: lost,
     reportDeliveryChannels: lost, processOneEvidenceJobEnqueue: lost, processOneEvidenceVerificationJobEnqueue: lost,
     processOneEvidenceNoopJob: lost, processOnePncReconciliation: lost, processOneOperationalReport: lost,
     notificationDispatchHealthy: lost, withWorkerTransaction: lost

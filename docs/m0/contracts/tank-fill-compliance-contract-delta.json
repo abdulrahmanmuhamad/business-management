@@ -1,0 +1,41 @@
+{
+  "parent_blob": "f0d85834d77c4810b410ee5cb95ba8c5b9ac5ada:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "7d619961dd8fd5a03e028e3bb0aba09de50628754d7c2c7ffbb66c7097d71d2e",
+  "new_operations": {
+    "put /locations/{locationId}/tank-gauge/{connectionId}/fill": "0b9c0e00233a9b42235bd81ead22c5794d3b78ed76427261c83d670f4b97244b",
+    "get /locations/{locationId}/tank-compliance": "9fec4d4483fa3061c7a3757b3f8e11d9043ee10042d62b0e8378f352ce44d80c"
+  },
+  "changed_operations": {},
+  "new_schemas": {
+    "CodeGuideSection": "9ed905880ea29db555c627343ecb678b8f1006beac0316b763dfc76d2a664b96",
+    "CodeTankComplianceMonth": "adbbb287ad87ad604a9825d633e844f2e6f4001d34cc55d3f979fb26f8c00b04",
+    "CodeTankCompliancePage": "0e70b4f1d6043ec913dd724c23db715bdf846107d497ca87348e9639d39d18ce",
+    "CodeTankLeakTest": "c61a6513846a549db63287926e86300e080f5afd9d3cd760d4e0e3802e7c8f8b"
+  },
+  "changed_schemas": {
+    "CodeMethodDef": {
+      "before": "9533392fdff323712e24439a7af128c543edbea91e7f83a1c711729235fadd6a",
+      "after": "bba9590eb984b5983326ee33519615591334f658dab66d0b7aa5d3214c7294f2"
+    },
+    "CodeModelDef": {
+      "before": "8deb78f17de0909f1da8eb2a1498788c5518a8b6b0f3cafbe63788593d05fa3d",
+      "after": "b5722deb63a0fa9ba61161eb02ac7c6d1df44abd9472dc2b2cc956268086dd40"
+    },
+    "CodeNotificationDetail": {
+      "before": "fd8022bc0f5416889aba23bad81fb916d9b07ac0dd4dbae6e6ac94ce965ec036",
+      "after": "7a8177d978f51e94899fa0cf5beda648259686767b9b1f114875f3710f391bf3"
+    },
+    "CodePersonalNotification": {
+      "before": "8915bb9a970d887a15937ecec03698977638a07032d1dacd732a054848c7598f",
+      "after": "f7c815b00ff61c328f3bc958e7525dafb5a1036d2cef073597e192d7294a0128"
+    },
+    "CodeTankGaugeConnection": {
+      "before": "9f0f0138c54057948a852c2df84219bb5a4600ec2f70168aff91ed2a521dccff",
+      "after": "a87a41599ae3106311aa44ad7aa72dd0630db4183913d2401706b9569952b92d"
+    },
+    "CodeTankGaugeLive": {
+      "before": "f77b82763549ad4027e14b0d40970b5fe13718936a23efa3ca884cf8f00d1682",
+      "after": "d6a2c2731c018f0702d3266d1b0075ad2a52e7affbd6563617b8adf4b651040e"
+    }
+  }
+}

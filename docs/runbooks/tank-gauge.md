@@ -72,3 +72,35 @@ Never forward the gauge to the internet. An exposed tank gauge can be read, and 
   simulated console. Check the first readings against the console's own inventory report.
 - The Veeder-Root cloud API (needs Veeder-Root's documentation and keys).
 - The tunnel on staging/production (needs the server side above).
+
+## Filling the fuel table (migration 266, owner 13 Dec 2026)
+
+Settings → Tank gauge → **Fill the fuel table from the tank gauge and the register** (owners and managers). From the day it is
+switched on, the worker (`fuel_auto_fill_run`, every 5 minutes) fills each business day 20 minutes after it closes:
+
+- **When the day closes:** the register's day-close event when the register sends one (`register_transactions.kind = 'day_close'`),
+  otherwise the location's business-day cutoff.
+- **E closing:** the gauge reading nearest the close (within 30 minutes), summed per grade. Tanks need a grade.
+- **B delivered:** what the gauge saw, only for grades with no delivery ticket entered that day (tickets win).
+- **C sold:** register fuel lines only (sales minus refunds, voided lines ignored); grades are matched by Settings → POS fuel names,
+  then common names. Unmatched grades are listed as a problem.
+- Only **empty** cells are filled. Days in a closed month are skipped. A partly filled day is retried hourly for two days.
+- Filled cells are tagged TG (tank gauge) or REG (register) on the Fuel page. Employees cannot change them
+  (`fuel_auto_filled`); owners and managers can, as a normal logged correction.
+
+Not yet proven with real files: the exact day-close event names in Gilbarco Passport / Verifone journals. Check one real day-close
+file before relying on the register close; until then the cutoff is used.
+
+## Tank compliance (CSLD)
+
+The store computer / server reader also asks for `i25100` (CSLD results) and `i21200` (leak test history). Older consoles that
+answer `9999FF1B` are not a problem. Every test is kept in `tank_leak_tests`:
+
+- history entries → passed tests (method CSLD or standard, volume, % full, hours);
+- a CSLD result of **fail** → a failed test and a notice; a **pass** is kept daily only when the console has no history report;
+- leak test alarms (codes 13, 14, 15, 29) → failed tests and a notice.
+
+A month **passes** only when every tank the gauge reports has a passed test and no test failed. The worker
+(`tank_compliance_close_months`, every 30 minutes) decides each month once it is over; a month that failed or is missing a test
+notifies the owner, partners and managers who run the store (`tank_compliance` notice). The page `/fuel-compliance?location=`
+lists months since the gauge was connected and prints as a report (Print or save as PDF).

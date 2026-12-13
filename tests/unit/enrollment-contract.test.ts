@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("7d619961dd8fd5a03e028e3bb0aba09de50628754d7c2c7ffbb66c7097d71d2e");
+      .toBe("2ca40088d33de109f935985c625b62f0e3fe7fbe41c30a2b95f713a6aa9b05fd");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -233,6 +233,44 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(createHash('sha256').update(tankParentBytes).digest('hex')).toBe('5b29be81a26cfa6741e2bbfc7883c525dff8b5d1a474488e85c4be984ba5ffb2');
     expect(tankDelta.parent_file_sha256).toBe('5b29be81a26cfa6741e2bbfc7883c525dff8b5d1a474488e85c4be984ba5ffb2');
     const tankParent=JSON.parse(tankParentBytes.toString('utf8')) as CommercialDocument;
+    // Tank gauge fill and compliance (owner, 13 Dec 2026; migration 266) layers on that: two operations, four schemas, and
+    // these six changed schemas (setup guide and model notes, the fill switch and filled cells, one notification kind).
+    const fillDeltaBytes=readFileSync('docs/m0/contracts/tank-fill-compliance-contract-delta.json');
+    expect(createHash('sha256').update(fillDeltaBytes).digest('hex')).toBe('72b5bbf0d0646c712b50b55de51ea4a57c225cdecae8401ccdae21f00345a67d');
+    const fillDelta=JSON.parse(fillDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;
+      changed_operations:Record<string,{before:string;after:string}>;new_schemas:Record<string,string>;changed_schemas:Record<string,{before:string;after:string}>};
+    const fillParentBytes=execFileSync('git',['show',fillDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(fillParentBytes).digest('hex')).toBe('7d619961dd8fd5a03e028e3bb0aba09de50628754d7c2c7ffbb66c7097d71d2e');
+    expect(fillDelta.parent_file_sha256).toBe('7d619961dd8fd5a03e028e3bb0aba09de50628754d7c2c7ffbb66c7097d71d2e');
+    const fillParent=JSON.parse(fillParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreTankFillBaseline(current:CommercialDocument):void{
+      expect(Object.keys(fillDelta.new_operations).sort()).toEqual(["get /locations/{locationId}/tank-compliance","put /locations/{locationId}/tank-gauge/{connectionId}/fill"]);
+      for(const[key,hash]of Object.entries(fillDelta.new_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(fillParent.paths[path]?.[method],key).toBeUndefined();
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing tank fill operation');
+        expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(item,method);
+        if(Object.keys(item).length===0)Reflect.deleteProperty(current.paths,path);
+      }
+      expect(fillDelta.changed_operations).toEqual({});
+      expect(Object.keys(fillDelta.new_schemas).sort()).toEqual(["CodeGuideSection","CodeTankComplianceMonth","CodeTankCompliancePage","CodeTankLeakTest"]);
+      for(const[name,hash]of Object.entries(fillDelta.new_schemas)){
+        expect(fillParent.components.schemas[name],name).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(Object.keys(fillDelta.changed_schemas).sort()).toEqual(["CodeMethodDef","CodeModelDef","CodeNotificationDetail","CodePersonalNotification",
+        "CodeTankGaugeConnection","CodeTankGaugeLive"]);
+      for(const[name,patch]of Object.entries(fillDelta.changed_schemas)){
+        expect(operationHash(fillParent.components.schemas[name]),name).toBe(patch.before);expect(operationHash(current.components.schemas[name]),name).toBe(patch.after);
+        if(name.startsWith('CodeNotification')||name==='CodePersonalNotification'){
+          type NotificationSchema={properties:{kind:{enum:string[]}}};
+          const before=fillParent.components.schemas[name] as NotificationSchema,after=current.components.schemas[name] as NotificationSchema;
+          expect(after.properties.kind.enum).toEqual([...before.properties.kind.enum,'tank_compliance'].sort());
+        }
+        current.components.schemas[name]=structuredClone(fillParent.components.schemas[name]);
+      }
+      expect(current).toEqual(fillParent);
+    }
     function restoreTankBaseline(current:CommercialDocument):void{
       expect(Object.keys(tankDelta.tank_operations).sort()).toEqual(["get /connector/tank/config","get /locations/{locationId}/tank-gauge","get /locations/{locationId}/tank-levels",
         "post /connector/tank/heartbeat","post /connector/tank/readings","post /locations/{locationId}/tank-gauge",
@@ -280,6 +318,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restoreTankFillBaseline(current);
       restoreTankBaseline(current);
       expect(Object.keys(smsDelta.sms_operations).sort()).toEqual(["get /locations/{locationId}/licenses/{licenseId}/sms", "get /me/license-sms", "patch /me/license-sms", "post /me/license-sms/confirm", "post /me/license-sms/request", "post /webhooks/telnyx", "post /webhooks/telnyx/verification", "put /locations/{locationId}/licenses/{licenseId}/sms"]);
       for(const[key,hash]of Object.entries(smsDelta.sms_operations)){

@@ -1303,3 +1303,9 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .fuel-ledger__compare .num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fuel-ledger__compare tr.is-check td { background: #fffaeb; }
 .fuel-ledger__compare tr.is-check td:last-child { color: #93370d; font-weight: 600; }
+/* Owner, 13 Dec 2026: fuel table cells filled from the tank gauge (TG) or the register (REG). */
+.fuel-ledger__auto { background: #f0f9ff; }
+.fuel-ledger__auto-tag { margin-inline-start: 0.3rem; padding: 0 0.3rem; border-radius: 0.3rem; font-size: 0.65rem; font-weight: 700; letter-spacing: 0.03em; background: #e0f2fe; color: #075985; vertical-align: middle; }
+.fuel-ledger__autofill ul { margin: 0.4rem 0 0; padding-left: 1.1rem; display: grid; gap: 0.3rem; }
+.fuel-ledger__autofill li.is-check > strong { color: #93370d; }
+.fuel-ledger__autofill-problems { color: #93370d; font-size: 0.9rem; }

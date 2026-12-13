@@ -25,6 +25,8 @@ import {
   endDueGuests,
   convertDueWeekendCash,
   runCalendarAutocopy,
+  runFuelAutoFill,
+  closeTankComplianceMonths,
   closeForgottenClocks,
   processOneMonthCopy,
   reportDeliveryChannels,
@@ -68,6 +70,9 @@ export function createWorkerRuntime(config: WorkerConfig) {
   // Tank gauges through a secure tunnel (migration 265): read beside the poll, a few at a time (checked every 15 seconds).
   let tankReading: Promise<unknown> | undefined;
   let nextTankCheck = 0;
+  // The fuel table filled from the gauge and register, and monthly tank compliance (migration 266).
+  let nextFuelFillCheck = 0;
+  let nextComplianceCheck = 0;
   // Quiet ticks in a row. A worker with nothing to do slows to one check a second so it does not keep the
   // database busy (owner, 17 Nov 2026: the app felt slow); any work brings it straight back to full speed.
   let quietTicks = 0;
@@ -220,6 +225,14 @@ export function createWorkerRuntime(config: WorkerConfig) {
           }
         })().catch((error: unknown) => console.error("BM worker tank gauge read failed", { code: databaseErrorCode(error) }))
           .finally(() => { tankReading = undefined; });
+      }
+      if (Date.now() >= nextFuelFillCheck) {
+        nextFuelFillCheck = Date.now() + 5 * 60_000;
+        await runFuelAutoFill(pool, 20).catch((error: unknown) => console.error("BM worker fuel table fill failed", { code: databaseErrorCode(error) }));
+      }
+      if (Date.now() >= nextComplianceCheck) {
+        nextComplianceCheck = Date.now() + 30 * 60_000;
+        await closeTankComplianceMonths(pool).catch((error: unknown) => console.error("BM worker tank compliance failed", { code: databaseErrorCode(error) }));
       }
       // Closed months (migration 194, audit FIN-D): keep a frozen copy of each month as it closes (checked every
       // 2 minutes, at most four copies per check; the next check takes the rest).

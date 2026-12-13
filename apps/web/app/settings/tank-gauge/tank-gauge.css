@@ -1,0 +1,8 @@
+/* Settings → Tank gauge and the Fuel page's live tanks (owner, 12 Dec 2026). Builds on register.css. */
+.tank-gauge-config { margin: 0.25rem 0 0.5rem; padding: 0.75rem 0.9rem; border-radius: 0.5rem; background: #0f172a; color: #e2e8f0; font-size: 0.85rem; overflow-x: auto; white-space: pre; }
+.tank-gauge-tunnel ol { margin: 0.25rem 0 0.5rem 1.25rem; display: grid; gap: 0.35rem; }
+.tank-gauge-tanks { overflow-x: auto; }
+.tank-gauge-tanks table { border-collapse: collapse; width: 100%; min-width: 32rem; }
+.tank-gauge-tanks th, .tank-gauge-tanks td { padding: 0.4rem 0.5rem; text-align: start; border-top: 1px solid var(--border, #e4e7ec); }
+.tank-gauge-tanks .num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tank-gauge-tanks select, .tank-gauge-tanks input { min-height: 2.5rem; font: inherit; }

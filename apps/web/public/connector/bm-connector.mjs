@@ -1,19 +1,23 @@
 #!/usr/bin/env node
-// bm-connector: sends a store register's sales to the Business Management app.
+// bm-connector: sends a store register's sales, or a gas station's tank gauge readings, to the Business Management app.
 //
-// Runs on a small computer at the store, on the same network as the register. It only READS the register's files
-// (over FTP or from a shared folder); it never deletes or changes anything on the register. Card numbers and customer
-// details are removed from each file before it leaves the store; the app removes them again and keeps only the sale.
+// Runs on a small computer at the store. For a register it only READS the register's files (over FTP or from a shared
+// folder); it never deletes or changes anything on the register. Card numbers and customer details are removed from
+// each file before it leaves the store; the app removes them again and keeps only the sale.
+// For a tank gauge (owner, 12 Dec 2026) it only sends the gauge's three read-only reports (inventory, deliveries, tank
+// alarms) over the network or the serial cable, and forwards the answers as they are. It never sends a setup command.
+// Which one it does is decided by the pairing code (Settings -> Register connection, or Settings -> Tank gauge).
 //
-//   node bm-connector.mjs pair <app-address> <CODE>   connect this computer (code from Settings -> Register connection)
-//   node bm-connector.mjs check                        test the connection to the register without sending anything
-//   node bm-connector.mjs run                          keep sending new sales (the installer runs this as a service)
+//   node bm-connector.mjs pair <app-address> <CODE>   connect this computer
+//   node bm-connector.mjs check                        test the connection to the register or gauge without sending anything
+//   node bm-connector.mjs run                          keep sending (the installer runs this as a service)
 //   node bm-connector.mjs status                       show what this computer is connected to
 //   node bm-connector.mjs unpair                       forget the connection on this computer
 //   Option: --dir <folder>  where this computer keeps its key and progress (or BM_CONNECTOR_DIR).
 //
 // No dependencies: Node.js 18 or newer only. Source of truth: apps/web/public/connector/bm-connector.mjs.
 
+import { execFile } from "node:child_process";
 import { constants as FS, promises as fs } from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -21,7 +25,7 @@ import path from "node:path";
 import tls from "node:tls";
 import { pathToFileURL } from "node:url";
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 const MAX_FILE_BYTES = 1_000_000, BATCH_FILES = 25, BATCH_BYTES = 2_000_000, HEARTBEAT_MS = 60_000, CONFIG_MS = 5 * 60_000;
 
 // --- Small helpers ------------------------------------------------------------------------------------------------
@@ -223,6 +227,152 @@ async function openCollector(config) {
   throw new Error(`This computer does not know how to collect "${config.collector}". Update the connector.`);
 }
 
+// --- Tank gauges (read-only: i201 inventory, i202 deliveries, i205 tank alarms; never a setup command) --------------
+
+/** The only commands this program ever sends to a tank gauge. */
+export const TANK_COMMANDS = Object.freeze(["i20100", "i20200", "i20500"]);
+const SOH = "\u0001", ETX = "\u0003", TANK_TIMEOUT_MS = 15_000;
+/** The bytes for one read command, with the console's security code when it has one. */
+export function tankCommand(command, securityCode) {
+  if (!TANK_COMMANDS.includes(command)) throw new Error("Only the read-only reports may be sent to the gauge.");
+  const code = String(securityCode ?? "").trim();
+  if (code !== "" && !/^[0-9A-Za-z]{6}$/.test(code)) throw new Error("The gauge security code must be six letters or digits.");
+  return `${SOH}${code}${command}`;
+}
+/** Write one command on an open stream and collect the answer up to ETX. */
+function exchange(stream, write, command) {
+  return new Promise((resolve, reject) => {
+    let text = "";
+    const done = (fn, v) => { clearTimeout(timer); stream.off("data", onData); fn(v); };
+    const timer = setTimeout(() => done(reject, new Error("The gauge did not answer in time.")), TANK_TIMEOUT_MS);
+    const onData = (chunk) => {
+      text += typeof chunk === "string" ? chunk : chunk.toString("latin1");
+      if (text.length > 256_000) return done(reject, new Error("The gauge's answer was too long."));
+      const start = text.indexOf(SOH);
+      if (start >= 0 && text.indexOf(ETX, start + 1) > 0) done(resolve, text.slice(start, text.indexOf(ETX, start + 1) + 1));
+    };
+    stream.on("data", onData);
+    write(command);
+  });
+}
+async function readAll(stream, write, securityCode) {
+  const replies = {};
+  for (const command of TANK_COMMANDS) {
+    try { replies[command] = await exchange(stream, write, tankCommand(command, securityCode)); }
+    catch (e) { if (command === "i20100") throw e; }
+  }
+  return replies;
+}
+/** Over the station network (TCP). */
+export async function readGaugeNetwork({ host, port, securityCode }) {
+  const socket = net.connect({ host, port: Number(port) });
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`No answer from the gauge at ${host}:${port}.`)), TANK_TIMEOUT_MS);
+      socket.once("connect", () => { clearTimeout(timer); resolve(); });
+      socket.once("error", (e) => { clearTimeout(timer); reject(new Error(`Could not reach the gauge at ${host}:${port} (${e.code ?? e.message}).`)); });
+    });
+    return await readAll(socket, (c) => socket.write(c, "latin1"), securityCode);
+  } finally { socket.destroy(); }
+}
+const run1 = (file, args, env) => new Promise((resolve, reject) => {
+  execFile(file, args, { env: { ...process.env, ...env }, timeout: 120_000, maxBuffer: 2_000_000, windowsHide: true },
+    (e, stdout, stderr) => e ? reject(new Error(String(stderr || e.message).trim().slice(0, 200))) : resolve(stdout));
+});
+/** Over the console's serial port. Linux: stty + the device file. Windows: .NET SerialPort through PowerShell. */
+export async function readGaugeSerial({ serialPort, baud, dataBits, parity, stopBits, securityCode }) {
+  if (!/^(\/dev\/[A-Za-z0-9._/-]{1,50}|COM[1-9][0-9]{0,2})$/.test(serialPort)) throw new Error("The serial port name is not valid.");
+  tankCommand("i20100", securityCode); // checks the security code before anything is sent
+  if (process.platform === "win32") {
+    const script = [
+      "$ErrorActionPreference='Stop'",
+      "$enc=[System.Text.Encoding]::GetEncoding(28591)",
+      "$p=New-Object System.IO.Ports.SerialPort $env:BM_PORT,([int]$env:BM_BAUD),([System.IO.Ports.Parity]$env:BM_PARITY),([int]$env:BM_BITS),([System.IO.Ports.StopBits]$env:BM_STOP)",
+      "$p.Encoding=$enc; $p.ReadTimeout=15000; $p.Open()",
+      "$out=@{}",
+      "foreach($c in $env:BM_COMMANDS.Split(',')){ $p.DiscardInBuffer(); $p.Write([string][char]1+$env:BM_CODE+$c); $sb=New-Object System.Text.StringBuilder; $end=(Get-Date).AddSeconds(15); $started=$false",
+      "  while((Get-Date) -lt $end){ try{ $ch=[char]$p.ReadChar() }catch{ break }; if($ch -eq [char]1){ $started=$true }; if($started){ [void]$sb.Append($ch) }; if($started -and $ch -eq [char]3){ break } }",
+      "  $out[$c]=[Convert]::ToBase64String($enc.GetBytes($sb.ToString())) }",
+      "$p.Close(); $out | ConvertTo-Json -Compress"
+    ].join("\n");
+    const stdout = await run1("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+      BM_PORT: serialPort, BM_BAUD: String(baud), BM_BITS: String(dataBits), BM_PARITY: { odd: "Odd", even: "Even", none: "None" }[parity] ?? "Odd",
+      BM_STOP: String(stopBits) === "2" ? "Two" : "One", BM_CODE: String(securityCode ?? ""), BM_COMMANDS: TANK_COMMANDS.join(",")
+    });
+    const raw = JSON.parse(stdout);
+    const replies = {};
+    for (const c of TANK_COMMANDS) if (typeof raw[c] === "string" && raw[c] !== "") replies[c] = Buffer.from(raw[c], "base64").toString("latin1");
+    if (!replies.i20100) throw new Error("The gauge did not answer on the serial port.");
+    return replies;
+  }
+  await run1("stty", ["-F", serialPort, String(baud), String(dataBits) === "8" ? "cs8" : "cs7", parity === "none" ? "-parenb" : "parenb",
+    parity === "odd" ? "parodd" : "-parodd", String(stopBits) === "2" ? "cstopb" : "-cstopb", "raw", "-echo", "-ixon", "-ixoff", "clocal", "-crtscts"], {});
+  const handle = await fs.open(serialPort, FS.O_RDWR | FS.O_NOCTTY | FS.O_NONBLOCK);
+  const stream = handle.createReadStream({ autoClose: false });
+  stream.on("error", () => {});
+  try { return await readAll(stream, (c) => { void handle.write(Buffer.from(c, "latin1")); }, securityCode); }
+  finally { stream.destroy(); await handle.close().catch(() => {}); }
+}
+/** Read the gauge the way the app's settings say. Answers {replies, problem}. */
+export async function readGauge(config) {
+  const s = config.settings ?? {};
+  try {
+    const replies = config.method === "serial"
+      ? await readGaugeSerial({ serialPort: String(s.serial_port), baud: Number(s.baud || 9600), dataBits: Number(s.data_bits || 7), parity: String(s.parity || "odd"),
+          stopBits: Number(s.stop_bits || 1), securityCode: s.security_code })
+      : await readGaugeNetwork({ host: String(s.host), port: Number(s.port || 10001), securityCode: s.security_code });
+    return { replies, problem: null };
+  } catch (e) { return { replies: null, problem: String(e?.message ?? e).slice(0, 280) }; }
+}
+
+async function checkTank(device) {
+  const config = await call(device, "GET", "/api/v1/connector/tank/config");
+  log(`Connected to ${config.location_name}: tank gauge (${config.gauge} ${config.model}) via ${config.method}, connection is ${config.state}.`);
+  if (!config.supported) { log("This way of connecting is not read by a store computer. Nothing to check."); return; }
+  const got = await readGauge(config);
+  if (got.problem) throw new Error(got.problem);
+  log(`Reached the gauge. Answers: ${Object.keys(got.replies).join(", ")}. Nothing was sent to the app.`);
+}
+
+async function runTank(device) {
+  let config = null, nextConfig = 0, nextBeat = 0, nextRead = 0, problem = null, lastReadAt = null, readsToday = 0, readDay = "", stopping = false;
+  const stop = () => { stopping = true; log("Stopping."); };
+  process.on("SIGTERM", stop); process.on("SIGINT", stop);
+  log(`bm-connector ${VERSION} reading the tank gauge for ${device.location_name}.`);
+  while (!stopping) {
+    try {
+      if (Date.now() >= nextConfig || config === null) { config = await call(device, "GET", "/api/v1/connector/tank/config"); nextConfig = Date.now() + CONFIG_MS; if (config.read_now) nextRead = 0; }
+      if (config.state === "on" && config.supported && Date.now() >= nextRead) {
+        const got = await readGauge(config);
+        const res = await call(device, "POST", "/api/v1/connector/tank/readings", got);
+        problem = got.problem;
+        if (got.problem === null) {
+          const day = new Date().toISOString().slice(0, 10);
+          if (day !== readDay) { readDay = day; readsToday = 0; }
+          readsToday += 1; lastReadAt = new Date().toISOString();
+          if (res.deliveries_added > 0 || res.alarms_raised > 0) log(`Read ${res.tanks} tank(s): ${res.deliveries_added} new deliveries, ${res.alarms_raised} new alarms.`);
+        } else log(`Problem: ${got.problem}`);
+        nextRead = Date.now() + Math.min(Math.max(Number(config.settings?.poll_seconds) || 300, 60), 3600) * 1000;
+      }
+    } catch (e) {
+      if (e instanceof AppError && e.status === 401) { log("This computer was removed from the app. Pair it again with a new code. Waiting 10 minutes."); config = null; await sleep(10 * 60_000); continue; }
+      const message = String(e?.message ?? e).slice(0, 280);
+      if (message !== problem) log(`Problem: ${message}`);
+      problem = message; nextRead = Date.now() + 60_000;
+    }
+    if (Date.now() >= nextBeat) {
+      try {
+        const beat = await call(device, "POST", "/api/v1/connector/tank/heartbeat", { agent_version: VERSION, problem,
+          status: { method: config?.method ?? null, state: config?.state ?? null, reads_today: readsToday, last_read_at: lastReadAt } });
+        if (beat.read_now) { nextRead = 0; nextConfig = 0; }
+        if (config && beat.state && beat.state !== config.state) nextConfig = 0;
+        nextBeat = Date.now() + HEARTBEAT_MS;
+      } catch (e) { if (!(e instanceof AppError)) log(`Cannot reach the app: ${String(e?.message ?? e).slice(0, 200)}`); nextBeat = Date.now() + 15_000; }
+    }
+    for (let waited = 0; waited < 5000 && !stopping && Date.now() < nextRead; waited += 1000) await sleep(1000);
+  }
+}
+
 // --- Commands -----------------------------------------------------------------------------------------------------
 
 async function pair(argv, dir) {
@@ -239,10 +389,11 @@ async function pair(argv, dir) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.message ?? `The app answered ${res.status}.`);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeJson(path.join(dir, "device.json"), { server: url.origin, token: data.token, device_id: data.device_id, connection_id: data.connection_id,
+  const kind = data.kind === "tank_gauge" ? "tank_gauge" : "register";
+  await writeJson(path.join(dir, "device.json"), { server: url.origin, token: data.token, kind, device_id: data.device_id, connection_id: data.connection_id,
     location_name: data.location_name, system: data.system, paired_at: new Date().toISOString() });
-  await writeJson(path.join(dir, "seen.json"), { files: {} });
-  log(`Connected to ${data.location_name} (${data.system}). Start it with: node bm-connector.mjs run`);
+  if (kind === "register") await writeJson(path.join(dir, "seen.json"), { files: {} });
+  log(`Connected to ${data.location_name} (${kind === "tank_gauge" ? `tank gauge, ${data.system}` : data.system}). Start it with: node bm-connector.mjs run`);
 }
 
 async function loadDevice(dir) {
@@ -253,6 +404,7 @@ async function loadDevice(dir) {
 
 async function check(dir) {
   const device = await loadDevice(dir);
+  if (device.kind === "tank_gauge") return checkTank(device);
   const config = await call(device, "GET", "/api/v1/connector/config");
   log(`Connected to ${config.location_name}: ${config.system} via ${config.collector}, connection is ${config.state}.`);
   if (!config.supported) { log("This register type cannot send sales yet. Nothing to check."); return; }
@@ -268,6 +420,7 @@ async function check(dir) {
 
 async function run(dir) {
   const device = await loadDevice(dir);
+  if (device.kind === "tank_gauge") return runTank(device);
   const seenFile = path.join(dir, "seen.json");
   const seen = (await readJson(seenFile, { files: {} })).files ?? {};
   let config = null, nextConfig = 0, nextBeat = 0, problem = null, lastSentAt = null, sentToday = 0, sentDay = "", backoff = 0, stopping = false;
@@ -350,6 +503,7 @@ async function main(argv) {
   if (command === "run") return run(dir);
   if (command === "status") {
     const d = await loadDevice(dir);
+    if (d.kind === "tank_gauge") { log(`Connected to ${d.location_name} (tank gauge, ${d.system}) at ${d.server} since ${d.paired_at}. Version ${VERSION}.`); return; }
     const seen = (await readJson(path.join(dir, "seen.json"), { files: {} })).files ?? {};
     log(`Connected to ${d.location_name} (${d.system}) at ${d.server} since ${d.paired_at}. ${Object.keys(seen).length} file(s) sent and still on the register. Version ${VERSION}.`);
     return;

@@ -41,6 +41,7 @@ import { processOneEvidenceVerificationWork } from "./evidence-verification.js";
 import { saveDueFuelReconciliations } from "./fuel-reconciliation.js";
 import { sendDueQuickbooks } from "./quickbooks.js";
 import { processOneCustomerExport } from "./customer-exports.js";
+import { processOneTankGaugeTunnelRead } from "./tank-gauge-tunnel.js";
 
 export function createWorkerRuntime(config: WorkerConfig) {
   // Delivery failures retain QA-06 semantics; database recovery cannot clear them.
@@ -64,6 +65,9 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let nextChannelReport = 0;
   let nextLicenseReminderCheck = 0;
   let smsDelivery: Promise<unknown> | undefined;
+  // Tank gauges through a secure tunnel (migration 265): read beside the poll, a few at a time (checked every 15 seconds).
+  let tankReading: Promise<unknown> | undefined;
+  let nextTankCheck = 0;
   // Quiet ticks in a row. A worker with nothing to do slows to one check a second so it does not keep the
   // database busy (owner, 17 Nov 2026: the app felt slow); any work brings it straight back to full speed.
   let quietTicks = 0;
@@ -205,6 +209,17 @@ export function createWorkerRuntime(config: WorkerConfig) {
         nextAutocopyCheck = Date.now() + 10 * 60_000;
         await runCalendarAutocopy(pool).catch((error: unknown) =>
           console.error("BM worker schedule autocopy failed", { code: databaseErrorCode(error) }));
+      }
+      if (tankReading === undefined && !stopped && Date.now() >= nextTankCheck) {
+        nextTankCheck = Date.now() + 15_000;
+        const network = process.env.BM_TANK_TUNNEL_NETWORK ?? '10.88.0.0/16';
+        tankReading = (async () => {
+          for (let count = 0; count < 5 && !stopped; count++) {
+            const read = await processOneTankGaugeTunnelRead(pool, { network });
+            if (read.status === 'idle') break;
+          }
+        })().catch((error: unknown) => console.error("BM worker tank gauge read failed", { code: databaseErrorCode(error) }))
+          .finally(() => { tankReading = undefined; });
       }
       // Closed months (migration 194, audit FIN-D): keep a frozen copy of each month as it closes (checked every
       // 2 minutes, at most four copies per check; the next check takes the rest).
@@ -386,6 +401,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
     await licenseReading;
     await licenseDelivery;
     await smsDelivery;
+    await tankReading;
     await fuelSaving;
     await quickbooksSending;
     await customerExporting;

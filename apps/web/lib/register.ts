@@ -1,5 +1,5 @@
-import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomInt } from "node:crypto";
-import { readRegisterDocument, type RegisterFormat } from "@bm/integrations";
+import { createHash, randomBytes, randomInt } from "node:crypto";
+import { connectorSecret, openConnectorSecrets, readRegisterDocument, sealConnectorSecrets, type RegisterFormat } from "@bm/integrations";
 import type { RegisterReceiveDoc } from "@bm/database";
 
 /**
@@ -7,32 +7,11 @@ import type { RegisterReceiveDoc } from "@bm/database";
  * and device keys kept only as hashes, and the files the store computer sends read into clean sales.
  */
 
-// --- Encryption of the register passwords --------------------------------------------------------------------------
+// --- Encryption of the register passwords (shared with the worker: @bm/integrations connector-secrets) ------------------
 
-export function registerSecret(): string {
-  const s = process.env.REGISTER_KEY_SECRET ?? process.env.BETTER_AUTH_SECRET;
-  if (s === undefined || s.length < 16) throw new Error("The register encryption secret is missing.");
-  return s;
-}
-function key(secret: string): Buffer {
-  return Buffer.from(hkdfSync("sha256", secret, "bm-register", "bm-register-v1", 32));
-}
-/** "v1.<base64url(iv | tag | ciphertext)>" */
-export function sealRegisterSecrets(secret: string, values: Readonly<Record<string, string>>): string {
-  const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", key(secret), iv);
-  const body = Buffer.concat([cipher.update(JSON.stringify(values), "utf8"), cipher.final()]);
-  return `v1.${Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url")}`;
-}
-export function openRegisterSecrets(secret: string, sealed: string): Record<string, string> {
-  if (!sealed.startsWith("v1.")) throw new Error("Unknown register key format.");
-  const raw = Buffer.from(sealed.slice(3), "base64url");
-  if (raw.length < 29) throw new Error("Damaged register key.");
-  const decipher = createDecipheriv("aes-256-gcm", key(secret), raw.subarray(0, 12));
-  decipher.setAuthTag(raw.subarray(12, 28));
-  const value = JSON.parse(Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8")) as unknown;
-  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("Damaged register key.");
-  return Object.fromEntries(Object.entries(value).filter((e): e is [string, string] => typeof e[1] === "string"));
-}
+export const registerSecret = (): string => connectorSecret();
+export const sealRegisterSecrets = sealConnectorSecrets;
+export const openRegisterSecrets = openConnectorSecrets;
 
 // --- Pairing codes and device keys ---------------------------------------------------------------------------------
 

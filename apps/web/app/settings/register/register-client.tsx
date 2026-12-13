@@ -5,12 +5,12 @@ import { apiGet, apiSend, idempotencyKey } from '../../module-client-utils';
 import { useConfirm } from '../../confirm-dialog';
 import { KeptForm } from '../../form-session';
 import { useToast } from '../../toast';
-import { checkSettings, collectorOf, defaultValues, systemById, type CollectorDef, type SystemDef } from '../../../lib/register-catalog';
+import { checkSettings, collectorOf, defaultValues, systemById, type CollectorDef, type FieldDef, type SystemDef } from '../../../lib/register-catalog';
 
 /** Settings → Register connection (owner, 6 Dec 2026): connect a store's register so its sales arrive live. */
 
 type Page = RegisterPage & { readonly catalog: readonly SystemDef[] };
-type Pairing = { readonly code: string; readonly expires_at: string; readonly install: { readonly linux: string; readonly windows: string; readonly download: string } };
+export type Pairing = { readonly code: string; readonly expires_at: string; readonly install: { readonly linux: string; readonly windows: string; readonly download: string } };
 const time = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const ago = (iso: string) => {
   const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
@@ -76,8 +76,8 @@ function HowItWorks() {
   </section>;
 }
 
-function Fields({ collector, values, onChange, savedSecrets, bad, disabled }: {
-  readonly collector: CollectorDef; readonly values: Record<string, string>; readonly onChange: (key: string, value: string) => void;
+export function Fields({ collector, values, onChange, savedSecrets, bad, disabled }: {
+  readonly collector: { readonly fields: readonly FieldDef[] }; readonly values: Record<string, string>; readonly onChange: (key: string, value: string) => void;
   readonly savedSecrets: readonly string[]; readonly bad: readonly string[]; readonly disabled: boolean;
 }) {
   return <div className="settings-form__grid">{collector.fields.map((f) => {
@@ -268,12 +268,12 @@ function EditConnection({ url, connection: c, system, onDone, onCancel }: {
   </KeptForm>;
 }
 
-function Copy({ text }: { readonly text: string }) {
+export function Copy({ text }: { readonly text: string }) {
   const [done, setDone] = useState(false);
   return <button type="button" className="module-button module-button--secondary" onClick={() => { void navigator.clipboard?.writeText(text).then(() => { setDone(true); window.setTimeout(() => setDone(false), 2000); }); }}>{done ? 'Copied' : 'Copy'}</button>;
 }
 
-function PairingBox({ pairing, onClose }: { readonly pairing: Pairing; readonly onClose: () => void }) {
+export function PairingBox({ pairing, onClose }: { readonly pairing: Pairing; readonly onClose: () => void }) {
   return <div className="register-pairing" role="region" aria-label="Pairing code">
     <p>One-time code, valid until {time(pairing.expires_at)}:</p>
     <p className="register-code" aria-live="polite">{pairing.code}</p>

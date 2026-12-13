@@ -76,6 +76,7 @@ export * from "./request-traces.js";
 export * from "./workspace.js";
 export * from "./drafts.js";
 export * from "./register.js";
+export * from "./tank-gauge.js";
 export * from "./customers.js";
 export * from "./customer-budgets.js";
 export * from "./customer-exports.js";

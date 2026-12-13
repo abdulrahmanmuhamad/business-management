@@ -27,3 +27,5 @@ export * from "./quickbooks-client.js";
 export * from "./quickbooks-send.js";
 export * from "./register/index.js";
 export * from "./customer-export-storage.js";
+export * from "./tank-gauge/veeder-root.js";
+export * from "./connector-secrets.js";

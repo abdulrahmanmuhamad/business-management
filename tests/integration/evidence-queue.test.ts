@@ -710,7 +710,7 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "OR procedure.proname IN ('accountant_cash','accountant_fuel','accountant_lottery','accountant_pay','accountant_payouts','accountant_sales','accountant_summary','month_copy_claim','month_copy_derive','month_copy_save','accountant_mail_claim','accountant_mail_final','accountant_mail_recheck','accountant_mail_settle','calendar_autocopy','cash_weekend_autoconvert','delivery_channels_report','doc_fuel_due','doc_fuel_save','fuel_invoice_read_claim','fuel_invoice_read_fail','fuel_invoice_read_settle','guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job','pos_read_claim','pos_read_fail','pos_read_settle','qb_entry_saved','qb_send_end','qb_tokens_saved','qb_worker_due','qb_worker_month','qb_worker_send_plan'," +
       "'notification_dispatch_claim','notification_dispatch_healthy','notification_dispatch_settle','notification_process_event','notification_schedule_pos_reminders','notification_schedule_void'," +
       "'license_delivery_authorize','license_delivery_claim','license_delivery_healthy','license_delivery_settle','license_read_authorize','license_read_claim','license_read_settle','license_reminders_schedule','license_sms_authorize','license_sms_claim','license_sms_healthy','license_sms_schedule','license_sms_settle'," +
-      "'reporting_claim','reporting_schedule','reporting_settle','work_clock_autostop','worker_unresolved_failures')) ORDER BY procedure.proname, pg_get_function_identity_arguments(procedure.oid)"
+      "'reporting_claim','reporting_schedule','reporting_settle','tank_gauge_server_claim','tank_gauge_server_settle','work_clock_autostop','worker_unresolved_failures')) ORDER BY procedure.proname, pg_get_function_identity_arguments(procedure.oid)"
     );
     expect(routines.rows.map((row) => row.proname)).toEqual([
       // A frozen copy of each closed month is read through the accountant reads, as that copy (migration 194, FIN-D).
@@ -753,6 +753,8 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "queue_settle_foundation_delivery_failure",
       "queue_settle_foundation_delivery_success", "queue_worker_principal",
       "reporting_claim", "reporting_schedule", "reporting_settle",
+      // Tank gauges read through a secure tunnel (owner, 12 Dec 2026; migration 265).
+      "tank_gauge_server_claim", "tank_gauge_server_settle",
       // Forgotten clock-outs are closed an hour after the shift ends (owner, 16 Nov 2026).
       "work_clock_autostop",
       // Readiness reads the jobs still failed (post-#252 audit CP16, migration 229).

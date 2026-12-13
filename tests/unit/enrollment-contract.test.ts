@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("5b29be81a26cfa6741e2bbfc7883c525dff8b5d1a474488e85c4be984ba5ffb2");
+      .toBe("7d619961dd8fd5a03e028e3bb0aba09de50628754d7c2c7ffbb66c7097d71d2e");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -223,6 +223,53 @@ describe("controlled enrollment OpenAPI contract", () => {
       Reflect.deleteProperty(field.properties,'cancellation_notes');field.required=field.required.filter(name=>name!=='cancellation_notes');
       expect(after).toEqual(before);
     }
+    // Tank gauge (owner, 12 Dec 2026; migration 265) adds exactly eleven operations and eight response schemas, adds the
+    // tank_gauge kind to the pairing reply, and one notification kind to the two notification DTOs.
+    const tankDeltaBytes=readFileSync('docs/m0/contracts/tank-gauge-contract-delta.json');
+    expect(createHash('sha256').update(tankDeltaBytes).digest('hex')).toBe('93a5cf6e3613f13f57b9d981c538a4af9602dfb440409e7e7f6a677994d569b8');
+    const tankDelta=JSON.parse(tankDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;tank_operations:Record<string,string>;
+      tank_schemas:Record<string,string>;changed_operations:Record<string,{before:string;after:string}>;notification_schemas:Record<string,{before:string;after:string}>};
+    const tankParentBytes=execFileSync('git',['show',tankDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(tankParentBytes).digest('hex')).toBe('5b29be81a26cfa6741e2bbfc7883c525dff8b5d1a474488e85c4be984ba5ffb2');
+    expect(tankDelta.parent_file_sha256).toBe('5b29be81a26cfa6741e2bbfc7883c525dff8b5d1a474488e85c4be984ba5ffb2');
+    const tankParent=JSON.parse(tankParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreTankBaseline(current:CommercialDocument):void{
+      expect(Object.keys(tankDelta.tank_operations).sort()).toEqual(["get /connector/tank/config","get /locations/{locationId}/tank-gauge","get /locations/{locationId}/tank-levels",
+        "post /connector/tank/heartbeat","post /connector/tank/readings","post /locations/{locationId}/tank-gauge",
+        "post /locations/{locationId}/tank-gauge/{connectionId}/devices/{deviceId}/remove","post /locations/{locationId}/tank-gauge/{connectionId}/pairing-code",
+        "post /locations/{locationId}/tank-gauge/{connectionId}/read-now","put /locations/{locationId}/tank-gauge/{connectionId}","put /locations/{locationId}/tank-gauge/{connectionId}/tanks"]);
+      for(const[key,hash]of Object.entries(tankDelta.tank_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(tankParent.paths[path]?.[method],key).toBeUndefined();
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing tank gauge operation');
+        expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(item,method);
+        if(Object.keys(item).length===0)Reflect.deleteProperty(current.paths,path);
+      }
+      expect(Object.keys(tankDelta.changed_operations)).toEqual(["post /connector/pair"]);
+      for(const[key,patch]of Object.entries(tankDelta.changed_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing pairing operation');
+        expect(operationHash(tankParent.paths[path]?.[method]),key).toBe(patch.before);expect(operationHash(item[method]),key).toBe(patch.after);
+        item[method]=structuredClone(tankParent.paths[path]?.[method]);
+      }
+      expect(Object.keys(tankDelta.tank_schemas).sort()).toEqual(["CodeGaugeDef","CodeMethodDef","CodeModelDef","CodeTankGaugeConnection","CodeTankGaugeDevice",
+        "CodeTankGaugeLive","CodeTankGaugeStoreResult","CodeTankGaugeTank"]);
+      for(const[name,hash]of Object.entries(tankDelta.tank_schemas)){
+        expect(tankParent.components.schemas[name],name).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(Object.keys(tankDelta.notification_schemas).sort()).toEqual(['CodeNotificationDetail','CodePersonalNotification']);
+      for(const[name,patch]of Object.entries(tankDelta.notification_schemas)){
+        type NotificationSchema={properties:{kind:{enum:string[]}}};
+        const before=tankParent.components.schemas[name] as NotificationSchema,after=current.components.schemas[name] as NotificationSchema;
+        expect(operationHash(before),name).toBe(patch.before);expect(operationHash(after),name).toBe(patch.after);
+        expect(before.properties.kind.enum).not.toContain('tank_gauge_alarm');
+        expect(after.properties.kind.enum).toEqual([...before.properties.kind.enum,'tank_gauge_alarm'].sort());
+        const restored=structuredClone(after);restored.properties.kind.enum=structuredClone(before.properties.kind.enum);
+        expect(restored,name).toEqual(before);current.components.schemas[name]=structuredClone(before);
+      }
+      expect(current).toEqual(tankParent);
+    }
     // LIC-08 adds only eight explicit operations and one response schema.
     // Pin the complete delta and preserve every earlier contract guard.
     const smsDeltaBytes=readFileSync('docs/m0/contracts/license-sms-contract-delta.json');
@@ -233,6 +280,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restoreTankBaseline(current);
       expect(Object.keys(smsDelta.sms_operations).sort()).toEqual(["get /locations/{locationId}/licenses/{licenseId}/sms", "get /me/license-sms", "patch /me/license-sms", "post /me/license-sms/confirm", "post /me/license-sms/request", "post /webhooks/telnyx", "post /webhooks/telnyx/verification", "put /locations/{locationId}/licenses/{licenseId}/sms"]);
       for(const[key,hash]of Object.entries(smsDelta.sms_operations)){
         const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);

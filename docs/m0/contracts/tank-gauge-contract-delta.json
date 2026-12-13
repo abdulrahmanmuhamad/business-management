@@ -1,0 +1,43 @@
+{
+  "parent_blob": "c337707ffeb8f1ceb83195512fce59b5ce141b47:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "5b29be81a26cfa6741e2bbfc7883c525dff8b5d1a474488e85c4be984ba5ffb2",
+  "tank_operations": {
+    "get /connector/tank/config": "15328c29c6c68278de46d3a86edd189221fa0479edff8b51866503a33a092e45",
+    "get /locations/{locationId}/tank-gauge": "5f31ac777577e1ba00bb3e69a18d90cc1545a461fb8c6eb3b425fd2ddf2968ba",
+    "get /locations/{locationId}/tank-levels": "d4b6a17c5b7e928583d7d35b1a7813b1af322a8ee855d59d41878f6651d0dc83",
+    "post /connector/tank/heartbeat": "88e57f364eb6124e5719c91a00d041dcece3acb5de8a53bb94a576ef55c6151b",
+    "post /connector/tank/readings": "50f56774c21ff8fdf93bcde052b51eeb38073cbc85ff3e666fb150b0c231adc1",
+    "post /locations/{locationId}/tank-gauge": "6ebf9e49d89ed4dd3527c10bfa1607ab8e8dd82f821aa4981c6ffccfcb917576",
+    "post /locations/{locationId}/tank-gauge/{connectionId}/devices/{deviceId}/remove": "c927107e9294705908291a1ffd0b5678d80721dfcbeffeee8fe07aff876e8a63",
+    "post /locations/{locationId}/tank-gauge/{connectionId}/pairing-code": "8c59020e039264083780fb0bda28d4b5bb637fa39a1778fab5287e102e19a1ae",
+    "post /locations/{locationId}/tank-gauge/{connectionId}/read-now": "3762358c5ba5ff46f417fa19401f656ee715e06cfe606782aaf058055f05861d",
+    "put /locations/{locationId}/tank-gauge/{connectionId}": "5cce68448784aa2a55176167757d3ccfe8f86032a2ae652cb561774d07fcdb76",
+    "put /locations/{locationId}/tank-gauge/{connectionId}/tanks": "4272bd12570963d60fb2c9979d78c0a68251c30b5d6971fa93135168132a3a98"
+  },
+  "tank_schemas": {
+    "CodeGaugeDef": "ff379368ec1343f8fa89fba65551566bcf18a81c458457a1ebdfa35992c79dd1",
+    "CodeMethodDef": "9533392fdff323712e24439a7af128c543edbea91e7f83a1c711729235fadd6a",
+    "CodeModelDef": "8deb78f17de0909f1da8eb2a1498788c5518a8b6b0f3cafbe63788593d05fa3d",
+    "CodeTankGaugeConnection": "9f0f0138c54057948a852c2df84219bb5a4600ec2f70168aff91ed2a521dccff",
+    "CodeTankGaugeDevice": "711c7b846b954aac05b60d913e1a3a6afda77daadd9ed5e971463737b43e83e2",
+    "CodeTankGaugeLive": "f77b82763549ad4027e14b0d40970b5fe13718936a23efa3ca884cf8f00d1682",
+    "CodeTankGaugeStoreResult": "963cf7384fb00b13a904614012b47a20816f0df20810c26b896c0b8bca479ea9",
+    "CodeTankGaugeTank": "2fdf8e198bb85d012f53e2eb0e7689df79d76de8f301b0b1931ab474dc3ff63d"
+  },
+  "changed_operations": {
+    "post /connector/pair": {
+      "before": "03533d94028e4783734141a5b8d7b8c685667fc984e431c41f83b0b504d59338",
+      "after": "b775a2c9e1fa4c1e7ffe09138e52fe391bccaee1fd976cd9cc2e6a2625e9036b"
+    }
+  },
+  "notification_schemas": {
+    "CodeNotificationDetail": {
+      "before": "31b020fe6a607be6dd7143f5cb0693ea67244d9f4658df5101174eceb8c18c9d",
+      "after": "fd8022bc0f5416889aba23bad81fb916d9b07ac0dd4dbae6e6ac94ce965ec036"
+    },
+    "CodePersonalNotification": {
+      "before": "a61fa04bc800429da33b100a83e3a42c402327f0cc88eaf65e7da7abccad7566",
+      "after": "8915bb9a970d887a15937ecec03698977638a07032d1dacd732a054848c7598f"
+    }
+  }
+}

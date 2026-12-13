@@ -7,6 +7,7 @@ import { useToast } from "../toast";
 import { useConfirm } from "../confirm-dialog";
 import { EntryPhotoGallery } from "./entry-photo-field";
 import { InvoicePhotoPicker, useInvoicePhotos } from "./fuel-invoice-photos";
+import type { TankGaugeLive } from "@bm/database";
 import {
   addDays, gallons, ledgerMonth, midShare, monthOf, monthTitle, parseGallons, PRODUCT_LABEL, shiftMonth, signed, tankNow,
   type FuelProduct, type LedgerInput, type LedgerMonth, type MidMode
@@ -57,6 +58,8 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
   const [invoice, setInvoice] = useState<{ readonly date: string; readonly product: FuelProduct } | null>(null);
   // Delivery invoice cost (owner, 19 Nov 2026; migration 169): "Cost missing" until a manager or the owner adds it.
   const [costs, setCosts] = useState<DeliveryCosts | null>(null);
+  // Tank gauge (owner, 12 Dec 2026; migration 265): live levels, the gauge's deliveries and its alarms.
+  const [live, setLive] = useState<TankGaugeLive | null>(null);
 
   const through = useMemo(() => [businessDate, lastDay(month)].sort()[1] ?? businessDate, [businessDate, month]);
   // Only the newest request may change the page: a slow answer for an earlier day never replaces the current one.
@@ -78,6 +81,14 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
     try { setCosts(await apiGet<DeliveryCosts>(`/api/v1/locations/${locationId}/fuel-invoices?from=${costsFrom}&through=${through}`)); } catch { setCosts(null); }
   }, [locationId, costsFrom, through]);
   useEffect(() => { const first = window.setTimeout(() => void loadCosts(), 0); return () => window.clearTimeout(first); }, [loadCosts, data]);
+  const loadLive = useCallback(async () => {
+    try { setLive(await apiGet<TankGaugeLive>(`/api/v1/locations/${locationId}/tank-levels`)); } catch { setLive(null); }
+  }, [locationId]);
+  useEffect(() => {
+    const first = window.setTimeout(() => void loadLive(), 0);
+    const every = window.setInterval(() => { if (document.visibilityState === "visible") void loadLive(); }, 60_000);
+    return () => { window.clearTimeout(first); window.clearInterval(every); };
+  }, [loadLive, data]);
 
   if (problem !== null && data === null) return <section className="module-card" aria-label="Fuel"><h2>Fuel</h2><p role="alert">{problem}</p>
     <button type="button" className="module-button module-button--secondary" onClick={() => void load()}>Try again</button></section>;
@@ -102,7 +113,9 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
 
     {costs !== null && costs.can_manage && <CostMissing locationId={locationId} costs={costs} />}
     {missingStarts.length > 0 && <StartingInventory root={root} products={missingStarts} canManage={data.can_manage} today={data.today} onSaved={load} />}
-    {started && <Tanks data={data} date={date} />}
+    {live !== null && live.connected && (live.alarms?.length ?? 0) > 0 && <GaugeAlarms live={live} />}
+    {started && <Tanks data={data} date={date} live={live} locationId={locationId} />}
+    {live !== null && live.connected && (live.deliveries?.length ?? 0) > 0 && <GaugeDeliveries live={live} />}
     {started && <DayEntry key={`${businessDate}:${data.days.filter((day) => day.business_date === businessDate).map((day) => `${day.product}${day.updated_at}`).join()}`}
       root={root} locationId={locationId} data={data} date={businessDate} onSaved={load} />}
     {started && <Reconciliation root={root} data={data} month={month} tab={activeTab} tabs={tabs}
@@ -302,28 +315,90 @@ function ChangeStart({ root, data, onSaved }: { readonly root: string; readonly 
   </section>;
 }
 
-function Tanks({ data, date }: { readonly data: LedgerData; readonly date: string }) {
+/** Live levels from the tank gauge, summed per grade (several tanks can hold one grade). Null when not connected. */
+function liveLevels(live: TankGaugeLive | null): { readonly byProduct: ReadonlyMap<FuelProduct, { volume: number; water: number; readAt: string | null }>; readonly unmapped: number } | null {
+  if (live === null || !live.connected || live.state !== "on" || !live.tanks || live.tanks.length === 0) return null;
+  const byProduct = new Map<FuelProduct, { volume: number; water: number; readAt: string | null }>();
+  let unmapped = 0;
+  for (const t of live.tanks) {
+    if (t.product === null) { unmapped++; continue; }
+    const now = byProduct.get(t.product) ?? { volume: 0, water: 0, readAt: null };
+    byProduct.set(t.product, { volume: now.volume + (t.volume ?? 0), water: Math.max(now.water, t.water ?? 0), readAt: t.read_at ?? now.readAt });
+  }
+  return { byProduct, unmapped };
+}
+const sinceText = (iso: string | null | undefined) => {
+  if (!iso) return "";
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : stamp(iso);
+};
+
+function Tanks({ data, date, live, locationId }: { readonly data: LedgerData; readonly date: string; readonly live: TankGaugeLive | null; readonly locationId: string }) {
   const tanks = data.tank_products.filter((product) => data.starts.some((start) => start.product === product));
+  const gauge = liveLevels(live), today = date === data.today;
+  const settings = `/settings/tank-gauge?location=${locationId}`;
   return <section className="module-card" aria-labelledby="fuel-tanks-h">
     <div className="fuel-ledger__section-head"><h2 id="fuel-tanks-h">Tanks now</h2>
-      <span className="field-note">Opening + deliveries today. Live levels replace this once the station system is connected.</span></div>
+      <span className="field-note">{gauge !== null && today
+        ? <>Live from the tank gauge · read {sinceText(live?.last_read_at)}{live?.last_problem ? <span className="field-error"> · {live.last_problem}</span> : null}</>
+        : <>Opening + deliveries today.{live?.connected ? "" : live?.can_manage ? <> <a className="text-link" href={settings}>Connect the tank gauge</a> for live levels.</> : " Live levels replace this once the tank gauge is connected."}</>}</span></div>
+    {gauge !== null && today && gauge.unmapped > 0 && <p className="field-note">{gauge.unmapped} tank(s) have no grade yet.{live?.can_manage ? <> Set them in <a className="text-link" href={settings}>Settings → Tank gauge</a>.</> : null}</p>}
     <div className="fuel-ledger__tanks">
       {tanks.map((product) => {
         const level = tankNow(data, product, date), size = data.settings.capacities[product];
-        const percent = level.now !== null && size ? Math.max(0, Math.min(100, Math.round((level.now / size) * 100))) : null;
+        const reading = today ? gauge?.byProduct.get(product) : undefined;
+        const now = reading !== undefined ? reading.volume : level.now;
+        const percent = now !== null && size ? Math.max(0, Math.min(100, Math.round((now / size) * 100))) : null;
         return <div key={product} className="fuel-ledger__tank">
           <div className="fuel-ledger__gauge" role="img" aria-label={`${PRODUCT_LABEL[product]} tank ${percent === null ? "level unknown" : `${percent}% full`}`}>
             <div className={`fuel-ledger__fill${percent !== null && percent < 25 ? " fuel-ledger__fill--low" : ""}`} style={{ height: `${percent ?? 0}%` }} />
           </div>
           <div className="fuel-ledger__tank-text">
             <strong>{PRODUCT_LABEL[product]}</strong>
-            <span className="fuel-ledger__tank-now">{level.now === null ? "—" : gallons(level.now)} <small>gal</small></span>
-            <span className="field-note">{level.opening === null ? "Waiting for the previous closing" : `Opening ${gallons(level.opening)}${level.delivered ? ` + delivery ${gallons(level.delivered)}` : " · no delivery today"}`}</span>
+            <span className="fuel-ledger__tank-now">{now === null ? "—" : gallons(Math.round(now))} <small>gal</small></span>
+            {reading !== undefined
+              ? <span className="field-note">Tank gauge{reading.water > 0 ? ` · water ${reading.water.toFixed(2)} in` : ""}</span>
+              : <span className="field-note">{level.opening === null ? "Waiting for the previous closing" : `Opening ${gallons(level.opening)}${level.delivered ? ` + delivery ${gallons(level.delivered)}` : " · no delivery today"}`}</span>}
             <span className="field-note">{size ? `of ${gallons(size)} gal${percent === null ? "" : ` · ${percent}%`}` : "Tank size not set"}</span>
           </div>
         </div>;
       })}
     </div>
+  </section>;
+}
+
+const GRADE_NAME = (product: FuelProduct | null, tank: number) => product === null ? `Tank ${tank}` : `${PRODUCT_LABEL[product]} (tank ${tank})`;
+
+/** Open alarms on the tank gauge. */
+function GaugeAlarms({ live }: { readonly live: TankGaugeLive }) {
+  const alarms = live.alarms ?? [];
+  return <section className="module-card fuel-ledger__gauge-alarms" role="alert" aria-labelledby="fuel-gauge-alarms-h">
+    <h2 id="fuel-gauge-alarms-h">Tank gauge alarms ({alarms.length})</h2>
+    <ul>{alarms.map((a) => <li key={a.id}><strong>{a.name}</strong> · {a.tank === 0 ? "System" : GRADE_NAME(a.product, a.tank)} · since {stamp(a.first_seen_at)}{a.serious ? "" : " · warning"}</li>)}</ul>
+    <p className="field-note">The alarm clears here by itself once the gauge clears it.</p>
+  </section>;
+}
+
+/** The deliveries the gauge detected, next to the gallons staff entered that day for that grade. */
+function GaugeDeliveries({ live }: { readonly live: TankGaugeLive }) {
+  const rows = live.deliveries ?? [];
+  return <section className="module-card" aria-labelledby="fuel-gauge-deliveries-h">
+    <div className="fuel-ledger__section-head"><h2 id="fuel-gauge-deliveries-h">Deliveries the tank gauge saw</h2>
+      <span className="field-note">Last 14 days. The gauge measures the rise in the tank, so sales during the drop make it a little lower than the ticket.</span></div>
+    <div className="fuel-ledger__table-wrap"><table className="fuel-ledger__compare"><thead><tr>
+      <th scope="col">Day</th><th scope="col">Tank</th><th scope="col" className="num">Gauge</th><th scope="col" className="num">Entered</th><th scope="col" className="num">Difference</th></tr></thead>
+      <tbody>{rows.map((d) => {
+        const gauge = d.gallons === null ? null : Math.round(d.gallons), entered = d.entered === null ? null : Math.round(d.entered);
+        const diff = gauge !== null && entered !== null ? entered - gauge : null;
+        const check = d.product !== null && (entered === null || (diff !== null && Math.abs(diff) > Math.max(50, Math.abs(gauge ?? 0) * 0.03)));
+        return <tr key={d.id} className={check ? "is-check" : undefined}>
+          <td>{shortDate(d.business_date)} {new Date(d.started_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</td>
+          <td>{GRADE_NAME(d.product, d.tank)}</td>
+          <td className="num">{gauge === null ? "—" : gallons(gauge)}</td>
+          <td className="num">{entered === null ? (d.product === null ? "Set the tank's grade" : "Not entered") : gallons(entered)}</td>
+          <td className="num">{diff === null ? "—" : `${diff > 0 ? "+" : ""}${gallons(diff)}`}{check ? " · check" : ""}</td>
+        </tr>;
+      })}</tbody></table></div>
   </section>;
 }
 

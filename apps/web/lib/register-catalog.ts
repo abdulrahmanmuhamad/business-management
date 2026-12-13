@@ -132,7 +132,7 @@ export type SettingsCheck =
  * Check typed values against a collector's fields. Passwords left empty keep the saved one (savedSecretNames).
  * Unknown keys are refused.
  */
-export function checkSettings(collector: CollectorDef, values: Readonly<Record<string, unknown>>, savedSecretNames: readonly string[] = []): SettingsCheck {
+export function checkSettings(collector: { readonly fields: readonly FieldDef[] }, values: Readonly<Record<string, unknown>>, savedSecretNames: readonly string[] = []): SettingsCheck {
   const settings: Record<string, string | number> = {}, secrets: Record<string, string> = {}, bad: string[] = [];
   const known = new Set(collector.fields.map((f) => f.key));
   for (const key of Object.keys(values)) if (!known.has(key)) bad.push(key);
@@ -161,6 +161,6 @@ export function checkSettings(collector: CollectorDef, values: Readonly<Record<s
 }
 
 /** The defaults to fill a new form with. */
-export function defaultValues(collector: CollectorDef): Record<string, string> {
+export function defaultValues(collector: { readonly fields: readonly FieldDef[] }): Record<string, string> {
   return Object.fromEntries(collector.fields.map((f) => [f.key, f.default ?? ""]));
 }

@@ -95,6 +95,8 @@ export function SettingsClient({ locationId, canConfigureOperations, canExportCu
     ...(gas ? [['How we earn from gas', 'Buy and sell, or commission per gallon', `/settings/fuel?location=${locationId}`] as const] : []),
     // Owner, 6 Dec 2026: the store's register sends its sales live (Settings → Register connection).
     ['Register connection', 'Live sales from the register through a store computer', `/settings/register?location=${locationId}`],
+    // Owner, 12 Dec 2026: the station's tank gauge (live levels, deliveries and alarms on the Fuel page).
+    ...(gas ? [['Tank gauge', 'Live tank levels, deliveries and alarms from the tank gauge', `/settings/tank-gauge?location=${locationId}`] as const] : []),
     // Owner, 21 Nov 2026: the Intuit app keys for the accountant's QuickBooks Online companies.
     ['QuickBooks', 'Your accountant sends closed months to QuickBooks', '/settings/quickbooks'],
     ...(canExportCustomer ? [['Customer data export', 'Complete business history and private original files', '/settings/customer-export'] as const] : [])

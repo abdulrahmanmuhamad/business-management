@@ -13,6 +13,7 @@ import {
   parseDocumentBatch, readDocuments, registerSecret, sealRegisterSecrets, sha256Hex
 } from "./register";
 import { appOrigin } from "./quickbooks";
+import { pairTankGaugeComputer } from "./tank-gauge-routes";
 
 /** Live register connection routes (owner, 6 Dec 2026; migration 243). */
 
@@ -192,13 +193,20 @@ export async function connectorPairRoute(request: Request) {
   const code = normalizePairingCode(b.code), name = text(b.device_name, 80), version = text(b.agent_version, 30, /^[0-9A-Za-z.+-]+$/u), os = text(b.platform, 60);
   if (code === null || name === null || version === null || os === null) return deviceError("INVALID_REQUEST", 400, "The request could not be read.");
   const token = newDeviceToken();
+  const input = { codeHash: sha256Hex(code), tokenHash: sha256Hex(token), name, agentVersion: version, platform: os };
+  const refused = () => deviceError("CODE_NOT_ACCEPTED", 404, "That code is not valid. It may have expired or been used. Ask for a new one in Settings (Register connection or Tank gauge).");
   try {
-    const paired = await pairRegisterDevice(policyPool(), { codeHash: sha256Hex(code), tokenHash: sha256Hex(token), name, agentVersion: version, platform: os });
-    return json({ token, ...paired }, 201);
+    const paired = await pairRegisterDevice(policyPool(), input);
+    return json({ token, kind: "register", ...paired }, 201);
   } catch (e) {
-    return databaseErrorConstraint(e) === "register_pairing"
-      ? deviceError("CODE_NOT_ACCEPTED", 404, "That code is not valid. It may have expired or been used. Ask for a new one in Settings → Register connection.")
-      : deviceFailure(e);
+    if (databaseErrorConstraint(e) !== "register_pairing") return deviceFailure(e);
+  }
+  // Owner, 12 Dec 2026: the same program also reads tank gauges; their codes are kept apart (migration 265).
+  try {
+    const paired = await pairTankGaugeComputer(input);
+    return json({ token, kind: "tank_gauge", device_id: paired.device_id, connection_id: paired.connection_id, system: paired.gauge, location_name: paired.location_name }, 201);
+  } catch (e) {
+    return databaseErrorConstraint(e) === "tank_gauge_pairing" ? refused() : deviceFailure(e);
   }
 }
 

@@ -105,7 +105,7 @@ describe("pay for chosen dates across pay periods", () => {
       { period_start: periodB.from, period_end: periodB.through, amount_minor: "6000" }]);
     // The same request again (a retry) does not pay twice; the same key with other details is refused.
     expect(await payDates("50000", key, ownerSession, photo)).toEqual(receipt);
-    expect(await failure(payDates("50000", key))).toBe("BM409");
+    expect(await failure(payDates("50000", key))).toBe("operations_idempotency_conflict");
     expect((await allocations()).map((row) => [row.period_end, row.amount])).toEqual([[periodA.through, "40000"], [periodA.through, "44000"], [periodB.through, "6000"]]);
     const rows = (await readTeamPay(pool, { sessionId: ownerSession, locationId: location, mode: "current", from: thursday, through: thursday })).rows;
     expect(rows.find((row) => row.employee_location_id === worker)).toMatchObject({ period_start: periodA.from, paid_minor: "84000", due_minor: "0", status: "paid" });

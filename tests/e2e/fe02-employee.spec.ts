@@ -147,18 +147,22 @@ test('FE02 own Hours and private advance request complete through employee perso
     await page.goto(`/workforce?location=${loc}`); await page.getByRole('button', { name: 'I forgot to clock in or out' }).click(); const time = form(page, 'Enter your time');
     await expect(form(page, 'Manager Time Entry')).toHaveCount(0); await expect(form(page, 'Effective Hourly Rate')).toHaveCount(0);
     await expect(time.getByLabel('Work location').locator('option')).toHaveCount(2);
-    const assignments = await (await context.request.get('/api/v1/me/schedule', { headers })).json() as { items: { id: string; location_id: string; state: string }[] };
+    const assignments = await (await context.request.get('/api/v1/me/schedule', { headers })).json() as { items: { id: string; location_id: string; state: string; starts_at: string }[] };
     expect(assignments.items.some(item => item.state !== 'published')).toBe(true);
     await expect(time.getByLabel('Work location')).toHaveValue(employee.employeeLocationIds[0] ?? '');
     await time.getByLabel('Notes', { exact: true }).fill('Location switch keeps this synthetic draft');
     for (const index of [1, 0]) {
       await time.getByLabel('Work location').selectOption(employee.employeeLocationIds[index] ?? '');
-      const expected = assignments.items.filter(item => item.location_id === target.locations[index] && item.state === 'published').map(item => item.id).sort();
+      // Owner, 15 Dec 2026: only shifts that have started are listed (time cannot be entered for a shift still to come).
+      const expected = assignments.items.filter(item => item.location_id === target.locations[index] && item.state === 'published' && Date.parse(item.starts_at) <= Date.now()).map(item => item.id).sort();
       await expect.poll(() => time.getByLabel('Shift').locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value).filter(Boolean).sort())).toEqual(expected);
       await expect(time.getByLabel('Notes', { exact: true })).toHaveValue('Location switch keeps this synthetic draft');
     }
     const shift = assignments.items.find(item => item.location_id === loc && item.state === 'published'); if (!shift) throw Error('Missing own published shift');
-    await time.getByLabel('Work location').selectOption(employee.employeeLocationIds[0] ?? ''); await time.getByLabel('Shift').selectOption(shift.id);
+    await time.getByLabel('Work location').selectOption(employee.employeeLocationIds[0] ?? '');
+    // Today's shift is chosen without picking it, and Start is filled from it.
+    await expect(time.getByLabel('Shift')).toHaveValue(shift.id); await expect(time.getByLabel('Start', { exact: true })).not.toHaveValue('');
+    await time.getByLabel('Shift').selectOption(shift.id);
     const now = Math.floor(Date.now() / 60_000) * 60_000, start = new Date(now - 30 * 60_000).toISOString().slice(0, 16), end = new Date(now).toISOString().slice(0, 16);
     await time.getByLabel('Start', { exact: true }).fill(start); await time.getByLabel('End', { exact: true }).fill(end);
     await time.getByLabel('Break start (optional)').fill(new Date(now - 25 * 60_000).toISOString().slice(0, 16)); await time.getByLabel('Break end (optional)').fill(new Date(now - 20 * 60_000).toISOString().slice(0, 16));

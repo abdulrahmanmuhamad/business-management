@@ -32,6 +32,7 @@ import { WeeklyWorkforceComparison } from "./weekly-workforce-comparison";
 import { useSupportAuthority } from "../support-context";
 import { authorityLost } from '../use-authorized-read';
 import { loadAllCursorPages } from '../../lib/schedule-builder';
+import { localInputIn, shiftChoices, type ShiftChoices } from '../../lib/shift-choices';
 
 interface WorkforceClientProps { readonly initialDate?: string; readonly teamOnly?: boolean;
   readonly locationId: string;
@@ -71,6 +72,29 @@ function WorkList({ title, items, kind, onSelect }: { readonly title: string; re
 
 const selfCapabilities: WorkforceCapabilities = { canViewAssignments: false, canViewLocationRecords: false, canViewWeeklyManagement: false, canCreateManagerTime: false, canCreateManagerUnscheduled: false, canCorrectLocationRecords: false, canReviewUnscheduled: false, canCorrectUnscheduled: false, canManageEmployeeLocations: false, canManageRates: false, canManagePaydays: false, canDiscoverPeople: false, canDiscoverMemberships: false };
 
+
+/**
+ * One person's shifts, newest first, grouped by week, with today's shift chosen (owner, 15 Dec 2026). Choosing a shift
+ * fills Start and End with its times; they are then changed to what was really worked.
+ */
+function ShiftSelect({ label, choices, required, formKey, onShowEarlier, startError, endError }: {
+  readonly label: string; readonly choices: ShiftChoices; readonly required: boolean; readonly formKey: string; readonly onShowEarlier: () => void;
+  readonly startError?: string | undefined; readonly endError?: string | undefined;
+}) {
+  const [picked, setPicked] = useState('');
+  const ids = choices.groups.flatMap(group => group.items.map(item => item.id));
+  const value = ids.includes(picked) ? picked : choices.defaultId;
+  const shift = choices.groups.flatMap(group => group.items).find(item => item.id === value);
+  return <>
+    <Field label={label}><select name="shift_assignment_id" key={formKey} value={value} required={required} onChange={event => setPicked(event.target.value)}>
+      {choices.groups.map(group => <optgroup key={group.label} label={group.label}>{group.items.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</optgroup>)}
+    </select></Field>
+    {choices.hiddenEarlier > 0 && <button type="button" className="text-link" onClick={onShowEarlier}>Show {choices.hiddenEarlier} earlier {choices.hiddenEarlier === 1 ? 'shift' : 'shifts'}</button>}
+    <Field label="Start" error={startError}><input key={`start:${formKey}:${value}`} name="starts_at" type="datetime-local" defaultValue={shift ? localInputIn(shift.startsAt, shift.timezone) : undefined} /></Field>
+    <Field label="End" error={endError}><input key={`end:${formKey}:${value}`} name="ends_at" type="datetime-local" defaultValue={shift?.endsAt ? localInputIn(shift.endsAt, shift.timezone) : undefined} /></Field>
+  </>;
+}
+
 export function WorkforceClient({ locationId, locationName, timezone, capabilities: suppliedCapabilities, personal = false, teamOnly = false, initialDate = "" }: WorkforceClientProps) {
   const confirm = useConfirm();
   const router = useRouter();
@@ -94,6 +118,9 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   const tabbed = !personal;
   const on = (name: typeof tab) => !tabbed || tab === name;
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
+  const [ownShifts, setOwnShifts] = useState<readonly ApiRecord[]>([]);
+  const [managerEmployeeId, setManagerEmployeeId] = useState('');
+  const [showEarlierManager, setShowEarlierManager] = useState(false), [showEarlierOwn, setShowEarlierOwn] = useState(false);
   const [ownLocations, setOwnLocations] = useState<readonly ApiRecord[]>([]);
   const [ownTimeLocationSelection, setOwnTimeLocationSelection] = useState('');
   const [employeeSettingsSelection, setEmployeeSettingsSelection] = useState('');
@@ -128,7 +155,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   function deny(error: unknown) {
     if (!authorityLost(error)) return;
     setDenied(true);
-    listEpoch.current++; detailEpoch.current++; setAssignments([]); setOwnLocations([]); setOwnTimeLogs([]); setLocationTimeLogs([]); setEmployeeSettingsRecords([]); setOwnExceptions([]); setReviewExceptions([]); setSelected(null);
+    listEpoch.current++; detailEpoch.current++; setAssignments([]); setOwnShifts([]); setOwnLocations([]); setOwnTimeLogs([]); setLocationTimeLogs([]); setEmployeeSettingsRecords([]); setOwnExceptions([]); setReviewExceptions([]); setSelected(null);
   }
   // A refused save of the person's OWN time (times outside the shift, the 36-hour window passed) is shown on the form;
   // the page is cleared only when they are signed out. Management actions still clear on a refusal (lost authority).
@@ -144,17 +171,20 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     setStatus({ tone: "idle", message: "Loading workforce records..." });
     try {
       const empty: PageResult = { items: [], next_cursor: null };
-      const [assignmentPage, ownEmployeePage, ownLogPage, locationLogPage, ownExceptionPage, reviewPage, employeeSettingsPage] = await Promise.all([
-        personal ? loadAllCursorPages<ApiRecord>({ fetchPage: cursor => apiGet<PageResult>(`/api/v1/me/schedule?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`) }) : capabilities.canViewAssignments ? apiGet<PageResult>(`${endpoints.assignments}?limit=100`) : Promise.resolve(empty),
+      const [assignmentPage, ownEmployeePage, ownLogPage, locationLogPage, ownExceptionPage, reviewPage, employeeSettingsPage, ownSchedulePage] = await Promise.all([
+        personal ? loadAllCursorPages<ApiRecord>({ fetchPage: cursor => apiGet<PageResult>(`/api/v1/me/schedule?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`) }) : capabilities.canViewAssignments ? loadAllCursorPages<ApiRecord>({ fetchPage: cursor => apiGet<PageResult>(`${endpoints.assignments}?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`) }) : Promise.resolve(empty),
         apiGet<PageResult>("/api/v1/me/employee-locations?limit=100"),
         apiGet<PageResult>("/api/v1/me/time-logs?limit=25"),
         capabilities.canViewLocationRecords ? apiGet<PageResult>(`${endpoints.timeLogs}?limit=25`) : Promise.resolve(empty),
         apiGet<PageResult>("/api/v1/me/unscheduled-work?limit=25"),
         capabilities.canReviewUnscheduled ? loadAllCursorPages<ApiRecord>({ fetchPage: cursor => apiGet<PageResult>(`/api/v1/unscheduled-work?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`) }) : Promise.resolve(empty),
-        capabilities.canManageEmployeeLocations && capabilities.canDiscoverPeople ? loadAllCursorPages<ApiRecord>({ fetchPage: cursor => apiGet<PageResult>(`${endpoints.employeeLocations}?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`) }) : Promise.resolve(empty)
+        capabilities.canManageEmployeeLocations && capabilities.canDiscoverPeople ? loadAllCursorPages<ApiRecord>({ fetchPage: cursor => apiGet<PageResult>(`${endpoints.employeeLocations}?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`) }) : Promise.resolve(empty),
+        // A manager's own time is logged against their own shifts (owner, 15 Dec 2026).
+        personal ? Promise.resolve(empty) : loadAllCursorPages<ApiRecord>({ fetchPage: cursor => apiGet<PageResult>(`/api/v1/me/schedule?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`) }).catch(() => empty)
       ]);
       if (g !== listEpoch.current) return;
       setAssignments(assignmentPage.items ?? []);
+      setOwnShifts(ownSchedulePage.items ?? []);
       setOwnLocations(ownEmployeePage.items ?? []);
       setOwnTimeLogs(ownLogPage.items ?? []);
       setLocationTimeLogs(locationLogPage.items ?? []);
@@ -344,18 +374,24 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   const employeeOptions = employeeLocations.length > 0 ? employeeLocations : ownLocations;
   const ownTimeLocation = ownLocations.find(item => String(item.id) === ownTimeLocationSelection)
     ?? ownLocations.find(item => item.location_id === locationId) ?? ownLocations[0];
-  const ownTimeAssignments = personal ? assignments.filter(item => ownTimeLocation !== undefined &&
-    item.state === 'published' && item.location_id === ownTimeLocation.location_id) : assignments;
+  const ownTimeAssignments = (personal ? assignments : ownShifts).filter(item => ownTimeLocation !== undefined &&
+    item.state === 'published' && item.location_id === ownTimeLocation.location_id);
+  // Owner, 15 Dec 2026: the shift lists show one person's started shifts, newest first, today's chosen.
+  const ownZone = String(ownTimeLocation?.timezone ?? '') || timezone;
+  const ownChoices = shiftChoices(ownTimeAssignments, { membershipId: '*', locationId: null },
+    { timezone: ownZone, showEarlier: showEarlierOwn });
+  const managerEmployee = employeeLocations.find(item => String(item.id) === managerEmployeeId) ?? employeeLocations[0];
+  const managerChoices = shiftChoices(assignments, { membershipId: managerEmployee === undefined ? null : String(managerEmployee.membership_id ?? managerEmployee.subject_membership_id ?? ''), locationId },
+    { timezone, showEarlier: showEarlierManager });
 
   const ownTimeForm = (
         <KeptForm kind="hours.own-time" locationId={locationId} label="Time entry" className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "own")}>
           <h2>{personal ? 'Enter your time' : 'Own Time Log'}</h2>
           {personal && <p className="field-note">Choose your shift, then enter when you started and finished and any break.</p>}
           <Field label="Work location"><select name="employee_location_id" value={personal ? String(ownTimeLocation?.id ?? '') : undefined} onChange={event => { if (personal) setOwnTimeLocationSelection(event.target.value); }}>{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
-          <Field label={personal ? 'Shift' : 'Shift assignment'}><select name="shift_assignment_id" key={personal ? String(ownTimeLocation?.id ?? '') : 'management-own-time'} required={personal}>{ownTimeAssignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{personal ? `${String(item.location_label ?? ownTimeLocation?.location_name ?? 'Authorized location')} · ${new Date(String(item.starts_at)).toLocaleString('en-US', { timeZone: String(item.timezone ?? timezone) })} · ${String(item.timezone ?? timezone)}` : `${valueOf(item, "local_date")} ${displayDateTime(item.starts_at)}`}</option>)}</select></Field>
-          {personal && ownTimeAssignments.length === 0 && <p className="field-note">You have no shift to log right now. For time outside your shifts, use Ask for extra time.</p>}
-          <Field label="Start" error={timeErrors["time-own"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
-          <Field label="End" error={timeErrors["time-own"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
+          <ShiftSelect label={personal ? 'Shift' : 'Shift assignment'} choices={ownChoices} required={personal} formKey={personal ? String(ownTimeLocation?.id ?? '') : 'management-own-time'}
+            onShowEarlier={() => setShowEarlierOwn(true)} startError={timeErrors["time-own"]?.starts_at} endError={timeErrors["time-own"]?.ends_at} />
+          {personal && ownChoices.total === 0 && <p className="field-note">You have no shift to log right now. For time outside your shifts, use Ask for extra time.</p>}
           <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["time-own"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["time-own"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label="Notes"><textarea name="notes" rows={3} /></Field>
           <button className="module-button" disabled={busy || personal && ownTimeAssignments.length === 0} type="submit">{personal ? 'Save my time' : 'Submit Own Time'}</button>
@@ -365,10 +401,10 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         <KeptForm kind="hours.manager-time" locationId={locationId} label="Manager time entry" id="manager-time-entry" className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "location")}>
           <h2>Manager Time Entry</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
-          <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item, "payroll_state")}</option>)}</select></Field>
-          <Field label="Shift assignment"><select name="shift_assignment_id">{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "local_date")} {displayDateTime(item.starts_at)}</option>)}</select></Field>
-          <Field label="Start" error={timeErrors["time-location"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
-          <Field label="End" error={timeErrors["time-location"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
+          <Field label="Employee"><select name="employee_location_id" value={String(managerEmployee?.id ?? '')} onChange={event => { setManagerEmployeeId(event.target.value); setShowEarlierManager(false); }}>{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item, "payroll_state")}</option>)}</select></Field>
+          <ShiftSelect label="Shift" choices={managerChoices} required formKey={`manager:${String(managerEmployee?.id ?? '')}`} onShowEarlier={() => setShowEarlierManager(true)}
+            startError={timeErrors["time-location"]?.starts_at} endError={timeErrors["time-location"]?.ends_at} />
+          {managerEmployee !== undefined && managerChoices.total === 0 && <p className="field-note">{valueOf(managerEmployee, "label") || "This person"} has no shift that has started at this location. For time outside a shift, use unscheduled work.</p>}
           <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["time-location"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["time-location"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label="Notes"><textarea name="notes" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">Submit Selected Employee Time</button>

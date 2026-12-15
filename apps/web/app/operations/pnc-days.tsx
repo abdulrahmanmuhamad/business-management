@@ -3,6 +3,7 @@
 import { KeptNotice, useKeptForm, usePendingFinalization, finalizationUnconfirmed } from "../form-session";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { preparePhotoForUpload } from "../photo-upload";
+import { cameraLabelClick } from "../in-page-camera";
 import { SmallPhoto } from "../small-photo";
 import { apiGet, apiSend, intentFor, ApiRequestError, idempotencyKey, sha256Hex, type ApiRecord } from "../module-client-utils";
 import { csvPlain, csvText } from "../../lib/csv-text";
@@ -382,7 +383,9 @@ function PncUpload({ base, manage, today, cutoff, timezone, onClose, onDone, onT
   async function pick(event: ChangeEvent<HTMLInputElement>) {
     const chosen = event.target.files?.[0];
     event.target.value = "";
-    if (!chosen) return;
+    if (chosen) await loadPhoto(chosen);
+  }
+  async function loadPhoto(chosen: File) {
     setResult(null); setFailure(null); setSlow(false);
     // Owner, 18 Nov 2026: the preview and the upload use the same prepared copy, never the full camera original
     // (a 50 MP photo shown on screen took about 200 MB of phone memory).
@@ -443,7 +446,7 @@ function PncUpload({ base, manage, today, cutoff, timezone, onClose, onDone, onT
       {/* eslint-disable-next-line @next/next/no-img-element -- a local preview of the picked photo */}
       {preview && <img className="pnc-upload__preview" src={preview} alt="The receipt photo you picked" />}
       <div className="pnc-upload__pick">
-        <label className="module-button module-button--secondary entry-photo__pick">{file ? "Retake photo" : "Take photo"}
+        <label className="module-button module-button--secondary entry-photo__pick" onClick={(event) => cameraLabelClick(event, (taken) => void loadPhoto(taken), { maxSide: 3200, quality: 0.92, title: "PNC receipt" })}>{file ? "Retake photo" : "Take photo"}
           <input className="entry-photo__input" type="file" accept="image/jpeg,image/png" capture="environment" aria-label="PNC receipt: take photo" onChange={(event) => void pick(event)} disabled={step !== null} /></label>
         <label className="module-button module-button--secondary entry-photo__pick">Choose from gallery
           <input className="entry-photo__input" type="file" accept="image/jpeg,image/png" aria-label="PNC receipt photo" onChange={(event) => void pick(event)} disabled={step !== null} /></label>

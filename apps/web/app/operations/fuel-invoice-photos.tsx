@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { preparePhotoForUpload } from "../photo-upload";
+import { cameraLabelClick } from "../in-page-camera";
 import { ApiRequestError, apiGet, apiSend, idempotencyKey, sha256Hex, uploadEvidenceContent, type ApiRecord } from "../module-client-utils";
 
 /** One invoice photo on its way: uploaded as soon as it is chosen, then checked by the server before it can be attached. */
@@ -105,7 +106,7 @@ export function InvoicePhotoPicker({ label, required, photos, onAdd, onRemove, n
   readonly compact?: boolean;
   /** What the photo is of, for the buttons' accessible names ("Invoice: take photo"). */
   readonly name?: string; readonly hint?: string;
-  readonly onAdd: (files: FileList | null) => void; readonly onRemove: (key: string) => void;
+  readonly onAdd: (files: FileList | readonly File[] | null) => void; readonly onRemove: (key: string) => void;
 }) {
   const cameraId = useId(), filesId = useId(), headingId = useId();
   const camera = useRef<HTMLInputElement>(null), files = useRef<HTMLInputElement>(null);
@@ -125,7 +126,7 @@ export function InvoicePhotoPicker({ label, required, photos, onAdd, onRemove, n
         </button>
       </div>)}
       <div className="fuel-invoice__actions">
-        <label htmlFor={cameraId} className="module-button module-button--secondary entry-photo__pick">Take photo</label>
+        <label htmlFor={cameraId} className="module-button module-button--secondary entry-photo__pick" onClick={(event) => cameraLabelClick(event, (file) => onAdd([file]), { title: name })}>Take photo</label>
         <input ref={camera} id={cameraId} className="entry-photo__input" type="file" accept="image/*" capture="environment" aria-label={`${name}: take photo`} onChange={picked} />
         <label htmlFor={filesId} className="module-button module-button--secondary entry-photo__pick">Choose photos</label>
         <input ref={files} id={filesId} className="entry-photo__input" type="file" accept="image/*,application/pdf" multiple aria-label={`${name}: choose photos`} onChange={picked} />

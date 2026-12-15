@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("2ca40088d33de109f935985c625b62f0e3fe7fbe41c30a2b95f713a6aa9b05fd");
+      .toBe("a87c91e5908cadd8c5676c70fd77acae9f85feda8faafa1011247e83609d4af4");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -243,6 +243,41 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(createHash('sha256').update(fillParentBytes).digest('hex')).toBe('7d619961dd8fd5a03e028e3bb0aba09de50628754d7c2c7ffbb66c7097d71d2e');
     expect(fillDelta.parent_file_sha256).toBe('7d619961dd8fd5a03e028e3bb0aba09de50628754d7c2c7ffbb66c7097d71d2e');
     const fillParent=JSON.parse(fillParentBytes.toString('utf8')) as CommercialDocument;
+    // Pay for chosen dates (owner, 15 Dec 2026; migration 267) layers on that: two operations (quote and pay), three
+    // schemas, and the person's pay answering the schedule in force and a waiting schedule change.
+    const payDatesDeltaBytes=readFileSync('docs/m0/contracts/pay-for-dates-contract-delta.json');
+    expect(createHash('sha256').update(payDatesDeltaBytes).digest('hex')).toBe('aa6feec5c274a931c2db68a3333dc2ffa267f167fa607ad4991de8c005ca1644');
+    const payDatesDelta=JSON.parse(payDatesDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;
+      changed_operations:Record<string,{before:string;after:string}>;new_schemas:Record<string,string>;changed_schemas:Record<string,{before:string;after:string}>};
+    const payDatesParentBytes=execFileSync('git',['show',payDatesDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(payDatesParentBytes).digest('hex')).toBe('2ca40088d33de109f935985c625b62f0e3fe7fbe41c30a2b95f713a6aa9b05fd');
+    expect(payDatesDelta.parent_file_sha256).toBe('2ca40088d33de109f935985c625b62f0e3fe7fbe41c30a2b95f713a6aa9b05fd');
+    const payDatesParent=JSON.parse(payDatesParentBytes.toString('utf8')) as CommercialDocument;
+    function restorePayDatesBaseline(current:CommercialDocument):void{
+      expect(Object.keys(payDatesDelta.new_operations).sort()).toEqual(["get /pay/range","post /pay/range"]);
+      for(const[key,hash]of Object.entries(payDatesDelta.new_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(payDatesParent.paths[path]?.[method],key).toBeUndefined();
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing pay for dates operation');
+        expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(item,method);
+        if(Object.keys(item).length===0)Reflect.deleteProperty(current.paths,path);
+      }
+      expect(payDatesDelta.changed_operations).toEqual({});
+      expect(Object.keys(payDatesDelta.new_schemas).sort()).toEqual(["CodePayRangePart","CodePayRangeQuote","CodePayRangeReceipt"]);
+      for(const[name,hash]of Object.entries(payDatesDelta.new_schemas)){
+        expect(payDatesParent.components.schemas[name],name).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(Object.keys(payDatesDelta.changed_schemas).sort()).toEqual(["CodePayPerson"]);
+      for(const[name,patch]of Object.entries(payDatesDelta.changed_schemas)){
+        expect(operationHash(payDatesParent.components.schemas[name]),name).toBe(patch.before);expect(operationHash(current.components.schemas[name]),name).toBe(patch.after);
+        type Props={properties:Record<string,unknown>};
+        const before=payDatesParent.components.schemas[name] as Props,after=current.components.schemas[name] as Props;
+        expect(Object.keys(after.properties).filter(key=>!(key in before.properties)).sort()).toEqual(["schedule_change","schedule_now"]);
+        current.components.schemas[name]=structuredClone(payDatesParent.components.schemas[name]);
+      }
+      expect(current).toEqual(payDatesParent);
+    }
     function restoreTankFillBaseline(current:CommercialDocument):void{
       expect(Object.keys(fillDelta.new_operations).sort()).toEqual(["get /locations/{locationId}/tank-compliance","put /locations/{locationId}/tank-gauge/{connectionId}/fill"]);
       for(const[key,hash]of Object.entries(fillDelta.new_operations)){
@@ -318,6 +353,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restorePayDatesBaseline(current);
       restoreTankFillBaseline(current);
       restoreTankBaseline(current);
       expect(Object.keys(smsDelta.sms_operations).sort()).toEqual(["get /locations/{locationId}/licenses/{licenseId}/sms", "get /me/license-sms", "patch /me/license-sms", "post /me/license-sms/confirm", "post /me/license-sms/request", "post /webhooks/telnyx", "post /webhooks/telnyx/verification", "put /locations/{locationId}/licenses/{licenseId}/sms"]);

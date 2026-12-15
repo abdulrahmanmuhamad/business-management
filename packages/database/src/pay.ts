@@ -54,6 +54,23 @@ export interface PayPerson {
   readonly advances: readonly PayAdvance[] | null;
   readonly rates: readonly { readonly rate: string; readonly effective_from: string }[] | null;
   readonly own_schedule: { readonly frequency: PayFrequency; readonly pay_weekday: number | null; readonly anchor: string | null } | null;
+  /** The schedule in force today (migration 267); missing in older answers. */
+  readonly schedule_now?: { readonly frequency: PayFrequency; readonly pay_weekday: number | null; readonly anchor: string | null } | null;
+  /** A saved schedule change still waiting to start, and the day it starts (migration 267). */
+  readonly schedule_change?: { readonly starts: string; readonly frequency: PayFrequency | null; readonly pay_weekday: number | null; readonly anchor: string | null } | null;
+}
+/** One pay period's share of chosen dates (migration 267). Earlier payments count against the period's earliest days first. */
+export interface PayRangePart {
+  readonly period_start: string; readonly period_end: string; readonly from: string; readonly through: string; readonly paid_seconds: string;
+  readonly earned_minor: string; readonly already_paid_minor: string; readonly due_minor: string; readonly period_due_minor: string; readonly rate_missing: boolean;
+}
+export interface PayRangeQuote {
+  readonly employee_location_id: string; readonly from: string; readonly through: string; readonly can_pay: boolean; readonly parts: readonly PayRangePart[];
+  readonly earned_minor: string; readonly already_paid_minor: string; readonly due_minor: string; readonly rate_missing: boolean;
+}
+export interface PayRangeReceipt {
+  readonly status: "paid"; readonly from: string; readonly through: string; readonly amount_minor: string;
+  readonly parts: readonly { readonly period_start: string; readonly period_end: string; readonly amount_minor: string }[];
 }
 export interface PaySettings {
   readonly location_id: string; readonly overtime_enabled: boolean; readonly overtime_after_hours: string; readonly overtime_multiplier: string;
@@ -83,6 +100,15 @@ export const readTeamPay = (pool: DatabasePool, input: { readonly sessionId: str
   one<PayTeam>(pool, "SELECT bm.pay_team($1,$2,$3,$4::date,$5::date) AS result", [input.sessionId, input.locationId, input.mode, input.from, input.through]);
 export const readPayPerson = (pool: DatabasePool, input: { readonly sessionId: string; readonly employeeLocationId: string; readonly from: string; readonly through: string }) =>
   one<PayPerson>(pool, "SELECT bm.pay_person($1,$2,$3::date,$4::date) AS result", [input.sessionId, input.employeeLocationId, input.from, input.through]);
+/** What is due for chosen dates, split by pay period (migration 267). */
+export const readPayRangeQuote = (pool: DatabasePool, input: { readonly sessionId: string; readonly employeeLocationId: string; readonly from: string; readonly through: string }) =>
+  one<PayRangeQuote>(pool, "SELECT bm.pay_range_quote($1,$2,$3::date,$4::date) AS result", [input.sessionId, input.employeeLocationId, input.from, input.through]);
+/** Pay for chosen dates: one payout split over the pay periods, earliest first (migration 267). */
+export const recordPayRange = (pool: DatabasePool, input: {
+  readonly sessionId: string; readonly employeeLocationId: string; readonly from: string; readonly through: string; readonly amountMinor: string;
+  readonly method: "Cash" | "Check"; readonly checkNumber: string | null; readonly evidenceIds: readonly string[]; readonly key: string;
+}) => one<PayRangeReceipt>(pool, "SELECT bm.pay_record_range($1,$2,$3::date,$4::date,$5::bigint,$6,$7,$8::uuid[],$9) AS result",
+  [input.sessionId, input.employeeLocationId, input.from, input.through, input.amountMinor, input.method, input.checkNumber, input.evidenceIds, input.key]);
 export const recordPay = (pool: DatabasePool, input: {
   readonly sessionId: string; readonly employeeLocationId: string; readonly from: string; readonly through: string; readonly amountMinor: string;
   readonly method: "Cash" | "Check" | null; readonly checkNumber: string | null; readonly evidenceIds: readonly string[];

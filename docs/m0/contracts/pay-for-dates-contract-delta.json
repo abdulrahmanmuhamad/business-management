@@ -1,0 +1,20 @@
+{
+  "parent_blob": "8d2b5185a853a86d60c6a48ccc097e3c6cebf678:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "2ca40088d33de109f935985c625b62f0e3fe7fbe41c30a2b95f713a6aa9b05fd",
+  "new_operations": {
+    "get /pay/range": "d44c21bec073e6b007e6ba4d8e6560c0bbd5a886815ff4a57a7aa9f70a756cb3",
+    "post /pay/range": "d3b01dc2341ff83e8c7d0f8aa168b54f1c6dc9eb45e5c5dad212e8a673678946"
+  },
+  "changed_operations": {},
+  "new_schemas": {
+    "CodePayRangePart": "01564608af8dec9a9e9d4d34f52757b26d7f1947078c18e9447fd78956dd5099",
+    "CodePayRangeQuote": "f41c9d256b4d7d15a949ba1e23a7ea9c481439054d830dd9fc3a02aaf2e0a235",
+    "CodePayRangeReceipt": "131c35c015eaf483ad7750b79d5507b6510c4019e3a8253712d68702f5c14089"
+  },
+  "changed_schemas": {
+    "CodePayPerson": {
+      "before": "4dd6f89ba5d8fa1701330b43b908168dd398438aa57bdbc5b6a4525db3282d0e",
+      "after": "94f9ad7ba18449d01c852a790c8e3c2e6bbb5e5d64d8bd375848981ecb834a36"
+    }
+  }
+}

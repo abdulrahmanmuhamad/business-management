@@ -1,7 +1,7 @@
 import { payClosedMonthMessage } from "./month-closed";
 import {
   databaseErrorCode, databaseErrorConstraint, decideAdvance, readMyPay, readPayAdvances, readPayPerson, readPaySettings, readTeamPay,
-  readPayPeriodsForOperations, recordAdvancePaidBack, recordPay, recordPayFromOperations, savePaySettings, setPayRate, setPaySchedule, type PayFrequency, type PayMode
+  readPayPeriodsForOperations, readPayRangeQuote, recordAdvancePaidBack, recordPay, recordPayFromOperations, recordPayRange, savePaySettings, setPayRate, setPaySchedule, type PayFrequency, type PayMode
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
 import { idempotencyKey, requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
@@ -46,6 +46,7 @@ function refused(value: unknown): Response {
   if (constraint === "pay_closed_month_effect") return error("STATE_CONFLICT", 409, payClosedMonthMessage(detail ?? "a closed month"));
   if (constraint === "pay_not_a_period") return error("INVALID_FIELDS", 422, "That is not one of this person's pay periods. Reload and pick the period again.", { from: "Not one of this person's pay periods.", period_date: "Not one of this person's pay periods." });
   if (constraint === "pay_period_overlaps_paid") return error("STATE_CONFLICT", 409, "Part of this period was already paid under the old pay schedule. Ask the owner.");
+  if (constraint === "pay_needs_rate") return error("STATE_CONFLICT", 409, "A day in these dates has no hourly rate. Set the rate first.");
   if (constraint === "pay_needs_schedule") return error("STATE_CONFLICT", 409, "This person has no pay schedule yet. Ask the owner to set one in Team Pay.");
   if (constraint === "pay_settings_version_conflict") return error("STATE_CONFLICT", 409, "Someone else changed these settings. Reload and try again.");
   if (code === "BM403" || code === "42501") return error("FORBIDDEN", 403, "You can't do this here. Ask the owner.");
@@ -109,6 +110,34 @@ export async function payRecordPOST(request: Request) {
     return success(await recordPay(policyPool(), { sessionId: ctx.sessionId, employeeLocationId: input.employee_location_id as string, from: input.from as string, through: input.through as string,
       amountMinor: input.amount_minor as string, method: input.method as "Cash" | "Check" | null, checkNumber: input.check_number as string | null,
       evidenceIds: input.evidence_ids as string[], advanceId: input.advance_id as string | null, advanceMinor: input.advance_minor as string | null, key }), 201);
+  } catch (e) { return refused(e); }
+}
+
+/** GET /api/v1/pay/range?employee_location=&from=&through= — what is due for chosen dates, by pay period (migration 267). */
+export async function payRangeGET(request: Request) {
+  const ctx = await context(request, false); if (ctx instanceof Response) return ctx;
+  const query = new URL(request.url).searchParams, rel = query.get("employee_location"), from = query.get("from"), through = query.get("through");
+  if (!isId(rel) || !isDate(from) || !isDate(through) || from > through || !only(query, ["employee_location", "from", "through"])) return invalid();
+  try { return success(await readPayRangeQuote(policyPool(), { sessionId: ctx.sessionId, employeeLocationId: rel, from, through })); }
+  catch (e) { return refused(e); }
+}
+
+/** POST /api/v1/pay/range (idempotency-key) { employee_location_id, from, through, amount_minor, method, check_number, evidence_ids } (migration 267) */
+export async function payRangePOST(request: Request) {
+  const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
+  const key = idempotencyKey(request), input = await body(request);
+  if (key === null || input === null || !keys(input, "amount_minor,check_number,employee_location_id,evidence_ids,from,method,through") ||
+      !isId(input.employee_location_id)) return invalid();
+  const problems = invalidFields(fieldProblems(input, { from: PAY_DATE, through: PAY_DATE, check_number: CHECK_NUMBER,
+    amount_minor: [(v) => minor(v) && v !== "0", "Enter an amount above $0.00."],
+    evidence_ids: [(v) => Array.isArray(v) && v.length >= 1 && v.length <= 5 && v.every(isId), "Add the photo of the signed slip or the check."],
+    method: [(v) => v === "Cash" || v === "Check", "Choose Cash or Check."] }));
+  if (problems !== null) return problems;
+  if ((input.from as string) > (input.through as string)) return invalidFields({ through: "The end date is before the start date." }) ?? invalid();
+  try {
+    return success(await recordPayRange(policyPool(), { sessionId: ctx.sessionId, employeeLocationId: input.employee_location_id as string,
+      from: input.from as string, through: input.through as string, amountMinor: input.amount_minor as string, method: input.method as "Cash" | "Check",
+      checkNumber: input.check_number as string | null, evidenceIds: input.evidence_ids as string[], key }), 201);
   } catch (e) { return refused(e); }
 }
 

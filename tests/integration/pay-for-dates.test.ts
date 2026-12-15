@@ -50,10 +50,17 @@ async function evidence(): Promise<string> {
   return id;
 }
 const failure = async (work: Promise<unknown>) => { try { await work; } catch (e) { return databaseErrorConstraint(e) ?? (e as { code?: string }).code; } return undefined; };
-const allocations = async () => (await inspect.query<{ period_end: string; amount: string }>(
-  `SELECT p.period_end::text, a.amount_minor_units::text AS amount FROM bm.payroll_payment_allocations a
-     JOIN bm.employee_location_paydays p ON p.tenant_id = a.tenant_id AND p.id = a.pay_period_id
-    WHERE a.tenant_id = $1 AND a.employee_location_assignment_id = $2 AND a.status = 'active' ORDER BY a.recorded_at, p.period_end`, [tenant, worker])).rows;
+// Payroll tables force row security: read them as the executor with the tenant set, as the other pay tests do.
+async function allocations() {
+  const c = await inspect.connect();
+  try {
+    await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor"); await c.query("SELECT set_config('app.tenant_id', $1, true)", [tenant]);
+    return (await c.query<{ period_end: string; amount: string }>(
+      `SELECT p.period_end::text, a.amount_minor_units::text AS amount FROM bm.payroll_payment_allocations a
+         JOIN bm.employee_location_paydays p ON p.tenant_id = a.tenant_id AND p.id = a.pay_period_id
+        WHERE a.tenant_id = $1 AND a.employee_location_assignment_id = $2 AND a.status = 'active' ORDER BY a.recorded_at, p.period_end`, [tenant, worker])).rows;
+  } finally { await c.query("ROLLBACK"); c.release(); }
+}
 const payDates = async (amount: string, key = randomUUID(), sessionId = ownerSession, photo?: string) => recordPayRange(pool, { sessionId, employeeLocationId: worker,
   from: range.from, through: range.through, amountMinor: amount, method: "Cash", checkNumber: null, evidenceIds: [photo ?? await evidence()], key });
 

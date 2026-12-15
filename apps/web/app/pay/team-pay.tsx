@@ -209,7 +209,6 @@ function SetupForm({ row, detail, onSaved }: { readonly row: PayRow; readonly de
     event.preventDefault();
     const form = new FormData(event.currentTarget), rate = String(form.get("rate") ?? "").trim(), from = String(form.get("from") ?? "");
     setBusy(true); setProblem(null);
-    const said: string[] = [];
     try {
       const currentRate = acknowledgedRate.current ?? detail.rates?.[0];
       const rateChanged = rate !== "" && (currentRate?.rate === undefined || Number(rate) !== Number(currentRate.rate));
@@ -219,13 +218,12 @@ function SetupForm({ row, detail, onSaved }: { readonly row: PayRow; readonly de
         if (from === "") throw new Error("Pick the day the new rate starts.");
         await apiSend("/api/v1/pay/rate", "POST", { employee_location_id: row.employee_location_id, hourly_rate: rate, effective_from: from }, idempotencyKey("pay-rate"));
         acknowledgedRate.current = { rate, effective_from: from };
-        said.push(`Rate ${rateText(rate)} from ${shortDate(from)} saved.`);
       }
       const weekday = Number(form.get("weekday") ?? 0) || null, anchor = String(form.get("anchor") ?? "") || null;
       await apiSend("/api/v1/pay/schedule", "POST", { employee_location_ids: [row.employee_location_id], frequency: own ? frequency : null,
         pay_weekday: own && (frequency === "weekly" || frequency === "biweekly") ? weekday : null, anchor: own && frequency === "biweekly" ? anchor : null }, idempotencyKey("pay-schedule"));
       kept.saved();
-      toast.success(said.length > 0 ? `${said.join(" ")} Pay setup saved for ${row.name}.` : `Pay setup saved for ${row.name}.`);
+      toast.success(`Pay setup saved for ${row.name}.`);
       onSaved();
     } catch (error) { setProblem(`${acknowledgedRate.current ? "Hourly rate saved. " : ""}${problemText(error, "The pay schedule was not saved.")}`); }
     finally { setBusy(false); }

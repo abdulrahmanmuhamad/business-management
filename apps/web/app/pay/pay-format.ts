@@ -46,6 +46,15 @@ export function localToday(now = Date.now()): string {
   const date = new Date(now);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
+/** Today's date (YYYY-MM-DD) at a location, in its own time zone; this device's date if the zone is unknown. */
+export function todayIn(timezone: string | null | undefined, now = Date.now()): string {
+  if (!timezone) return localToday(now);
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(now));
+    const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+    return `${pick("year")}-${pick("month")}-${pick("day")}`;
+  } catch { return localToday(now); }
+}
 export function addDays(date: string, days: number): string {
   const value = new Date(`${date}T12:00:00Z`); value.setUTCDate(value.getUTCDate() + days); return value.toISOString().slice(0, 10);
 }
@@ -54,3 +63,8 @@ export function mondayOfDate(date: string): string {
 }
 export const statusText: Record<string, string> = { needs_rate: "Needs rate", needs_schedule: "Needs pay schedule", nothing: "No hours", not_paid: "Not paid", part_paid: "Part paid", paid: "Paid" };
 export const statusTone: Record<string, string> = { needs_rate: "warn", needs_schedule: "warn", nothing: "quiet", not_paid: "quiet", part_paid: "warn", paid: "ok" };
+/** Split an amount over pay periods, earliest first, each up to what it has due (owner, 15 Dec 2026). Parts come earliest first. */
+export function splitEarliestFirst(parts: readonly { readonly due_minor: string }[], amount: bigint): bigint[] {
+  let left = amount;
+  return parts.map((part) => { const due = BigInt(part.due_minor), take = left < due ? left : due; left -= take; return take; });
+}

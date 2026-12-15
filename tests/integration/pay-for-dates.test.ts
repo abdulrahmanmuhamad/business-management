@@ -54,8 +54,8 @@ const allocations = async () => (await inspect.query<{ period_end: string; amoun
   `SELECT p.period_end::text, a.amount_minor_units::text AS amount FROM bm.payroll_payment_allocations a
      JOIN bm.employee_location_paydays p ON p.tenant_id = a.tenant_id AND p.id = a.pay_period_id
     WHERE a.tenant_id = $1 AND a.employee_location_assignment_id = $2 AND a.status = 'active' ORDER BY a.recorded_at, p.period_end`, [tenant, worker])).rows;
-const payDates = async (amount: string, key = randomUUID(), sessionId = ownerSession) => recordPayRange(pool, { sessionId, employeeLocationId: worker,
-  from: range.from, through: range.through, amountMinor: amount, method: "Cash", checkNumber: null, evidenceIds: [await evidence()], key });
+const payDates = async (amount: string, key = randomUUID(), sessionId = ownerSession, photo?: string) => recordPayRange(pool, { sessionId, employeeLocationId: worker,
+  from: range.from, through: range.through, amountMinor: amount, method: "Cash", checkNumber: null, evidenceIds: [photo ?? await evidence()], key });
 
 beforeAll(async () => {
   await createTenantFoundation(pool, { tenantId: tenant, legalEntityId: legalEntity, locationId: location, tenantName: "Synthetic pay for dates", legalEntityName: "Synthetic entity",
@@ -99,12 +99,13 @@ describe("pay for chosen dates across pay periods", () => {
   });
 
   it("one payout is split over the periods, earliest first, and each period's still due goes down", async () => {
-    const key = randomUUID();
-    const receipt = await payDates("50000", key);
+    const key = randomUUID(), photo = await evidence();
+    const receipt = await payDates("50000", key, ownerSession, photo);
     expect(receipt.parts).toEqual([{ period_start: periodA.from, period_end: periodA.through, amount_minor: "44000" },
       { period_start: periodB.from, period_end: periodB.through, amount_minor: "6000" }]);
-    // A retry does not pay twice.
-    await payDates("50000", key);
+    // The same request again (a retry) does not pay twice; the same key with other details is refused.
+    expect(await payDates("50000", key, ownerSession, photo)).toEqual(receipt);
+    expect(await failure(payDates("50000", key))).toBe("BM409");
     expect((await allocations()).map((row) => [row.period_end, row.amount])).toEqual([[periodA.through, "40000"], [periodA.through, "44000"], [periodB.through, "6000"]]);
     const rows = (await readTeamPay(pool, { sessionId: ownerSession, locationId: location, mode: "current", from: thursday, through: thursday })).rows;
     expect(rows.find((row) => row.employee_location_id === worker)).toMatchObject({ period_start: periodA.from, paid_minor: "84000", due_minor: "0", status: "paid" });

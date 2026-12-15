@@ -98796,6 +98796,655 @@
           }
         }
       }
+    },
+    "/pay/range": {
+      "get": {
+        "operationId": "getPayRange",
+        "summary": "GET /api/v1/pay/range?employee_location=&from=&through=",
+        "description": "GET /pay/range\n\nNeeds a signed-in session. The request must come from the app's own origin. Counts toward the business change rate limit.\n\nServed by `apps/web/app/api/v1/pay/range/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/pay/range/route.ts",
+        "x-bm-authority": [
+          "rate-limit",
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "employee_location",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "through",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodePayRangeQuote"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postPayRange",
+        "summary": "POST /api/v1/pay/range (idempotency-key) { employee_location_id, from, through, amount_minor, method, check_number, evidence_ids }",
+        "description": "POST /pay/range\n\nNeeds a signed-in session. The request must come from the app's own origin. Counts toward the business change rate limit.\n\nServed by `apps/web/app/api/v1/pay/range/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/pay/range/route.ts",
+        "x-bm-authority": [
+          "rate-limit",
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Unique per signed-in person and change; a repeat with the same key and body gets the first answer."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "amount_minor": {},
+                  "check_number": {},
+                  "employee_location_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "evidence_ids": {},
+                  "from": {},
+                  "method": {},
+                  "through": {}
+                },
+                "required": [
+                  "amount_minor",
+                  "check_number",
+                  "employee_location_id",
+                  "evidence_ids",
+                  "from",
+                  "method",
+                  "through"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodePayRangeReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -108248,6 +108897,84 @@
               "pay_weekday",
               "anchor"
             ]
+          },
+          "schedule_now": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "frequency": {
+                "type": "string",
+                "enum": [
+                  "biweekly",
+                  "monthly",
+                  "semimonthly",
+                  "weekly"
+                ]
+              },
+              "pay_weekday": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "anchor": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "frequency",
+              "pay_weekday",
+              "anchor"
+            ],
+            "description": "The schedule in force today (migration 267); missing in older answers."
+          },
+          "schedule_change": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "starts": {
+                "type": "string"
+              },
+              "frequency": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "biweekly",
+                  "monthly",
+                  "semimonthly",
+                  "weekly",
+                  null
+                ]
+              },
+              "pay_weekday": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "anchor": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "starts",
+              "frequency",
+              "pay_weekday",
+              "anchor"
+            ],
+            "description": "A saved schedule change still waiting to start, and the day it starts (migration 267)."
           }
         },
         "required": [
@@ -108262,6 +108989,149 @@
           "own_schedule"
         ],
         "x-bm-from-code": "packages/database/src/pay.ts#PayPerson"
+      },
+      "CodePayRangePart": {
+        "type": "object",
+        "properties": {
+          "period_start": {
+            "type": "string"
+          },
+          "period_end": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "through": {
+            "type": "string"
+          },
+          "paid_seconds": {
+            "type": "string"
+          },
+          "earned_minor": {
+            "type": "string"
+          },
+          "already_paid_minor": {
+            "type": "string"
+          },
+          "due_minor": {
+            "type": "string"
+          },
+          "period_due_minor": {
+            "type": "string"
+          },
+          "rate_missing": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "period_start",
+          "period_end",
+          "from",
+          "through",
+          "paid_seconds",
+          "earned_minor",
+          "already_paid_minor",
+          "due_minor",
+          "period_due_minor",
+          "rate_missing"
+        ],
+        "x-bm-from-code": "packages/database/src/pay.ts#PayRangePart"
+      },
+      "CodePayRangeQuote": {
+        "type": "object",
+        "properties": {
+          "employee_location_id": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "through": {
+            "type": "string"
+          },
+          "can_pay": {
+            "type": "boolean"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodePayRangePart"
+            }
+          },
+          "earned_minor": {
+            "type": "string"
+          },
+          "already_paid_minor": {
+            "type": "string"
+          },
+          "due_minor": {
+            "type": "string"
+          },
+          "rate_missing": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "employee_location_id",
+          "from",
+          "through",
+          "can_pay",
+          "parts",
+          "earned_minor",
+          "already_paid_minor",
+          "due_minor",
+          "rate_missing"
+        ],
+        "x-bm-from-code": "packages/database/src/pay.ts#PayRangeQuote"
+      },
+      "CodePayRangeReceipt": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "paid"
+          },
+          "from": {
+            "type": "string"
+          },
+          "through": {
+            "type": "string"
+          },
+          "amount_minor": {
+            "type": "string"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "period_start": {
+                  "type": "string"
+                },
+                "period_end": {
+                  "type": "string"
+                },
+                "amount_minor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "period_start",
+                "period_end",
+                "amount_minor"
+              ]
+            }
+          }
+        },
+        "required": [
+          "status",
+          "from",
+          "through",
+          "amount_minor",
+          "parts"
+        ],
+        "x-bm-from-code": "packages/database/src/pay.ts#PayRangeReceipt"
       },
       "CodePayRow": {
         "type": "object",

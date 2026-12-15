@@ -18,34 +18,34 @@ GRANT CREATE ON SCHEMA bm TO bm_queue_executor;
 -- The schedule in force on a date, from the history (migration 195), else the stored one.
 CREATE FUNCTION bm.pay_schedule_on(t uuid, rel uuid, d date) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE h record;
+DECLARE f text; w smallint; a date;
 BEGIN
-  SELECT x.frequency, x.pay_weekday, x.anchor_date AS anchor INTO h FROM bm.pay_schedule_history x
+  SELECT x.frequency, x.pay_weekday, x.anchor_date INTO f, w, a FROM bm.pay_schedule_history x
    WHERE x.tenant_id = t AND x.employee_location_assignment_id = rel AND x.effective_from <= d ORDER BY x.effective_from DESC LIMIT 1;
-  IF NOT FOUND THEN SELECT s.frequency, s.pay_weekday, s.anchor INTO h FROM bm.pay_schedule_of(t, rel) s; END IF;
-  IF h.frequency IS NULL THEN RETURN NULL; END IF;
-  RETURN jsonb_build_object('frequency', h.frequency, 'pay_weekday', h.pay_weekday,
-    'anchor', CASE WHEN h.anchor IS NULL THEN NULL ELSE to_char(h.anchor, 'YYYY-MM-DD') END);
+  IF NOT FOUND THEN SELECT s.frequency, s.pay_weekday, s.anchor INTO f, w, a FROM bm.pay_schedule_of(t, rel) s; END IF;
+  IF f IS NULL THEN RETURN NULL; END IF;
+  RETURN jsonb_build_object('frequency', f, 'pay_weekday', w, 'anchor', CASE WHEN a IS NULL THEN NULL ELSE to_char(a, 'YYYY-MM-DD') END);
 END $$;
 ALTER FUNCTION bm.pay_schedule_on(uuid, uuid, date) OWNER TO bm_queue_executor;
 
 -- The schedule in force today and the change waiting to start, if any.
 CREATE FUNCTION bm.pay_schedule_change_json(t uuid, rel uuid) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE today date; starts date; nxt record;
+-- Plain variables, not a record: a record that was never filled cannot be read, even in a CASE branch not taken.
+DECLARE today date; starts date; next_frequency text; next_weekday smallint; next_anchor date;
 BEGIN
   SELECT (statement_timestamp() AT TIME ZONE l.timezone - l.business_day_cutoff)::date INTO today
     FROM bm.employee_location_assignments e JOIN bm.locations l ON l.tenant_id = e.tenant_id AND l.id = e.location_id
    WHERE e.tenant_id = t AND e.id = rel;
   starts := bm.pay_schedule_pending(t, rel);
-  IF starts IS NOT NULL THEN
-    SELECT x.frequency, x.pay_weekday, x.anchor_date AS anchor INTO nxt FROM bm.pay_schedule_history x
-     WHERE x.tenant_id = t AND x.employee_location_assignment_id = rel AND x.effective_from = starts;
+  IF starts IS NULL THEN
+    RETURN jsonb_build_object('schedule_now', bm.pay_schedule_on(t, rel, today), 'schedule_change', NULL);
   END IF;
+  SELECT x.frequency, x.pay_weekday, x.anchor_date INTO next_frequency, next_weekday, next_anchor FROM bm.pay_schedule_history x
+   WHERE x.tenant_id = t AND x.employee_location_assignment_id = rel AND x.effective_from = starts;
   RETURN jsonb_build_object('schedule_now', bm.pay_schedule_on(t, rel, today),
-    'schedule_change', CASE WHEN starts IS NULL THEN NULL ELSE jsonb_build_object('starts', to_char(starts, 'YYYY-MM-DD'),
-      'frequency', nxt.frequency, 'pay_weekday', nxt.pay_weekday,
-      'anchor', CASE WHEN nxt.anchor IS NULL THEN NULL ELSE to_char(nxt.anchor, 'YYYY-MM-DD') END) END);
+    'schedule_change', jsonb_build_object('starts', to_char(starts, 'YYYY-MM-DD'), 'frequency', next_frequency, 'pay_weekday', next_weekday,
+      'anchor', CASE WHEN next_anchor IS NULL THEN NULL ELSE to_char(next_anchor, 'YYYY-MM-DD') END));
 END $$;
 ALTER FUNCTION bm.pay_schedule_change_json(uuid, uuid) OWNER TO bm_queue_executor;
 

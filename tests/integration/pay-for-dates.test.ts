@@ -128,6 +128,10 @@ describe("pay for chosen dates across pay periods", () => {
   });
 
   it("a person's pay shows the schedule in force and a saved change that is still waiting", async () => {
+    // With no change waiting (the usual case) the person's pay still loads.
+    const before = await readPayPerson(pool, { sessionId: ownerSession, employeeLocationId: worker, from: periodA.from, through: periodA.through });
+    expect(before.schedule_now).toMatchObject({ frequency: "weekly", pay_weekday: 4 });
+    expect(before.schedule_change).toBeNull();
     await setPaySchedule(pool, { sessionId: ownerSession, employeeLocationIds: [worker], frequency: "weekly", payWeekday: 1, anchor: null });
     const person = await readPayPerson(pool, { sessionId: ownerSession, employeeLocationId: worker, from: periodA.from, through: periodA.through });
     expect(person.schedule_now).toMatchObject({ frequency: "weekly", pay_weekday: 4 });

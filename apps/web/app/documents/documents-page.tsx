@@ -5,6 +5,7 @@ import { useConfirm } from '../confirm-dialog';
 import { ApiRequestError, apiGet, apiSend, idempotencyKey } from '../module-client-utils';
 import { KeptNotice, useKeptState } from '../form-session';
 import { preparePhotoForUpload } from '../photo-upload';
+import { takePhoto } from '../in-page-camera';
 import { SmallPhoto } from '../small-photo';
 import { PdfPages } from './pdf-pages';
 import '../landing/landing.css';
@@ -384,7 +385,7 @@ function UploadSheet({ scope, list, areaName, onClose, onDone }: {
   const floor = list.folder?.effective_visibility ?? 'everyone';
   const [files, setFiles] = useState<readonly Pending[]>([]), [visibility, setVisibility] = useState<Visibility>(floor), [busy, setBusy] = useState(false);
   const camera = useRef<HTMLInputElement>(null), chooser = useRef<HTMLInputElement>(null), radio = useId();
-  const add = async (picked: FileList | null, photo: boolean) => {
+  const add = async (picked: FileList | readonly File[] | null, photo: boolean) => {
     const chosen = [...(picked ?? [])];
     const ready = photo ? await Promise.all(chosen.map((file) => preparePhotoForUpload(file))) : chosen;
     setFiles((now) => [...now, ...ready.map((file) => ({ key: `${file.name}-${file.size}-${Math.random()}`, file, status: 'waiting' as const, progress: 0,
@@ -426,7 +427,7 @@ function UploadSheet({ scope, list, areaName, onClose, onDone }: {
   return <Sheet label="Upload" onClose={() => { if (!busy) onClose(); }}>
     <h2>Upload to {list.folder?.name ?? (scope === 'company' ? 'Company documents' : 'Documents')}</h2>
     <div className="dc-row2">
-      <button type="button" className="dc-btn dc-btn--outline" disabled={busy} onClick={() => camera.current?.click()}>Take photo</button>
+      <button type="button" className="dc-btn dc-btn--outline" disabled={busy} onClick={() => takePhoto(camera.current, (file) => void add([file], true), { title: 'Document' })}>Take photo</button>
       <button type="button" className="dc-btn dc-btn--outline" disabled={busy} onClick={() => chooser.current?.click()}>Choose files</button>
     </div>
     <input ref={camera} type="file" accept="image/*" capture="environment" hidden aria-label="Take photo" onChange={(event) => { void add(event.target.files, true); event.target.value = ''; }} />

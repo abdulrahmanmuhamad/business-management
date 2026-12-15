@@ -395,3 +395,24 @@ a.navigation-item:hover { color: var(--accent); background: var(--accent-soft); 
 .install-help__steps { display: grid; gap: var(--space-2); margin: var(--space-2) 0; }
 .install-help__steps dt { font-weight: 600; }
 .install-help__steps dd { margin: 0; }
+
+/* In-page camera (Owner, 15 Dec 2026): "Take photo" on phones opens the camera inside the page, so Android never
+   closes the browser for the camera app ("low memory"). */
+.cam { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: #000; color: #fff; }
+.cam__stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.cam__video, .cam__still { width: 100%; height: 100%; object-fit: contain; background: #000; }
+.cam__video[hidden], .cam__still[hidden], .cam__btn[hidden] { display: none; }
+.cam__status { position: absolute; inset-inline: 1rem; bottom: 1rem; margin: 0; text-align: center; font-size: 1rem; line-height: 1.4; text-shadow: 0 1px 2px #000; }
+.cam__status:empty { display: none; }
+.cam__status--problem { position: static; max-width: 22rem; padding: 1rem; text-shadow: none; }
+.cam__bar { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 1rem; flex-wrap: wrap;
+  padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px)); background: #000; }
+.cam__btn { min-height: 2.75rem; min-width: 5.5rem; padding: 0 1.1rem; border: 1px solid rgba(255, 255, 255, .55); border-radius: 999px;
+  background: transparent; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.cam__btn:focus-visible { outline: 3px solid #7cc4cf; outline-offset: 2px; }
+.cam__use, .cam__phone { background: #fff; color: #000; border-color: #fff; }
+.cam__light[aria-pressed="true"] { background: #ffd54a; color: #000; border-color: #ffd54a; }
+.cam__shutter { width: 4.5rem; height: 4.5rem; min-width: 0; padding: 0; border: 4px solid #fff; background: rgba(255, 255, 255, .25);
+  box-shadow: inset 0 0 0 4px #000, inset 0 0 0 40px #fff; }
+.cam__shutter:active { transform: scale(.94); }
+.cam__shutter:disabled { opacity: .4; cursor: default; }

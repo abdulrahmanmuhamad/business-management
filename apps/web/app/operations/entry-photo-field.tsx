@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { PhotoViewer, type ViewerItem } from "../photo-viewer";
 import { preparePhotoForUpload } from "../photo-upload";
+import { cameraLabelClick } from "../in-page-camera";
 import { ApiRequestError, apiGet, apiSend, idempotencyKey, sha256Hex, uploadEvidenceContent, type ApiRecord } from "../module-client-utils";
 
 export type EntryPhotoStatus = "none" | "uploading" | "checking" | "ready" | "failed";
@@ -116,7 +117,7 @@ export function EntryPhotoField({ label, required, error, photo, onChoose, onCle
     <div className="form-field entry-photo" role="group" aria-labelledby={headingId}>
       <span id={headingId} className="entry-photo__label">{label}{required ? " (required)" : " (optional)"}</span>
       <div className="entry-photo__actions">
-        <label htmlFor={cameraId} className="module-button module-button--secondary entry-photo__pick">Take photo</label>
+        <label htmlFor={cameraId} className="module-button module-button--secondary entry-photo__pick" onClick={(event) => cameraLabelClick(event, onChoose, { title: label })}>Take photo</label>
         <input ref={camera} id={cameraId} className="entry-photo__input" name="photo_camera" type="file" accept="image/*" capture="environment"
           aria-label={`${label}: take photo`} aria-invalid={error ? true : undefined} aria-describedby={describedBy} onChange={picked} />
         <label htmlFor={fileId} className="module-button module-button--secondary entry-photo__pick">Choose photo or file</label>

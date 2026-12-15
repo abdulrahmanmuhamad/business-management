@@ -8,6 +8,7 @@ import { useToast } from '../../toast';
 import { useConfirm } from '../../confirm-dialog';
 import { PhotoViewer, type ViewerItem } from '../../photo-viewer';
 import { useInvoicePhotos } from '../fuel-invoice-photos';
+import { cameraLabelClick } from '../../in-page-camera';
 
 type Product = FuelInvoicePage['deliveries'][number]['product'];
 const GRADE: Readonly<Record<Product, string>> = { regular: 'Regular (87)', mid: 'Mid-grade (89)', premium: 'Premium (93)', diesel: 'Diesel' };
@@ -246,7 +247,7 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
         {photoTile(costPhotos[0], invoice?.supplier ? `${invoice.supplier}${invoice.invoice_number ? ` · invoice ${invoice.invoice_number}` : ''}` : 'Cost invoice photo', 'No cost invoice photo yet')}
         {pages(costPhotos)}
         {page.can_manage && !locked && <div className="fuel-inv__pick">
-          <label>Take photo<input type="file" accept="image/*" capture="environment" aria-label="Cost invoice: take photo" onChange={(event) => { uploads.add(event.target.files); event.target.value = ''; }} /></label>
+          <label onClick={(event) => cameraLabelClick(event, (file) => uploads.add([file]), { title: 'Cost invoice' })}>Take photo<input type="file" accept="image/*" capture="environment" aria-label="Cost invoice: take photo" onChange={(event) => { uploads.add(event.target.files); event.target.value = ''; }} /></label>
           <label>Choose file or PDF<input type="file" accept="image/*,application/pdf" multiple aria-label="Cost invoice: choose file or PDF" onChange={(event) => { uploads.add(event.target.files); event.target.value = ''; }} /></label>
         </div>}
         {uploads.busy && <p className="fuel-inv__uploading" role="status">Uploading the photo…</p>}

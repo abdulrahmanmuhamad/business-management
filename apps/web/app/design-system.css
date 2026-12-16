@@ -398,7 +398,10 @@ a.navigation-item:hover { color: var(--accent); background: var(--accent-soft); 
 
 /* In-page camera (Owner, 15 Dec 2026): "Take photo" on phones opens the camera inside the page, so Android never
    closes the browser for the camera app ("low memory"). */
-.cam { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: #000; color: #fff; }
+dialog.cam { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: #000; color: #fff;
+  width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; box-sizing: border-box; overflow: hidden; }
+dialog.cam:not([open]) { display: none; }
+dialog.cam::backdrop { background: #000; }
 .cam__stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; }
 .cam__video, .cam__still { width: 100%; height: 100%; object-fit: contain; background: #000; }
 .cam__video[hidden], .cam__still[hidden], .cam__btn[hidden] { display: none; }

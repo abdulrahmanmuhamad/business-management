@@ -92,9 +92,10 @@ function show(options: CameraOptions & { readonly fallback?: (() => void) | unde
   return new Promise<File | null>((resolve) => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const overflow = document.body.style.overflow;
-    const box = element("div", "cam");
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
+    // Owner, 16 Dec 2026: the camera opened behind the EBT pop-up and could not be used. Pop-ups are modal
+    // <dialog>s in the browser's top layer, which make the rest of the page untouchable, so the camera is a modal
+    // <dialog> too: opened last, it sits on top of any pop-up and is the one part of the page that takes taps.
+    const box = element("dialog", "cam");
     box.setAttribute("aria-label", options.title ? `Take photo: ${options.title}` : "Take photo");
     const stage = element("div", "cam__stage");
     const video = element("video", "cam__video");
@@ -125,6 +126,7 @@ function show(options: CameraOptions & { readonly fallback?: (() => void) | unde
       finished = true;
       stopStream(); dropStill();
       document.removeEventListener("keydown", keys, true);
+      if (box.open) box.close();
       box.remove();
       document.body.style.overflow = overflow;
       before?.focus({ preventScroll: true });
@@ -202,9 +204,12 @@ function show(options: CameraOptions & { readonly fallback?: (() => void) | unde
       finish(markPrepared(file, maxSide));
     });
 
+    // Escape on a modal dialog closes it natively; route it through finish so the camera is turned off.
+    box.addEventListener("cancel", (event) => { event.preventDefault(); finish(null); });
     document.addEventListener("keydown", keys, true);
     document.body.style.overflow = "hidden";
     document.body.append(box);
+    if (typeof box.showModal === "function") box.showModal(); else box.setAttribute("open", "");
     cancel.focus();
 
     navigator.mediaDevices.getUserMedia({

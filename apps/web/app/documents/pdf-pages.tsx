@@ -14,7 +14,11 @@ export function PdfPages({ url, name }: { readonly url: string; readonly name: s
         const pdfjs = await import('pdfjs-dist');
         pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
         const bytes = await (await fetch(url, { credentials: 'same-origin' })).arrayBuffer();
-        const pdf = await pdfjs.getDocument({ data: new Uint8Array(bytes) }).promise;
+        // Owner, 16 Dec 2026: scanned PDFs opened as empty pages. Their pictures need pdf.js's decoders, and PDFs
+        // without their own fonts need its font data; app/pdfjs serves both for this exact pdf.js version.
+        const base = `/pdfjs/${pdfjs.version}`;
+        const pdf = await pdfjs.getDocument({ data: new Uint8Array(bytes), wasmUrl: `${base}/wasm/`, standardFontDataUrl: `${base}/fonts/`,
+          cMapUrl: `${base}/cmaps/`, cMapPacked: true, iccUrl: `${base}/iccs/` }).promise;
         if (!live || element === null) return;
         element.replaceChildren();
         const width = Math.min(element.clientWidth || 360, 900);

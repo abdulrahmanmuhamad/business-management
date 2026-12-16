@@ -5,6 +5,7 @@ import { apiGet, apiSend, intentFor, idempotencyKey } from "../module-client-uti
 import { KeptNotice, useKeptForm } from "../form-session";
 import { useInvoicePhotos, type InvoicePhoto } from "../operations/fuel-invoice-photos";
 import { SmallPhoto } from "../small-photo";
+import { cameraLabelClick } from "../in-page-camera";
 import { clockLabel, dayCheck, posDateLabel, shortOverLabel, tillCheck, typedCents, type PosDayNumbers, type PosTillNumbers } from "../../lib/pos-checks";
 
 /**
@@ -270,9 +271,9 @@ function badge(doc: Doc): string {
 
 /** The photos of a report, canvas style: small pictures in a row and a "+" tile for the next one. */
 function PhotoRow({ name, photos, onAdd, onRemove }: {
-  readonly name: string; readonly photos: readonly InvoicePhoto[]; readonly onAdd: (files: FileList | null) => void; readonly onRemove: (key: string) => void;
+  readonly name: string; readonly photos: readonly InvoicePhoto[]; readonly onAdd: (files: FileList | readonly File[] | null) => void; readonly onRemove: (key: string) => void;
 }) {
-  const inputId = useId();
+  const inputId = useId(), cameraId = useId();
   return <div className="pos-photo-row">
     {photos.map((item, index) => <div key={item.key} className={`pos-thumb pos-thumb--${item.status}`}>
       {item.previewUrl ? <span className="pos-thumb__image" role="img" aria-label={`${name} photo ${index + 1}`} style={{ backgroundImage: `url("${item.previewUrl}")` }} />
@@ -281,7 +282,12 @@ function PhotoRow({ name, photos, onAdd, onRemove }: {
       <button type="button" className="pos-thumb__remove" aria-label={`Remove ${name.toLowerCase()} photo ${index + 1}`} onClick={() => onRemove(item.key)}>✕</button>
     </div>)}
     {photos.length < 8 && <>
-      <label htmlFor={inputId} className="pos-add"><span aria-hidden="true">+</span>Add photo</label>
+      {/* Owner, 16 Dec 2026: the till page still handed the photo to Android's camera app ("low memory"). "Take photo"
+          opens the camera inside the page on phones; "Choose" keeps the gallery and files. */}
+      <label htmlFor={cameraId} className="pos-add" onClick={(event) => cameraLabelClick(event, (file) => onAdd([file]), { title: name })}><span aria-hidden="true">+</span>Take photo</label>
+      <input id={cameraId} className="pos-file" type="file" accept="image/*" capture="environment" aria-label={`${name}: take photo`}
+        onChange={(event) => { onAdd(event.target.files); event.target.value = ""; }} />
+      <label htmlFor={inputId} className="pos-add"><span aria-hidden="true">⇪</span>Choose</label>
       <input id={inputId} className="pos-file" type="file" accept="image/*,application/pdf" multiple aria-label={`${name}: choose photos`}
         onChange={(event) => { onAdd(event.target.files); event.target.value = ""; }} />
     </>}
@@ -297,7 +303,7 @@ function SendForm({ base, locationId, label, command, optional = false, onSent, 
   const photos = useInvoicePhotos(locationId);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
   const key = useRef(idempotencyKey("pos-doc"));
-  const firstId = useId();
+  const firstId = useId(), firstCameraId = useId();
   async function send(notUsed: boolean) {
     setBusy(true); setMessage(null);
     try {
@@ -310,7 +316,10 @@ function SendForm({ base, locationId, label, command, optional = false, onSent, 
   const failed = photos.photos.filter((item) => item.status === "failed");
   // Canvas screen 2: a register still waiting shows one big button for the camera, then the photo row once a photo is in.
   if (till && photos.photos.length === 0) return <div className="pos-send">
-    <label htmlFor={firstId} className="module-button pos-wide">Take photos of the till report</label>
+    <label htmlFor={firstCameraId} className="module-button pos-wide" onClick={(event) => cameraLabelClick(event, (file) => photos.add([file]), { title: label })}>Take photos of the till report</label>
+    <input id={firstCameraId} className="pos-file" type="file" accept="image/*" capture="environment" aria-label={`${label}: take photo`}
+      onChange={(event) => { photos.add(event.target.files); event.target.value = ""; }} />
+    <label htmlFor={firstId} className="module-button module-button--secondary pos-wide">Choose photos or a PDF</label>
     <input id={firstId} className="pos-file" type="file" accept="image/*,application/pdf" multiple aria-label={`${label}: choose photos`}
       onChange={(event) => { photos.add(event.target.files); event.target.value = ""; }} />
     {optional && <button type="button" className="module-button module-button--secondary pos-wide" disabled={busy} onClick={() => void send(true)}>Not used today (records $0)</button>}

@@ -98,7 +98,10 @@ test('Day report and shift tills: sent, read, checked, flagged and fixed; set up
     await expect(samPage.getByRole('navigation', { name: 'POS reports' }).getByRole('button')).toHaveText(['Day report', 'Shift tills']);
     await expect(samPage.getByText('Who sees this:')).toHaveCount(0);
     await expect(samPage.getByText('You close tonight. Take photos of the whole day report. A long receipt usually needs 2–3 photos.')).toBeVisible();
-    await expect(samPage.getByText('Add photo')).toBeVisible();
+    // Owner, 16 Dec 2026: the POS page gets the in-page camera ("Take photo") beside the gallery ("Choose").
+    await expect(samPage.getByText('Take photo', { exact: true })).toBeVisible();
+    await expect(samPage.getByLabel('Day report: take photo')).toHaveAttribute('capture', 'environment');
+    await expect(samPage.getByText('Choose', { exact: true })).toBeVisible();
     await expect(samPage.getByRole('button', { name: 'Read the report' })).toBeDisabled();
     await samPage.getByLabel('Day report: choose photos').setInputFiles([{ name: 'top.jpg', mimeType: 'image/jpeg', buffer: await photo(samPage, 'CLOSE Day REPORT top') },
       { name: 'bottom.jpg', mimeType: 'image/jpeg', buffer: await photo(samPage, 'CLOSE Day REPORT bottom') }]);

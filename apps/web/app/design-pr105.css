@@ -1317,3 +1317,9 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .fuel-ledger__autofill ul { margin: 0.4rem 0 0; padding-left: 1.1rem; display: grid; gap: 0.3rem; }
 .fuel-ledger__autofill li.is-check > strong { color: #93370d; }
 .fuel-ledger__autofill-problems { color: #93370d; font-size: 0.9rem; }
+/* Days with extra time asked or approved (owner, 17 Dec 2026). */
+.hours-day--asked { background: var(--info-bg); margin: 0 -8px; padding-inline: 8px; border-radius: 8px; }
+.hours-badge--asked { background: var(--info-bg); color: var(--info-text); border: 1px solid var(--info-border); }
+.hours-badge--approved { border: 1px solid var(--success-border, transparent); }
+.hours-day__ask { margin: 2px 0 0; font-size: 13px; color: var(--info-text); overflow-wrap: anywhere; }
+.hours-day__ask span { color: var(--text-muted); }

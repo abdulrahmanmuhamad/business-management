@@ -1,6 +1,7 @@
 "use client";
 
 import type { HoursDay, HoursWeek } from "@bm/database";
+import { markExtraTime } from "../../lib/extra-time-days";
 import { useEffect, useState } from "react";
 import { apiGet } from "../module-client-utils";
 import { duration, clockTime } from "./clock-panel";
@@ -51,7 +52,7 @@ export function MyWeek({ reloadKey, onAskExtra, onForgot }: { readonly reloadKey
     {people.map((person) => <div key={person.employee_location_id} className="my-week__location">
       {people.length > 1 && <h3>{person.location_name}</h3>}
       <DayList person={person} onLonger={(day) => onAskExtra(day, person.timezone)} />
-      {person.requests.length > 0 && <ul className="hours-requests">{person.requests.map((ask) => <li key={ask.id}>
+      {markExtraTime(person.days, person.requests, person.timezone).unmatched.length > 0 && <ul className="hours-requests">{markExtraTime(person.days, person.requests, person.timezone).unmatched.map((ask) => <li key={ask.id}>
         <span className="hours-badge hours-badge--quiet">Waiting</span> {dayLabel(ask.starts_at, person.timezone)} {clockTime(ask.starts_at, person.timezone)} – {clockTime(ask.ends_at, person.timezone)} · {duration(ask.seconds)} · “{ask.reason}”
       </li>)}</ul>}
     </div>)}

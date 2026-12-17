@@ -244,10 +244,14 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   const [extraErrors, setExtraErrors] = useState<Record<string, DayWorkTimeErrors & { reason?: string }>>({});
   const [extraPrefill, setExtraPrefill] = useState<ExtraTimePrefill | null>(null);
   function askExtra(day?: HoursDay, dayZone?: string) {
-    // "I worked longer" opens the form on that shift's day, starting where the shift ended (owner, 16 Dec 2026).
-    const end = day?.recorded_end ?? day?.planned_end ?? null, zone = dayZone ?? String(ownLocations[0]?.timezone ?? timezone);
-    if (end) { const local = localInputIn(String(end), zone); setExtraPrefill({ date: local.slice(0, 10), start: local.slice(11, 16) }); }
-    else setExtraPrefill(null);
+    // "I worked longer" opens on the day the person tapped (the day their shift starts), not the day it ends,
+    // so a night shift on Mon 14 Dec opens on 14 Dec. From starts at the shift end only when that is the same day.
+    const zone = dayZone ?? String(ownLocations[0]?.timezone ?? timezone);
+    const first = day?.planned_start ?? day?.recorded_start ?? null, last = day?.recorded_end ?? day?.planned_end ?? null;
+    if (first) {
+      const startLocal = localInputIn(String(first), zone), endLocal = last ? localInputIn(String(last), zone) : "";
+      setExtraPrefill({ date: startLocal.slice(0, 10), ...(endLocal.slice(0, 10) === startLocal.slice(0, 10) ? { start: endLocal.slice(11, 16) } : {}) });
+    } else setExtraPrefill(null);
     setExtraErrors(current => ({ ...current, "unscheduled-own": {} }));
     setOwnDialog('extra');
   }

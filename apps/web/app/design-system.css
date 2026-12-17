@@ -419,3 +419,4 @@ dialog.cam::backdrop { background: #000; }
   box-shadow: inset 0 0 0 4px #000, inset 0 0 0 40px #fff; }
 .cam__shutter:active { transform: scale(.94); }
 .cam__shutter:disabled { opacity: .4; cursor: default; }
+.required-label::after { content: " * required"; color: var(--danger-text); font-weight: 600; font-size: var(--text-sm); }

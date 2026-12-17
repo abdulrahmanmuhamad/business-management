@@ -37,6 +37,6 @@ export function ExtraTimeFields({ errors, prefill, defaultDate, reasonLabel, rea
       <Field label="Break from (optional)" error={errors?.break_start_time}><input key={`bs:${formKey}`} name="break_start_time" type="time" /></Field>
       <Field label="Break to (optional)" error={errors?.break_end_time}><input key={`be:${formKey}`} name="break_end_time" type="time" /></Field>
     </div>
-    <Field label={reasonLabel} error={reasonError}><textarea name="reason" rows={3} aria-required="true" maxLength={4000} placeholder="For example: covered the night shift, stayed for a delivery" /></Field>
+    <Field label={reasonLabel} error={reasonError} required><textarea name="reason" rows={3} aria-required="true" maxLength={4000} placeholder="For example: covered the night shift, stayed for a delivery" /></Field>
   </>;
 }

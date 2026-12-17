@@ -5,12 +5,12 @@ import { cloneElement, isValidElement, useId, type ReactElement, type ReactNode 
  * the field is marked invalid for screen readers and the message is announced. The field keeps its plain
  * label as its name; the message is its description.
  */
-export function Field({ label, error, children }: { readonly label: string; readonly error?: string | undefined; readonly children: ReactNode }) {
+export function Field({ label, error, required = false, children }: { readonly label: string; readonly error?: string | undefined; readonly required?: boolean; readonly children: ReactNode }) {
   const errorId = useId(), labelId = useId();
   const control = error && isValidElement(children)
     ? cloneElement(children as ReactElement<Record<string, unknown>>, { "aria-invalid": true, "aria-describedby": errorId, "aria-labelledby": labelId })
     : children;
-  return <label className="form-field"><span id={labelId}>{label}</span>{control}{error ? <span id={errorId} className="field-error" role="alert">{error}</span> : null}</label>;
+  return <label className="form-field"><span id={labelId} className={required ? "required-label" : undefined}>{label}</span>{control}{error ? <span id={errorId} className="field-error" role="alert">{error}</span> : null}</label>;
 }
 
 /** The first field with a problem, so the form can move focus to it. */

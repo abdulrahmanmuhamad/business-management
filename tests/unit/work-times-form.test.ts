@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readWorkTimes } from "../../apps/web/lib/work-times-form";
+import { readDayWorkTimes, readWorkTimes } from "../../apps/web/lib/work-times-form";
 
 const base = { starts_at: "2026-11-07T09:00", ends_at: "2026-11-07T17:00", break_starts_at: "", break_ends_at: "" };
 
@@ -22,5 +22,27 @@ describe("work times form", () => {
   it("rejects times that do not exist or happen twice", () => {
     expect(readWorkTimes({ ...base, starts_at: "2026-03-08T02:30", ends_at: "2026-03-08T09:00" }, "America/New_York")).toMatchObject({ ok: false, errors: { starts_at: expect.stringContaining("does not exist") } });
     expect(readWorkTimes({ ...base, starts_at: "2026-11-01T01:30", ends_at: "2026-11-01T09:00" }, "America/New_York")).toMatchObject({ ok: false, errors: { starts_at: expect.stringContaining("twice") } });
+  });
+});
+
+describe("day-based extra time form", () => {
+  const day = { work_date: "2026-12-14", start_time: "19:00", end_time: "07:00", break_start_time: "", break_end_time: "" };
+  it("rolls an overnight finish to the next day", () => {
+    expect(readDayWorkTimes(day, "America/New_York")).toMatchObject({ ok: true, startsAt: "2026-12-15T00:00:00.000Z", endsAt: "2026-12-15T12:00:00.000Z", endsNextDay: true });
+  });
+  it("keeps a same-day interval on that day", () => {
+    expect(readDayWorkTimes({ ...day, start_time: "15:00", end_time: "17:30" }, "UTC")).toMatchObject({ ok: true, startsAt: "2026-12-14T15:00:00.000Z", endsAt: "2026-12-14T17:30:00.000Z", endsNextDay: false });
+  });
+  it("places an after-midnight break on the next day", () => {
+    const result = readDayWorkTimes({ ...day, break_start_time: "01:00", break_end_time: "01:30" }, "UTC");
+    expect(result).toMatchObject({ ok: true, breaks: [{ starts_at: "2026-12-15T01:00:00.000Z", ends_at: "2026-12-15T01:30:00.000Z" }] });
+  });
+  it("names each missing field in plain words", () => {
+    expect(readDayWorkTimes({ ...day, work_date: "", start_time: "" }, "UTC")).toMatchObject({ ok: false, errors: { work_date: expect.stringContaining("day"), start_time: expect.stringContaining("started") } });
+    expect(readDayWorkTimes({ ...day, end_time: "19:00" }, "UTC")).toMatchObject({ ok: false, errors: { end_time: expect.stringContaining("different") } });
+    expect(readDayWorkTimes({ ...day, break_start_time: "22:00" }, "UTC")).toMatchObject({ ok: false, errors: { break_end_time: expect.stringContaining("break end") } });
+  });
+  it("rejects a break outside the time worked", () => {
+    expect(readDayWorkTimes({ ...day, start_time: "15:00", end_time: "17:00", break_start_time: "18:00", break_end_time: "18:30" }, "UTC")).toMatchObject({ ok: false, errors: { break_start_time: expect.stringContaining("inside") } });
   });
 });

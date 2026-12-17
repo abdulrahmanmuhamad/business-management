@@ -36,3 +36,45 @@ export function readWorkTimes(input: Readonly<Record<WorkTimeField, string>>, zo
   if (Object.keys(errors).length > 0 || startsAt === null || endsAt === null) return { ok: false, errors };
   return { ok: true, startsAt, endsAt, breaks: breakStart !== null && breakEnd !== null ? [{ starts_at: breakStart, ends_at: breakEnd }] : [] };
 }
+
+export type DayWorkTimeField = "work_date" | "start_time" | "end_time" | "break_start_time" | "break_end_time";
+export type DayWorkTimeErrors = Partial<Record<DayWorkTimeField, string>>;
+
+function nextDay(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const value = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, (d ?? 1) + 1));
+  return value.toISOString().slice(0, 10);
+}
+
+/**
+ * Extra-time form: one day plus clock times. The day is the day the work started; an end (or break)
+ * time that is not after the start rolls to the next day, so 7:00 PM to 7:00 AM is an overnight shift.
+ */
+export function readDayWorkTimes(input: Readonly<Record<DayWorkTimeField, string>>, zone: string):
+  { readonly ok: true; readonly startsAt: string; readonly endsAt: string; readonly endsNextDay: boolean; readonly breaks: readonly { readonly starts_at: string; readonly ends_at: string }[] }
+  | { readonly ok: false; readonly errors: DayWorkTimeErrors } {
+  const date = input.work_date.trim(), start = input.start_time.trim(), end = input.end_time.trim();
+  const breakStart = input.break_start_time.trim(), breakEnd = input.break_end_time.trim();
+  const errors: DayWorkTimeErrors = {};
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) errors.work_date = "Pick the day you started working.";
+  if (!/^\d{2}:\d{2}$/u.test(start)) errors.start_time = "Enter the time you started.";
+  if (!/^\d{2}:\d{2}$/u.test(end)) errors.end_time = "Enter the time you finished.";
+  else if (end === start) errors.end_time = "The finish time must be different from the start time.";
+  if ((breakStart === "") !== (breakEnd === "")) {
+    if (breakStart === "") errors.break_start_time = "Enter the break start, or clear the break end."; else errors.break_end_time = "Enter the break end, or clear the break start.";
+  }
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
+  const endsNextDay = end < start;
+  const breakStartDate = breakStart !== "" && breakStart < start ? nextDay(date) : date;
+  const breakEndDate = breakEnd !== "" && breakEnd <= breakStart ? nextDay(breakStartDate) : breakStartDate;
+  const result = readWorkTimes({
+    starts_at: `${date}T${start}`, ends_at: `${endsNextDay ? nextDay(date) : date}T${end}`,
+    break_starts_at: breakStart === "" ? "" : `${breakStartDate}T${breakStart}`,
+    break_ends_at: breakEnd === "" ? "" : `${breakEndDate}T${breakEnd}`
+  }, zone);
+  if (result.ok) return { ...result, endsNextDay };
+  const map: Record<WorkTimeField, DayWorkTimeField> = { starts_at: "start_time", ends_at: "end_time", break_starts_at: "break_start_time", break_ends_at: "break_end_time" };
+  const mapped: DayWorkTimeErrors = {};
+  for (const [field, message] of Object.entries(result.errors) as [WorkTimeField, string][]) mapped[map[field]] = message;
+  return { ok: false, errors: mapped };
+}

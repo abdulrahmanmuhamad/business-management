@@ -25,7 +25,9 @@ import { ModalDialog } from "../modal-dialog";
 import { useConfirm } from "../confirm-dialog";
 import { KeptForm, resetSubmittedForm, usePendingFinalization, finalizationUnconfirmed, keptValues, formScopeKey } from "../form-session";
 import { Field, focusFirstInvalid } from "../form-field";
-import { readWorkTimes, type WorkTimeErrors } from "../../lib/work-times-form";
+import { readDayWorkTimes, readWorkTimes, type DayWorkTimeErrors, type WorkTimeErrors } from "../../lib/work-times-form";
+import { ExtraTimeFields, type ExtraTimePrefill } from "./extra-time-fields";
+import type { HoursDay } from "@bm/database";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
 import { WeeklyWorkforceComparison } from "./weekly-workforce-comparison";
 
@@ -239,6 +241,16 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   }
 
   const [timeErrors, setTimeErrors] = useState<Record<string, WorkTimeErrors>>({});
+  const [extraErrors, setExtraErrors] = useState<Record<string, DayWorkTimeErrors & { reason?: string }>>({});
+  const [extraPrefill, setExtraPrefill] = useState<ExtraTimePrefill | null>(null);
+  function askExtra(day?: HoursDay, dayZone?: string) {
+    // "I worked longer" opens the form on that shift's day, starting where the shift ended (owner, 16 Dec 2026).
+    const end = day?.recorded_end ?? day?.planned_end ?? null, zone = dayZone ?? String(ownLocations[0]?.timezone ?? timezone);
+    if (end) { const local = localInputIn(String(end), zone); setExtraPrefill({ date: local.slice(0, 10), start: local.slice(11, 16) }); }
+    else setExtraPrefill(null);
+    setExtraErrors(current => ({ ...current, "unscheduled-own": {} }));
+    setOwnDialog('extra');
+  }
   /** Reads the start, end and break fields; on a problem shows it beside the field and returns null. */
   function readTimes(form: FormData, zone: string, key: string, element: HTMLFormElement) {
     const result = readWorkTimes({ starts_at: String(form.get("starts_at") ?? ""), ends_at: String(form.get("ends_at") ?? ""),
@@ -295,14 +307,20 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     const form = new FormData(formElement);
     const zone = scope === 'own' ? String(ownLocations.find(item => String(item.id) === String(form.get('employee_location_id')))?.timezone ?? '') : timezone;
     if (zone === '') return setStatus({ tone: "error", message: "Your work locations are still loading. Try again in a moment." });
-    const times = readTimes(form, zone, `unscheduled-${scope}`, formElement);
-    if (times === null) return;
+    const errorKey = `unscheduled-${scope}`, reason = String(form.get("reason") ?? "").trim();
+    const times = readDayWorkTimes({ work_date: String(form.get("work_date") ?? ""), start_time: String(form.get("start_time") ?? ""), end_time: String(form.get("end_time") ?? ""),
+      break_start_time: String(form.get("break_start_time") ?? ""), break_end_time: String(form.get("break_end_time") ?? "") }, zone);
+    const errors: DayWorkTimeErrors & { reason?: string } = times.ok ? {} : { ...times.errors };
+    // The server refuses an empty reason; say so beside the box instead of a generic refusal (owner, 16 Dec 2026).
+    if (reason === "") errors.reason = "Write a few words about what you worked on.";
+    setExtraErrors(current => ({ ...current, [errorKey]: errors }));
+    if (!times.ok || reason === "") { focusFirstInvalid(formElement, errors); return; }
     const body = {
       employee_location_id: String(form.get("employee_location_id") ?? ""),
       starts_at: times.startsAt,
       ends_at: times.endsAt,
       breaks: times.breaks,
-      reason: String(form.get("reason") ?? "").trim()
+      reason
     };
     setBusy(true);
     try {
@@ -310,7 +328,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       const reset = resetSubmittedForm(formElement, form);
       await load();
       setStatus({ tone: "success", message: scope === "own" ? "Unscheduled-work request submitted for review." : "Manager unscheduled work submitted." });
-      if (scope === "own") { if (reset) setOwnDialog(null); setWeekKey((key) => key + 1); }
+      if (scope === "own") { if (reset) { setOwnDialog(null); setExtraPrefill(null); } setWeekKey((key) => key + 1); }
     } catch (error) {
       submitRefused(error, scope === "own"); setStatus({ tone: "error", message: refusedText(error, "Unscheduled work was not submitted.") });
     } finally {
@@ -415,10 +433,8 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <h2>{personal ? 'Record extra hours' : 'Own Unscheduled Work'}</h2>
           {personal && <p className="field-note">Add hours you worked outside your scheduled shift. They are sent for review.</p>}
           <Field label="Work location"><select name="employee_location_id">{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
-          <Field label="Start" error={timeErrors["unscheduled-own"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
-          <Field label="End" error={timeErrors["unscheduled-own"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
-          <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["unscheduled-own"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["unscheduled-own"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
-          <Field label={personal ? 'What did you work on?' : 'Reason'}><textarea name="reason" rows={3} /></Field>
+          <ExtraTimeFields key={extraPrefill === null ? 'blank' : `${extraPrefill.date}:${extraPrefill.start ?? ''}`} errors={extraErrors["unscheduled-own"]} prefill={extraPrefill}
+            defaultDate={today(String(ownLocations[0]?.timezone ?? timezone))} reasonLabel={personal ? 'What did you work on?' : 'Reason'} reasonError={extraErrors["unscheduled-own"]?.reason} />
           <button className="module-button" disabled={busy} type="submit">{personal ? 'Send for review' : 'Submit For Review'}</button>
         </KeptForm>
   );
@@ -457,7 +473,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
 
       {personal && !teamOnly && <>
         <ClockPanel controls={clockControls} />
-        <MyWeek reloadKey={weekKey + (clockControls.clock === null ? 0 : 1000)} onAskExtra={() => setOwnDialog('extra')} onForgot={() => setOwnDialog('time')} />
+        <MyWeek reloadKey={weekKey + (clockControls.clock === null ? 0 : 1000)} onAskExtra={askExtra} onForgot={() => setOwnDialog('time')} />
         <div className="my-week__tools"><button type="button" className="text-link pnc-days__csv my-week__exact" aria-expanded={exactOpen} onClick={() => setExactOpen((open) => !open)}>{exactOpen ? 'Hide exact times' : 'Show exact times (to the second)'}</button>
           <button className="module-button module-button--secondary" type="button" onClick={() => { void load(true); setWeekKey((key) => key + 1); void clockControls.refresh(); }}>Refresh</button></div>
         {ownDialog === 'time' && <ModalDialog title="I forgot to clock in or out" sub="Enter when you started and finished a shift." onClose={() => setOwnDialog(null)}><Notice state={status} />{ownTimeForm}</ModalDialog>}
@@ -476,10 +492,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <h2>Manager Unscheduled Entry</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeOptions.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")||`Own work location ${index+1}`}</option>)}</select></Field>
-          <Field label="Start" error={timeErrors["unscheduled-location"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
-          <Field label="End" error={timeErrors["unscheduled-location"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
-          <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["unscheduled-location"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["unscheduled-location"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
-          <Field label="Reason"><textarea name="reason" rows={3} /></Field>
+          <ExtraTimeFields errors={extraErrors["unscheduled-location"]} prefill={null} defaultDate={today(timezone)} reasonLabel="What did they work on?" reasonError={extraErrors["unscheduled-location"]?.reason} />
           <button className="module-button" disabled={busy} type="submit">Submit Manager Entry</button>
         </KeptForm> : null}
       </div>

@@ -1,18 +1,18 @@
 "use client";
 
-import type { HoursDay, HoursWeek } from "@bm/database";
+import type { HoursDay, HoursPerson, HoursWeek } from "@bm/database";
 import { markExtraTime } from "../../lib/extra-time-days";
 import { useEffect, useState } from "react";
 import { apiGet } from "../module-client-utils";
 import { duration, clockTime } from "./clock-panel";
-import { DayList, dayLabel } from "./hours-days";
+import { DayList, dayLabel, weekSeconds } from "./hours-days";
 import { mondayOf } from "./use-work-clock";
 import { useRefreshSignal } from "../refresh-signal";
 
 const shiftWeek = (week: string, days: number) => { const date = new Date(`${week}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); };
 
 /** The employee's week on My hours: each shift planned vs recorded, and extra-time requests waiting. */
-export function MyWeek({ reloadKey, onAskExtra, onForgot }: { readonly reloadKey: number; readonly onAskExtra: (day?: HoursDay, timezone?: string) => void; readonly onForgot: () => void }) {
+export function MyWeek({ reloadKey, onAskExtra, onForgot }: { readonly reloadKey: number; readonly onAskExtra: (day: HoursDay | null, person: HoursPerson | null, people: readonly HoursPerson[]) => void; readonly onForgot: () => void }) {
   // Post-#240 audit CP23: this week follows the clock (checked again on every refresh signal); a week picked with the
   // arrows stays picked until the person comes back to this week.
   const signal = useRefreshSignal();
@@ -45,19 +45,19 @@ export function MyWeek({ reloadKey, onAskExtra, onForgot }: { readonly reloadKey
     {error && <p role="alert">{error}</p>}
     <div className="hours-stats hours-stats--three" aria-label="Week totals">
       <div><span>Planned</span><strong>{duration(sum((person) => person.planned_seconds))}</strong></div>
-      <div><span>Paid time</span><strong>{duration(sum((person) => person.paid_seconds))}</strong></div>
+      <div><span>Paid time</span><strong>{duration(String(people.reduce((total, person) => total + weekSeconds(person), 0)))}</strong></div>
       <div><span>Waiting</span><strong>{waiting}</strong></div>
     </div>
     {data && people.length === 0 && <p className="field-note">No shifts or time this week.</p>}
     {people.map((person) => <div key={person.employee_location_id} className="my-week__location">
       {people.length > 1 && <h3>{person.location_name}</h3>}
-      <DayList person={person} onLonger={(day) => onAskExtra(day, person.timezone)} />
+      <DayList person={person} onLonger={(day) => onAskExtra(day, person, people)} />
       {markExtraTime(person.days, person.requests, person.timezone).unmatched.length > 0 && <ul className="hours-requests">{markExtraTime(person.days, person.requests, person.timezone).unmatched.map((ask) => <li key={ask.id}>
         <span className="hours-badge hours-badge--quiet">Waiting</span> {dayLabel(ask.starts_at, person.timezone)} {clockTime(ask.starts_at, person.timezone)} – {clockTime(ask.ends_at, person.timezone)} · {duration(ask.seconds)} · “{ask.reason}”
       </li>)}</ul>}
     </div>)}
     <div className="my-week__buttons">
-      <button type="button" className="module-button module-button--secondary" onClick={() => onAskExtra()}>Ask for extra time</button>
+      <button type="button" className="module-button module-button--secondary" onClick={() => onAskExtra(null, people[0] ?? null, people)}>Ask for extra time</button>
       <button type="button" className="module-button module-button--secondary" onClick={onForgot}>I forgot to clock in or out</button>
     </div>
   </section>;

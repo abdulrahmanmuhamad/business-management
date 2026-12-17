@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { closeForgottenClocks, createDatabasePool, createScheduleVersion, publishScheduleVersion } from '../../packages/database/dist/index.js';
-import { actorContext, createHttpTenant, createTenantActor, inspectionPool, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
+import { actorContext, createHttpTenant, createTenantActor, inspectionPool, mutationHeaders, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
 
 // Owner, 16 Nov 2026: a manager or owner closes a clock; the system closes a forgotten one an hour after the shift.
 async function shiftsFor(pool: ReturnType<typeof runtimePool>, target: HttpTenant, locationId: string, plan: Array<{ actor: HttpActor; startOffsetMs: number; hours: number }>) {
@@ -58,19 +58,30 @@ test('Clock: an owner force-clocks someone out; a forgotten clock is closed by t
     if (monday(Date.parse(old.start)) < monday(Date.now())) await second.locator('.my-week').getByRole('button', { name: 'Previous week' }).click();
     await expect(second.locator('.my-week').getByText('Auto clocked out')).toBeVisible();
     await second.screenshot({ path: info.outputPath('auto-clocked-out.png'), fullPage: true });
-    await second.getByRole('button', { name: 'I worked longer' }).click();
-    await expect(second.getByRole('dialog').getByRole('heading', { name: 'Ask for extra time' })).toBeVisible();
+    await second.getByRole('button', { name: 'Fix my time' }).click();
+    const ask = second.getByRole('dialog');
+    await expect(ask.getByRole('heading', { name: 'Fix my time' })).toBeVisible();
     expect(await noSideScroll(second)).toBe(true);
-    // Sending the request marks that shift day and takes away "I worked longer" (owner, 17 Dec 2026).
-    const ask = second.getByRole('dialog'), from = new Date(Date.parse(old.end)), to = new Date(Date.parse(old.end) + 3600_000);
-    await ask.locator('input[name=work_date]').fill(from.toISOString().slice(0, 10));
-    await ask.locator('input[name=start_time]').fill(from.toISOString().slice(11, 16));
-    await ask.locator('input[name=end_time]').fill(to.toISOString().slice(11, 16));
+    // The whole planned time is already recorded: nothing to send (owner, 17 Dec 2026).
+    const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+    await expect(ask.locator('input[name=start_time]')).toHaveValue(hhmm(Date.parse(old.start)));
+    await expect(ask.locator('input[name=end_time]')).toHaveValue(hhmm(Date.parse(old.end)));
+    await expect(ask.getByText('There is nothing to send.')).toBeVisible();
+    await expect(ask.getByRole('button', { name: 'Send for review' })).toBeDisabled();
+    // One hour past the end: only that hour is asked for.
+    await ask.locator('input[name=end_time]').fill(hhmm(Date.parse(old.end) + 3600_000));
     await ask.locator('textarea[name=reason]').fill('Stayed after the shift');
-    await ask.getByRole('button', { name: 'Send for review', exact: true }).click();
-    await expect(second.locator('.my-week').getByText('Extra time asked · Waiting')).toBeVisible();
-    await expect(second.locator('.my-week').getByText('Asked for 1h')).toBeVisible();
-    await expect(second.getByRole('button', { name: 'I worked longer' })).toHaveCount(0);
+    await second.screenshot({ path: info.outputPath('fix-my-time.png'), fullPage: true });
+    await ask.getByRole('button', { name: 'Send 1h for review', exact: true }).click();
+    await expect(second.getByRole('dialog')).toHaveCount(0);
+    await expect(second.locator('.my-week').getByText(/Time fix waiting · 3h if approved/u)).toBeVisible();
+    await expect(second.locator('.my-week').getByText('Asked, waiting', { exact: true })).toBeVisible();
+    await expect(second.getByRole('button', { name: 'Fix my time' })).toHaveCount(0);
+    // The server refuses time already on the clock record (migration 268).
+    const refused = await second.request.post('/api/v1/me/unscheduled-work', { headers: mutationHeaders(),
+      data: { employee_location_id: forgot.employeeLocationIds[0], starts_at: old.start, ends_at: old.end, breaks: [], reason: 'Whole shift again' } });
+    expect(refused.status()).toBe(409);
+    expect((await refused.json() as { message: string }).message).toContain('already recorded');
     await second.screenshot({ path: info.outputPath('extra-time-asked.png'), fullPage: true });
     await Promise.all([employee.close(), ownerContext.close(), stuck.close()]);
   } finally { await Promise.all([pool.end(), inspect.end(), worker.end()]); }

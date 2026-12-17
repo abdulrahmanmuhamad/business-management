@@ -184,6 +184,10 @@ export function workforceDatabaseError(error: unknown, detail = false): Response
   if (error instanceof TimekeepingAuthorizationError) return workforceError("FORBIDDEN", 403, "Workforce access is not authorized.");
   if (error instanceof OperationsConflictError) return workforceError(error.conflictKind, 409, "The request conflicts with current state.");
   if (error instanceof TypeError || error instanceof RangeError) return workforceError("INVALID_FIELDS", 422, "Workforce fields are not semantically valid.");
+  // Extra time over an existing time record would count those hours twice (owner, 17 Dec 2026; migration 268).
+  if (databaseErrorCode(error) === "BM409" && error !== null && typeof error === "object" && "constraint" in error && error.constraint === "extra_time_overlaps_recorded") {
+    return workforceError("STATE_CONFLICT", 409, "Part of this time is already recorded, so it can't be added again. Only the time that isn't recorded yet can be sent or approved.");
+  }
   switch (databaseErrorCode(error)) {
     case "BM403": return workforceError("FORBIDDEN", 403, "Workforce access is not authorized.");
     case "BM404": case "P0002": case "23503": return workforceError("NOT_FOUND", 404, "The requested workforce record was not found.");

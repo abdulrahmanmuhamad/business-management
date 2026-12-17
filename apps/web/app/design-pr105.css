@@ -1317,9 +1317,61 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .fuel-ledger__autofill ul { margin: 0.4rem 0 0; padding-left: 1.1rem; display: grid; gap: 0.3rem; }
 .fuel-ledger__autofill li.is-check > strong { color: #93370d; }
 .fuel-ledger__autofill-problems { color: #93370d; font-size: 0.9rem; }
-/* Days with extra time asked or approved (owner, 17 Dec 2026). */
-.hours-day--asked { background: var(--info-bg); margin: 0 -8px; padding-inline: 8px; border-radius: 8px; }
+/* Day cards: clock, extra time added or waiting, one total (owner, 17 Dec 2026; canvas "The day after, counted once"). */
+.hours-days { gap: 10px; }
+.hours-day { gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.hours-day--asked { border-color: var(--info-border); }
+.hours-day__top strong { font-size: 16px; }
+.hours-day__hours { font-size: 16px; font-weight: 700; }
+.hours-day__rows { margin: 0; display: grid; gap: 3px; font-size: 13px; }
+.hours-day__rows > div { display: flex; justify-content: space-between; gap: 12px; }
+.hours-day__rows dt { color: var(--muted-text); }
+.hours-day__rows dd { margin: 0; text-align: right; }
+.hours-day__row--approved dt, .hours-day__row--approved dd { color: var(--success-text); }
+.hours-day__row--waiting dt, .hours-day__row--waiting dd { color: var(--info-text); }
+.hours-day__foot .text-link { min-height: 44px; font-weight: 600; }
 .hours-badge--asked { background: var(--info-bg); color: var(--info-text); border: 1px solid var(--info-border); }
-.hours-badge--approved { border: 1px solid var(--success-border, transparent); }
-.hours-day__ask { margin: 2px 0 0; font-size: 13px; color: var(--info-text); overflow-wrap: anywhere; }
-.hours-day__ask span { color: var(--text-muted); }
+.hours-badge--approved { background: var(--success-bg); color: var(--success-text); border: 1px solid var(--success-border, #a8d5b9); }
+.day-bar { position: relative; height: 12px; border-radius: 4px; overflow: hidden; background: var(--surface); }
+.day-bar__part { position: absolute; top: 0; bottom: 0; }
+.day-bar__part--clock, .day-bar-key__clock { background: #8aa1b4; }
+.day-bar__part--approved, .day-bar-key__approved { background: #2f8a57; }
+.day-bar__part--waiting, .day-bar-key__waiting { background: repeating-linear-gradient(45deg, var(--info-border) 0 4px, var(--info-bg) 4px 8px); }
+.day-bar-key { margin: 10px 0 0; font-size: 12px; color: var(--muted-text); display: flex; flex-wrap: wrap; gap: 12px; }
+.day-bar-key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
+/* Fix my time (owner, 17 Dec 2026; canvas "Fix my time for a day"). */
+.fix-time { display: grid; gap: 14px; }
+.fix-time__refusal { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--danger-bg); color: var(--danger-text); font-size: 14px; }
+.fix-time__recorded { margin: 0; background: var(--surface-2); border-radius: 10px; padding: 10px 12px; font-size: 14px; display: grid; gap: 4px; }
+.fix-time__recorded > div { display: flex; justify-content: space-between; gap: 12px; }
+.fix-time__recorded dt { color: var(--muted-text); }
+.fix-time__recorded dd { margin: 0; text-align: right; }
+.fix-time__ask { display: grid; gap: 6px; }
+.fix-time__question { margin: 0; font-size: 16px; font-weight: 700; }
+.fix-time__hint, .fix-time__next { margin: 0; font-size: 13px; color: var(--muted-text); }
+.fix-time__next { margin-top: -6px; }
+.fix-time__times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.fix-time__preview { border: 1px solid var(--info-border); background: var(--info-bg); border-radius: 12px; padding: 12px; display: grid; gap: 8px; font-size: 14px; color: var(--info-text); }
+.fix-time__preview > div:not(.day-bar) { display: flex; justify-content: space-between; gap: 12px; }
+.fix-time__preview > div > :last-child { text-align: right; }
+.fix-time__preview .day-bar { height: 14px; background: var(--surface); }
+.day-bar__part--asking { background: #245f97; }
+.fix-time__total { border-top: 1px solid var(--info-border); padding-top: 6px; }
+.fix-time__none { margin: 0; font-size: 13px; }
+.fix-time__send { width: 100%; min-height: 48px; font-size: 16px; }
+/* The canvas's blue for time asked and the green for time added (owner asked for the canvas look, 17 Dec 2026). */
+:root { --ask-bg: #eaf4ff; --ask-border: #9bb4d1; --ask-text: #174879; --ask-strong: #245f97; --added-bg: #e7f5ec; --added-border: #a8d5b9; --added-text: #1f5f3a; --added-strong: #2f8a57; --clock-part: #8aa1b4; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --ask-bg: #12304f; --ask-border: #2d5a8c; --ask-text: #9bcaff; --ask-strong: #6eb4ff; --added-bg: #12301f; --added-border: #276a44; --added-text: #7ee2a8; --added-strong: #47cd89; --clock-part: #6b8396; } }
+:root[data-theme="dark"] { --ask-bg: #12304f; --ask-border: #2d5a8c; --ask-text: #9bcaff; --ask-strong: #6eb4ff; --added-bg: #12301f; --added-border: #276a44; --added-text: #7ee2a8; --added-strong: #47cd89; --clock-part: #6b8396; }
+.hours-day--asked { border-color: var(--ask-border); }
+.hours-badge--asked { background: var(--ask-bg); color: var(--ask-text); border: 1px solid var(--ask-border); }
+.hours-badge--approved { background: var(--added-bg); color: var(--added-text); border: 1px solid var(--added-border); }
+.hours-day__row--approved dt, .hours-day__row--approved dd { color: var(--added-text); }
+.hours-day__row--waiting dt, .hours-day__row--waiting dd { color: var(--ask-text); }
+.day-bar__part--clock, .day-bar-key__clock { background: var(--clock-part); }
+.day-bar__part--approved, .day-bar-key__approved { background: var(--added-strong); }
+.day-bar__part--waiting, .day-bar-key__waiting { background: repeating-linear-gradient(45deg, var(--ask-border) 0 4px, var(--ask-bg) 4px 8px); }
+.day-bar__part--asking { background: var(--ask-strong); }
+.fix-time__preview { border-color: var(--ask-border); background: var(--ask-bg); color: var(--ask-text); }
+.fix-time__total { border-top-color: var(--ask-border); }
+.fix-time__preview > div > :last-child { white-space: nowrap; }

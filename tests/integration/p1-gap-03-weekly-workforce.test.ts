@@ -347,7 +347,7 @@ describe("P1-GAP-03 R1 focused proof", () => {
         FROM bm.unscheduled_work u CROSS JOIN generate_series(1,3000) i WHERE u.tenant_id=$1 AND u.id=$2) INSERT INTO bm.unscheduled_work SELECT (record).* FROM generated`, [target.tenantId, request.id, prefix]);
       await client.query(`WITH generated AS MATERIALIZED (SELECT jsonb_populate_record(NULL::bm.unscheduled_work_revisions,
         to_jsonb(r) || jsonb_build_object('id',md5($3||'requestrevision'||i)::uuid,'unscheduled_work_id',md5($3||'request'||i)::uuid,'approved_time_log_id',NULL,'state','pending','reviewed_by',NULL,'reviewed_at',NULL,'review_notes',NULL,'change','submitted',
-          'starts_at',timestamptz '2026-01-01 12:00Z'+i*interval '1 minute','ends_at',timestamptz '2026-01-01 14:00Z'+i*interval '1 minute')) AS record
+          'starts_at',timestamptz '2025-12-01 12:00Z'+i*interval '1 minute','ends_at',timestamptz '2025-12-01 14:00Z'+i*interval '1 minute')) AS record
         FROM bm.unscheduled_work_revisions r JOIN bm.unscheduled_work u ON u.tenant_id=r.tenant_id AND u.current_revision_id=r.id
         CROSS JOIN generate_series(1,3000) i WHERE u.tenant_id=$1 AND u.id=$2) INSERT INTO bm.unscheduled_work_revisions SELECT (record).* FROM generated`, [target.tenantId, request.id, prefix]);
       await client.query("COMMIT");

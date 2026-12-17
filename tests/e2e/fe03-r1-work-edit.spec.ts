@@ -195,19 +195,18 @@ for (const sample of [
       const page = await context.newPage();
       await page.goto(`/workforce?location=${locationId}`);
       await page.getByRole('button', { name: 'Ask for extra time' }).click();
-      const creationForm = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Record extra hours', exact: true, level: 2 }) });
+      const creationForm = page.locator('form[data-kept-form^="hours.own-extra:"]');
       // the form needs the employee's work location (for its time zone); wait until it has loaded
       await expect(creationForm.locator('select[name=employee_location_id] option')).toHaveCount(1);
+      // A From time that does not exist (spring forward) or happens twice (fall back) is refused before sending.
       await creationForm.getByLabel('Day you started', { exact: true }).fill(sample.date);
-      await creationForm.getByLabel('From', { exact: true }).fill(sample.error === 'nonexistent' ? '01:30' : '00:30');
-      await creationForm.getByLabel('To', { exact: true }).fill(sample.error === 'nonexistent' ? '03:30' : '02:30');
-      await creationForm.getByLabel('Break from (optional)', { exact: true }).fill(sample.invalid.slice(11, 16));
-      await creationForm.getByLabel('Break to (optional)', { exact: true }).fill(sample.error === 'nonexistent' ? '02:45' : '01:50');
-      await creationForm.getByLabel('What did you work on?', { exact: true }).fill('Reject invalid break');
+      await creationForm.getByLabel('From', { exact: true }).fill(sample.invalid.slice(11, 16));
+      await creationForm.getByLabel('To', { exact: true }).fill('04:00');
+      await creationForm.getByLabel('What happened?', { exact: true }).fill('Reject invalid start');
       let creations = 0;
       page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/me/unscheduled-work')) creations++; });
-      await creationForm.getByRole('button', { name: 'Send for review' }).click();
-      await expect(creationForm.getByLabel('Break from (optional)', { exact: true })).toHaveAttribute('aria-invalid', 'true');
+      await creationForm.getByRole('button', { name: /for review$/u }).click();
+      await expect(creationForm.getByLabel('From', { exact: true })).toHaveAttribute('aria-invalid', 'true');
       await expect(creationForm.locator('.field-error').first()).toContainText(sample.error === 'nonexistent' ? 'does not exist' : 'twice');
       expect(creations).toBe(0);
       await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();

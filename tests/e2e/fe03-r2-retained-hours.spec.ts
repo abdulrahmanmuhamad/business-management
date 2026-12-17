@@ -56,7 +56,9 @@ test('FE03-R2-QA-01 record-bound personal Hours survives assignment loss without
     expect(logCreate.status()).toBe(201); const log = await logCreate.json();
     const logPath = `/api/v1/me/time-logs/${log.id}/corrections`;
 
-    const approvedCreate = await ctx.request.post('/api/v1/me/unscheduled-work', { headers: headers(), data: { ...body, reason: 'Before-loss approved exception' } });
+    const approvedCreate = await ctx.request.post('/api/v1/me/unscheduled-work', { headers: headers(), data: { ...body, starts_at: '2026-10-06T13:00:00.123456Z', ends_at: '2026-10-06T15:00:00.123456Z',
+      breaks: [{ starts_at: '2026-10-06T13:30:00.123456Z', ends_at: '2026-10-06T13:45:00.123456Z' }], reason: 'Before-loss approved exception' } });
+    // Its own hours: once approved it is a time record, and another request may not cover the same time (migration 268).
     expect(approvedCreate.status()).toBe(201); const approvedOriginal = await approvedCreate.json();
     const approval = await owner.request.post(`/api/v1/unscheduled-work/${approvedOriginal.id}/decision`, { headers: headers(), data: { expected_version: 1, decision: 'approve', notes: 'Explicit work review' } });
     expect(approval.status()).toBe(200); const approved = await approval.json();

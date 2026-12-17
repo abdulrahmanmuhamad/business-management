@@ -479,8 +479,9 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <button className="module-button module-button--secondary" type="button" onClick={() => { void load(true); setWeekKey((key) => key + 1); void clockControls.refresh(); }}>Refresh</button></div>
         {ownDialog === 'time' && <ModalDialog title="I forgot to clock in or out" sub="Enter when you started and finished a shift." onClose={() => setOwnDialog(null)}><Notice state={status} />{ownTimeForm}</ModalDialog>}
         {ownDialog === 'extra' && fixing && <ModalDialog title="Fix my time" sub={fixing.day && fixing.person ? `${dayLabel(fixing.day.planned_start ?? fixing.day.recorded_start, fixing.person.timezone)} · ${fixing.person.location_name}` : "Pick the day you worked."} onClose={() => setOwnDialog(null)}>
-          <FixMyTime people={fixing.people} person={fixing.person} day={fixing.day} defaultDate={today(String(fixing.person?.timezone ?? ownLocations[0]?.timezone ?? timezone))} onSend={sendFix}
-            onSent={(sent) => { setOwnDialog(null); setFixing(null); setStatus({ tone: "success", message: `Sent ${duration(String(sent))} for review.` }); setWeekKey((key) => key + 1); void load(); }} /></ModalDialog>}
+          <FixMyTime locations={ownLocations.map((item, index) => ({ id: String(item.id), name: valueOf(item, "location_name") || `Authorized location ${index + 1}`, timezone: String(item.timezone ?? timezone) }))}
+            people={fixing.people} person={fixing.person} day={fixing.day} defaultDate={today(String(fixing.person?.timezone ?? ownLocations[0]?.timezone ?? timezone))} locationId={locationId} onSend={sendFix}
+            onSent={(sent, close) => { if (close) { setOwnDialog(null); setFixing(null); } setStatus({ tone: "success", message: `Sent ${duration(String(sent))} for review.` }); setWeekKey((key) => key + 1); void load(); }} /></ModalDialog>}
       </>}
       <div className="module-grid module-grid--two" hidden={!(on('hours') || on('exact'))}>
         {!teamOnly && !personal && ownTimeForm}

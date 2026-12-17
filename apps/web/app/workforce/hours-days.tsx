@@ -2,7 +2,7 @@
 
 import type { HoursDay, HoursPerson } from "@bm/database";
 import { clockTime, duration } from "./clock-panel";
-import { markExtraTime } from "../../lib/extra-time-days";
+import { coveredMs, markExtraTime, mergeSpans, type Span } from "../../lib/extra-time-days";
 
 /** "Mon, Nov 9" in the location's time zone. */
 export function dayLabel(value: string | null, timezone: string): string {
@@ -31,38 +31,99 @@ export function DayBadges({ day, onTime }: { readonly day: HoursDay; readonly on
   return <span className="hours-badges">{badges.map((badge) => <span key={badge.text} className={`hours-badge hours-badge--${badge.tone}`}>{badge.text}</span>)}</span>;
 }
 
-/** One row per shift (or extra time) in a person's week. Extra time asked or approved shows on its shift day. */
+const ms = (value: string | null) => value === null ? Number.NaN : Date.parse(value);
+const spanOf = (start: string | null, end: string | null): Span | null => { const a = ms(start), b = ms(end); return Number.isFinite(a) && Number.isFinite(b) && b > a ? [a, b] : null; };
+
+/** One shift day with the extra time asked or approved on it, every hour counted once (owner, 17 Dec 2026). */
+export interface DayView {
+  readonly day: HoursDay;
+  readonly index: number;
+  /** The clock (or approved extra on its own day) part. */
+  readonly clock: Span | null;
+  readonly approved: readonly { readonly span: Span; readonly seconds: number }[];
+  readonly waiting: readonly { readonly id: string; readonly span: Span; readonly reason: string }[];
+  /** Seconds counted for the day: clock plus approved time not already on the clock. */
+  readonly totalSeconds: number | null;
+  /** The day's total if every waiting part is approved. */
+  readonly ifApprovedSeconds: number;
+}
+
+export function dayViews(person: HoursPerson, showPaid = true): DayView[] {
+  const marks = markExtraTime(person.days, person.requests, person.timezone);
+  const views: DayView[] = [];
+  for (const [index, day] of person.days.entries()) {
+    if (marks.folded.has(index)) continue;
+    const clock = spanOf(day.recorded_start, day.recorded_end) ?? (day.clock_started_at ? spanOf(day.clock_started_at, new Date().toISOString()) : null);
+    const approved = (marks.approved.get(index) ?? []).flatMap((position) => {
+      const item = person.days[position], span = item ? spanOf(item.recorded_start, item.recorded_end) : null;
+      return item && span ? [{ span, seconds: Number(showPaid ? item.paid_seconds : item.worked_seconds) }] : [];
+    });
+    const waiting = (marks.waiting.get(index) ?? []).flatMap((ask) => { const span = spanOf(ask.starts_at, ask.ends_at); return span ? [{ id: ask.id, span, reason: ask.reason }] : []; });
+    const clockSeconds = day.recorded_start ? Number(showPaid ? day.paid_seconds : day.worked_seconds) : null;
+    // Approved time over the clock (saved before migration 268) is counted once.
+    const approvedSpans = mergeSpans(approved.map((item) => item.span));
+    const approvedSeconds = approved.reduce((total, item) => total + item.seconds, 0) - (clock ? coveredMs(clock, approvedSpans) / 1000 : 0);
+    const base = clockSeconds === null && approved.length === 0 ? (day.planned_start && !day.recorded_start ? Number(day.planned_seconds) : null) : (clockSeconds ?? 0) + Math.max(0, approvedSeconds);
+    const known = [...(clock ? [clock] : []), ...approvedSpans];
+    const extra = waiting.reduce((total, item) => total + (item.span[1] - item.span[0] - coveredMs(item.span, known)) / 1000, 0);
+    views.push({ day, index, clock, approved, waiting, totalSeconds: base, ifApprovedSeconds: (clockSeconds ?? 0) + Math.max(0, approvedSeconds) + Math.max(0, extra) });
+  }
+  return views;
+}
+
+/** Seconds counted for the week, each hour once. */
+export function weekSeconds(person: HoursPerson, showPaid = true): number {
+  return dayViews(person, showPaid).reduce((total, view) => total + (view.day.recorded_start || view.approved.length > 0 ? view.totalSeconds ?? 0 : 0), 0);
+}
+
+function DayBar({ view }: { readonly view: DayView }) {
+  const all = [...(view.clock ? [view.clock] : []), ...view.approved.map((item) => item.span), ...view.waiting.map((item) => item.span)];
+  const from = Math.min(...all.map((span) => span[0])), to = Math.max(...all.map((span) => span[1])), width = to - from;
+  if (!(width > 0)) return null;
+  const place = (span: Span) => ({ left: `${((span[0] - from) / width) * 100}%`, width: `${((span[1] - span[0]) / width) * 100}%` });
+  return <div className="day-bar" aria-hidden="true">
+    {view.waiting.map((item) => <span key={item.id} className="day-bar__part day-bar__part--waiting" style={place(item.span)} />)}
+    {view.approved.map((item, at) => <span key={`a${at}`} className="day-bar__part day-bar__part--approved" style={place(item.span)} />)}
+    {view.clock && <span className="day-bar__part day-bar__part--clock" style={place(view.clock)} />}
+  </div>;
+}
+
+const range = (span: Span, tz: string) => `${clockTime(new Date(span[0]).toISOString(), tz)} – ${clockTime(new Date(span[1]).toISOString(), tz)}`;
+const length = (span: Span) => duration(String((span[1] - span[0]) / 1000));
+
+/** One card per shift day: the clock, extra time added or waiting on it, one total (canvas "The day after, counted once"). */
 export function DayList({ person, onFix, onLonger, showPaid = true }: { readonly person: HoursPerson; readonly onFix?: (day: HoursDay) => void; readonly onLonger?: (day: HoursDay) => void; readonly showPaid?: boolean }) {
   const tz = person.timezone;
   if (person.days.length === 0) return <p className="field-note">No shifts this week.</p>;
-  const marks = markExtraTime(person.days, person.requests, tz);
-  return <ul className="hours-days">
-    {person.days.map((day, index) => {
-      if (marks.folded.has(index)) return null;
-      const waiting = marks.waiting.get(index) ?? [];
-      const approved = (marks.approved.get(index) ?? []).map((position) => person.days[position]).filter((item): item is HoursDay => item !== undefined);
-      const extraSeconds = approved.reduce((total, item) => total + Number(showPaid ? item.paid_seconds : item.worked_seconds), 0);
-      const planned = day.planned_start ? `${clockTime(day.planned_start, tz)} – ${clockTime(day.planned_end, tz)}` : "";
-      const recorded = day.recorded_start ? `${clockTime(day.recorded_start, tz)} – ${clockTime(day.recorded_end, tz)}` : day.clock_started_at ? "clock" : "";
-      const paidDiffers = day.recorded_start !== null && day.paid_seconds !== day.worked_seconds;
-      const ownHours = day.recorded_start ? Number(showPaid ? day.paid_seconds : day.worked_seconds) : day.planned_start ? Number(day.planned_seconds) : null;
-      return <li key={`${day.shift_id ?? "extra"}-${index}`} className={`hours-day${waiting.length > 0 ? " hours-day--asked" : ""}`}>
-        <div className="hours-day__top"><strong>{dayLabel(day.planned_start ?? day.recorded_start, tz)}{day.kind === "extra" ? " · extra" : ""}</strong>
-          <span className="hours-day__hours">{ownHours === null && extraSeconds === 0 ? "" : duration(String((ownHours ?? 0) + extraSeconds))}</span></div>
-        <div className="hours-day__detail">
-          {planned && <span>Planned {planned}</span>}{recorded && <span>{day.kind === "extra" ? "Approved " : day.recorded_start ? "Recorded " : ""}{day.recorded_start ? recorded : `Clocked in ${clockTime(day.clock_started_at, tz)}`}</span>}
-          {day.auto_stop === "auto" && <span>Ended by the system at the end of the shift.</span>}
-          {Number(day.break_seconds) > 0 && <span>Break {duration(day.break_seconds)}</span>}
-          {showPaid && paidDiffers && <span>{Number(day.paid_seconds) > Number(day.worked_seconds) ? `Within ${person.on_time_minutes} min, paid as scheduled` : "Paid as recorded"}</span>}
-          {approved.map((item, at) => <span key={`approved-${at}`}>Extra time approved {clockTime(item.recorded_start, tz)} – {clockTime(item.recorded_end, tz)}, added to this day.</span>)}
-        </div>
-        <div className="hours-day__foot"><DayBadges day={day} onTime={person.on_time_minutes} />
-          {waiting.length > 0 && <span className="hours-badge hours-badge--asked">Extra time asked · Waiting</span>}
-          {approved.length > 0 && <span className="hours-badge hours-badge--ok hours-badge--approved">Extra time approved · +{duration(String(extraSeconds))}</span>}
-          {onLonger && day.auto_stop && waiting.length === 0 && <button type="button" className="text-link pnc-days__csv" onClick={() => onLonger(day)}>I worked longer</button>}
-          {onFix && day.records.length > 0 && <button type="button" className="text-link pnc-days__csv" onClick={() => onFix(day)}>Fix this time</button>}</div>
-        {waiting.map((ask) => <p key={ask.id} className="hours-day__ask"><strong>Asked for {duration(ask.seconds)} more</strong> · {clockTime(ask.starts_at, tz)} – {clockTime(ask.ends_at, tz)} · “{ask.reason}”<br /><span>A manager will approve or reject it.</span></p>)}
-      </li>;
-    })}
-  </ul>;
+  const views = dayViews(person, showPaid);
+  const barred = views.some((view) => view.approved.length > 0 || view.waiting.length > 0);
+  const started = (day: HoursDay) => day.status !== "planned";
+  return <>
+    <ul className="hours-days">
+      {views.map((view) => {
+        const { day } = view;
+        const paidDiffers = day.recorded_start !== null && day.paid_seconds !== day.worked_seconds;
+        return <li key={`${day.shift_id ?? "extra"}-${view.index}`} className={`hours-day${view.waiting.length > 0 ? " hours-day--asked" : ""}`}>
+          <div className="hours-day__top"><strong>{dayLabel(day.planned_start ?? day.recorded_start, tz)}{day.kind === "extra" ? " · extra" : ""}</strong>
+            <span className="hours-day__hours">{view.totalSeconds === null ? "" : duration(String(view.totalSeconds))}</span></div>
+          {(view.approved.length > 0 || view.waiting.length > 0) && <DayBar view={view} />}
+          <dl className="hours-day__rows">
+            {day.planned_start && !day.recorded_start && <div><dt>Planned</dt><dd>{clockTime(day.planned_start, tz)} – {clockTime(day.planned_end, tz)}</dd></div>}
+            {day.recorded_start && view.clock && <div><dt>{day.kind === "extra" ? "Approved" : "Clock"}</dt><dd>{range(view.clock, tz)} · {length(view.clock)}</dd></div>}
+            {!day.recorded_start && day.clock_started_at && <div><dt>Clock</dt><dd>Clocked in {clockTime(day.clock_started_at, tz)}</dd></div>}
+            {Number(day.break_seconds) > 0 && <div><dt>Break</dt><dd>{duration(day.break_seconds)}</dd></div>}
+            {showPaid && paidDiffers && <div><dt>Paid</dt><dd>{Number(day.paid_seconds) > Number(day.worked_seconds) ? `as scheduled, within ${person.on_time_minutes} min` : "as recorded"}</dd></div>}
+            {view.approved.map((item, at) => <div key={`a${at}`} className="hours-day__row--approved"><dt>Added, approved</dt><dd>{range(item.span, tz)} · {length(item.span)}</dd></div>)}
+            {view.waiting.map((item) => <div key={item.id} className="hours-day__row--waiting"><dt>Asked, waiting</dt><dd>{range(item.span, tz)} · {length(item.span)}</dd></div>)}
+          </dl>
+          <div className="hours-day__foot"><span className="hours-badges"><DayBadges day={day} onTime={person.on_time_minutes} />
+            {view.approved.length > 0 && <span className="hours-badge hours-badge--approved">Time fixed · approved</span>}
+            {view.waiting.length > 0 && <span className="hours-badge hours-badge--asked">Time fix waiting · {duration(String(view.ifApprovedSeconds))} if approved</span>}</span>
+            {onLonger && day.kind === "shift" && started(day) && view.waiting.length === 0 && <button type="button" className="text-link pnc-days__csv" onClick={() => onLonger(day)}>Fix my time</button>}
+            {onFix && day.records.length > 0 && <button type="button" className="text-link pnc-days__csv" onClick={() => onFix(day)}>Fix this time</button>}</div>
+        </li>;
+      })}
+    </ul>
+    {barred && <p className="day-bar-key"><span><i className="day-bar-key__clock" /> Clock</span><span><i className="day-bar-key__approved" /> Added, approved</span><span><i className="day-bar-key__waiting" /> Asked, waiting (not counted yet)</span></p>}
+  </>;
 }

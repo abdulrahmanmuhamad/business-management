@@ -17,7 +17,7 @@ import {
 } from "../module-client-utils";
 import { authorizedWorkBreaks, editedWorkInstant } from '../../lib/work-record-edit';
 import { WorkCorrectionFields } from './work-correction-fields';
-import { ClockPanel } from "./clock-panel";
+import { ClockPanel, duration } from "./clock-panel";
 import { MyWeek } from "./my-week";
 import { TeamHours } from "./team-hours";
 import { useWorkClock } from "./use-work-clock";
@@ -26,8 +26,10 @@ import { useConfirm } from "../confirm-dialog";
 import { KeptForm, resetSubmittedForm, usePendingFinalization, finalizationUnconfirmed, keptValues, formScopeKey } from "../form-session";
 import { Field, focusFirstInvalid } from "../form-field";
 import { readDayWorkTimes, readWorkTimes, type DayWorkTimeErrors, type WorkTimeErrors } from "../../lib/work-times-form";
-import { ExtraTimeFields, type ExtraTimePrefill } from "./extra-time-fields";
-import type { HoursDay } from "@bm/database";
+import { ExtraTimeFields } from "./extra-time-fields";
+import { FixMyTime, type FixMyTimeBody } from "./fix-my-time";
+import { dayLabel } from "./hours-days";
+import type { HoursDay, HoursPerson } from "@bm/database";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
 import { WeeklyWorkforceComparison } from "./weekly-workforce-comparison";
 
@@ -242,18 +244,13 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
 
   const [timeErrors, setTimeErrors] = useState<Record<string, WorkTimeErrors>>({});
   const [extraErrors, setExtraErrors] = useState<Record<string, DayWorkTimeErrors & { reason?: string }>>({});
-  const [extraPrefill, setExtraPrefill] = useState<ExtraTimePrefill | null>(null);
-  function askExtra(day?: HoursDay, dayZone?: string) {
-    // "I worked longer" opens on the day the person tapped (the day their shift starts), not the day it ends,
-    // so a night shift on Mon 14 Dec opens on 14 Dec. From starts at the shift end only when that is the same day.
-    const zone = dayZone ?? String(ownLocations[0]?.timezone ?? timezone);
-    const first = day?.planned_start ?? day?.recorded_start ?? null, last = day?.recorded_end ?? day?.planned_end ?? null;
-    if (first) {
-      const startLocal = localInputIn(String(first), zone), endLocal = last ? localInputIn(String(last), zone) : "";
-      setExtraPrefill({ date: startLocal.slice(0, 10), ...(endLocal.slice(0, 10) === startLocal.slice(0, 10) ? { start: endLocal.slice(11, 16) } : {}) });
-    } else setExtraPrefill(null);
-    setExtraErrors(current => ({ ...current, "unscheduled-own": {} }));
-    setOwnDialog('extra');
+  const [fixing, setFixing] = useState<{ day: HoursDay | null; person: HoursPerson | null; people: readonly HoursPerson[] } | null>(null);
+  /** "Fix my time" on a day (or for any day from the button under the week): one form, only missing time is sent. */
+  function askExtra(day: HoursDay | null, person: HoursPerson | null, people: readonly HoursPerson[]) {
+    setFixing({ day, person, people }); setOwnDialog('extra');
+  }
+  async function sendFix(body: FixMyTimeBody) {
+    await apiSend("/api/v1/me/unscheduled-work", "POST", body, idempotencyKey("own-unscheduled"), undefined, undefined, intentAt('hours.unscheduled', locationId));
   }
   /** Reads the start, end and break fields; on a problem shows it beside the field and returns null. */
   function readTimes(form: FormData, zone: string, key: string, element: HTMLFormElement) {
@@ -332,7 +329,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       const reset = resetSubmittedForm(formElement, form);
       await load();
       setStatus({ tone: "success", message: scope === "own" ? "Unscheduled-work request submitted for review." : "Manager unscheduled work submitted." });
-      if (scope === "own") { if (reset) { setOwnDialog(null); setExtraPrefill(null); } setWeekKey((key) => key + 1); }
+      if (scope === "own") { if (reset) setOwnDialog(null); setWeekKey((key) => key + 1); }
     } catch (error) {
       submitRefused(error, scope === "own"); setStatus({ tone: "error", message: refusedText(error, "Unscheduled work was not submitted.") });
     } finally {
@@ -437,7 +434,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <h2>{personal ? 'Record extra hours' : 'Own Unscheduled Work'}</h2>
           {personal && <p className="field-note">Add hours you worked outside your scheduled shift. They are sent for review.</p>}
           <Field label="Work location"><select name="employee_location_id">{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
-          <ExtraTimeFields key={extraPrefill === null ? 'blank' : `${extraPrefill.date}:${extraPrefill.start ?? ''}`} errors={extraErrors["unscheduled-own"]} prefill={extraPrefill}
+          <ExtraTimeFields errors={extraErrors["unscheduled-own"]} prefill={null}
             defaultDate={today(String(ownLocations[0]?.timezone ?? timezone))} reasonLabel={personal ? 'What did you work on?' : 'Reason'} reasonError={extraErrors["unscheduled-own"]?.reason} />
           <button className="module-button" disabled={busy} type="submit">{personal ? 'Send for review' : 'Submit For Review'}</button>
         </KeptForm>
@@ -481,7 +478,10 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         <div className="my-week__tools"><button type="button" className="text-link pnc-days__csv my-week__exact" aria-expanded={exactOpen} onClick={() => setExactOpen((open) => !open)}>{exactOpen ? 'Hide exact times' : 'Show exact times (to the second)'}</button>
           <button className="module-button module-button--secondary" type="button" onClick={() => { void load(true); setWeekKey((key) => key + 1); void clockControls.refresh(); }}>Refresh</button></div>
         {ownDialog === 'time' && <ModalDialog title="I forgot to clock in or out" sub="Enter when you started and finished a shift." onClose={() => setOwnDialog(null)}><Notice state={status} />{ownTimeForm}</ModalDialog>}
-        {ownDialog === 'extra' && <ModalDialog title="Ask for extra time" sub="Time outside your shift. A manager approves it." onClose={() => setOwnDialog(null)}><Notice state={status} />{ownExtraForm}</ModalDialog>}
+        {ownDialog === 'extra' && fixing && <ModalDialog title="Fix my time" sub={fixing.day && fixing.person ? `${dayLabel(fixing.day.planned_start ?? fixing.day.recorded_start, fixing.person.timezone)} · ${fixing.person.location_name}` : "Pick the day you worked."} onClose={() => setOwnDialog(null)}>
+          <FixMyTime locations={ownLocations.map((item, index) => ({ id: String(item.id), name: valueOf(item, "location_name") || `Authorized location ${index + 1}`, timezone: String(item.timezone ?? timezone) }))}
+            people={fixing.people} person={fixing.person} day={fixing.day} defaultDate={today(String(fixing.person?.timezone ?? ownLocations[0]?.timezone ?? timezone))} locationId={locationId} onSend={sendFix}
+            onSent={(sent, close) => { if (close) { setOwnDialog(null); setFixing(null); } setStatus({ tone: "success", message: `Sent ${duration(String(sent))} for review.` }); setWeekKey((key) => key + 1); void load(); }} /></ModalDialog>}
       </>}
       <div className="module-grid module-grid--two" hidden={!(on('hours') || on('exact'))}>
         {!teamOnly && !personal && ownTimeForm}

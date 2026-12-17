@@ -36,7 +36,7 @@ test('Hours redesign: the late reminder clocks an employee in, the owner sees th
     await expect(page.locator('.my-week').getByText('On shift')).toBeVisible();
     await page.screenshot({ path: info.outputPath('my-hours.png'), fullPage: true });
     await page.getByRole('button', { name: 'Ask for extra time' }).click();
-    await expect(page.getByRole('dialog').getByRole('heading', { name: 'Ask for extra time' })).toBeVisible();
+    await expect(page.getByRole('dialog').getByRole('heading', { name: 'Fix my time' })).toBeVisible();
     await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
     expect(await noSideScroll(page)).toBe(true);
 

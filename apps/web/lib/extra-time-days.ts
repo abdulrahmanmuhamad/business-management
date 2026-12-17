@@ -53,3 +53,39 @@ export function markExtraTime<A extends AskLike>(days: readonly ShiftLike[], ask
   }
   return { waiting, approved, folded, unmatched };
 }
+
+/** A time span in epoch milliseconds, end exclusive. */
+export type Span = readonly [number, number];
+
+/** Merges spans that touch or overlap, sorted by start. */
+export function mergeSpans(spans: readonly Span[]): Span[] {
+  const sorted = spans.filter(([a, b]) => b > a).map(([a, b]) => [a, b] as [number, number]).sort((x, y) => x[0] - y[0]);
+  const merged: [number, number][] = [];
+  for (const span of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1]); else merged.push([span[0], span[1]]);
+  }
+  return merged;
+}
+
+/** Milliseconds of `span` covered by `spans`. */
+export function coveredMs(span: Span, spans: readonly Span[]): number {
+  return mergeSpans(spans).reduce((total, [a, b]) => total + Math.max(0, Math.min(b, span[1]) - Math.max(a, span[0])), 0);
+}
+
+/**
+ * The parts of the time a person really worked that are not recorded yet (owner, 17 Dec 2026): they enter their whole
+ * time for the day and only these parts are sent, so no hour is ever counted twice.
+ */
+export function missingSpans(want: Span, recorded: readonly Span[]): Span[] {
+  const parts: Span[] = [];
+  let at = want[0];
+  for (const [a, b] of mergeSpans(recorded)) {
+    if (b <= at || a >= want[1]) continue;
+    if (a > at) parts.push([at, a]);
+    at = Math.max(at, b);
+    if (at >= want[1]) break;
+  }
+  if (at < want[1]) parts.push([at, want[1]]);
+  return parts;
+}

@@ -10,7 +10,7 @@ export function Field({ label, error, required = false, children }: { readonly l
   const control = error && isValidElement(children)
     ? cloneElement(children as ReactElement<Record<string, unknown>>, { "aria-invalid": true, "aria-describedby": errorId, "aria-labelledby": labelId })
     : children;
-  return <label className="form-field"><span id={labelId}>{label}{required ? <span aria-hidden="true" className="required-mark"> * required</span> : null}</span>{control}{error ? <span id={errorId} className="field-error" role="alert">{error}</span> : null}</label>;
+  return <label className="form-field"><span id={labelId} className={required ? "required-label" : undefined}>{label}</span>{control}{error ? <span id={errorId} className="field-error" role="alert">{error}</span> : null}</label>;
 }
 
 /** The first field with a problem, so the form can move focus to it. */

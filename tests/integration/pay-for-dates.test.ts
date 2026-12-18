@@ -20,7 +20,9 @@ const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) 
 const today = new Date().toISOString().slice(0, 10);
 // The last Thursday (payday; weekly periods run Friday to Thursday) between 10 and 5 days ago.
 const thursday = (() => { for (let n = 5; n <= 11; n++) { const d = addDays(today, -n); if (new Date(`${d}T12:00:00Z`).getUTCDay() === 4) return d; } return ""; })();
-const days = Array.from({ length: 13 }, (_, i) => addDays(today, -13 + i));
+// Every day of period A and the chosen days of period B (thursday-6 .. thursday+4), whatever weekday the test runs on.
+// It used to be the 13 days before today, which left the first days of period A out from Friday to Monday.
+const days = Array.from({ length: 11 }, (_, i) => addDays(thursday, -6 + i));
 const periodA = { from: addDays(thursday, -6), through: thursday }, periodB = { from: addDays(thursday, 1), through: addDays(thursday, 7) };
 const range = { from: addDays(thursday, -3), through: addDays(thursday, 4) };
 

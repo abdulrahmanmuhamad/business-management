@@ -32,7 +32,10 @@ export function FixMyTime({ locations, people, person: initialPerson, day: initi
   /** After a send; `close` is false when the person typed more while it was sending (that typing stays, FX-06). */
   readonly onSent: (sentSeconds: number, close: boolean) => void;
 }) {
-  const [personId, setPersonId] = useState(initialPerson?.employee_location_id ?? locations[0]?.id ?? people[0]?.employee_location_id ?? "");
+  // The work locations can arrive after the form opens: until a location is chosen, use the first one as it loads
+  // (otherwise the form kept "" and Send did nothing).
+  const [chosenId, setPersonId] = useState(initialPerson?.employee_location_id ?? "");
+  const personId = chosenId || (locations[0]?.id ?? people[0]?.employee_location_id ?? "");
   const person = people.find((item) => item.employee_location_id === personId) ?? (initialDay ? initialPerson : null);
   const tz = person?.timezone ?? locations.find((item) => item.id === personId)?.timezone ?? "UTC";
   const fixed = initialDay !== null;

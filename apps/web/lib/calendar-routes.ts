@@ -2,7 +2,7 @@ import { monthClosedResponse } from "./month-closed";
 import { randomUUID } from 'node:crypto';
 import {
   databaseErrorCode, discardCalendarDrafts, copyCalendarDrafts, getCalendarPattern, listCalendar, publishCalendar, removeShiftAssignment, endDuplicateLocationRecord, listShiftsOutsideCalendar, removeShiftsOutsideCalendar, saveCalendarDraft,
-  setCalendarDayNeed, setCalendarPattern, readCalendarAutocopy, setCalendarAutocopy, type CalendarShiftInput
+  setCalendarDayNeed, setCalendarPattern, readCalendarAutocopy, setCalendarAutocopy, splitShift, undoShiftSplit, type CalendarShiftInput
 } from '@bm/database';
 import { authenticatedContext, policyPool } from './server-context';
 import { idempotencyKey, requireSameOrigin, requireSameOriginRead, uuidString } from './api-security';
@@ -179,6 +179,57 @@ export async function calendarRemoveShiftRoute(request: Request, context: { para
     }));
   } catch (e) {
     if (['BM409', '40001'].includes(databaseErrorCode(e))) return error('STATE_CONFLICT', 409, 'This shift changed since you opened it. Refresh and try again.');
+    return failure(e);
+  }
+}
+
+const localMinute = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/u.test(value);
+
+/**
+ * POST splits one published shift between its person and someone who covers the start, middle or end:
+ * { assignment_id, expected_version, cover_employee_location_id, cover_start, cover_end, reason } (location time).
+ */
+export async function calendarSplitShiftRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  const key = idempotencyKey(request);
+  if (key === null || !posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+  const body = await readPosJson(request).catch(() => null);
+  if (!record(body) || !keysAre(body, 'assignment_id,cover_employee_location_id,cover_end,cover_start,expected_version,reason') ||
+      typeof body.assignment_id !== 'string' || uuidString(body.assignment_id) === null ||
+      typeof body.cover_employee_location_id !== 'string' || uuidString(body.cover_employee_location_id) === null ||
+      !Number.isSafeInteger(body.expected_version) || Number(body.expected_version) < 1 ||
+      !localMinute(body.cover_start) || !localMinute(body.cover_end) ||
+      typeof body.reason !== 'string' || body.reason.trim().length === 0 || body.reason.length > 500) return error('INVALID_REQUEST', 400);
+  try {
+    return response(await splitShift(policyPool(), {
+      sessionId: c.session.session.id, locationId, assignmentId: body.assignment_id, expectedVersion: Number(body.expected_version),
+      coverEmployeeLocationId: body.cover_employee_location_id, coverStart: body.cover_start, coverEnd: body.cover_end,
+      reason: body.reason, idempotencyKey: key
+    }));
+  } catch (e) {
+    if (databaseErrorCode(e) === 'BM409' && e instanceof Error) return error('STATE_CONFLICT', 409, e.message.startsWith('the shift changed') ? 'This shift changed since you opened it. Refresh and try again.' : e.message);
+    return failure(e);
+  }
+}
+
+/** POST puts a split shift back together for its main person: { split_id, expected_version }. */
+export async function calendarUndoSplitRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  const key = idempotencyKey(request);
+  if (key === null || !posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+  const body = await readPosJson(request).catch(() => null);
+  if (!record(body) || !keysAre(body, 'expected_version,split_id') || typeof body.split_id !== 'string' || uuidString(body.split_id) === null ||
+      !Number.isSafeInteger(body.expected_version) || Number(body.expected_version) < 1) return error('INVALID_REQUEST', 400);
+  try {
+    return response(await undoShiftSplit(policyPool(), {
+      sessionId: c.session.session.id, locationId, splitId: body.split_id, expectedVersion: Number(body.expected_version), idempotencyKey: key
+    }));
+  } catch (e) {
+    if (databaseErrorCode(e) === 'BM409' && e instanceof Error) return error('STATE_CONFLICT', 409, e.message.startsWith('the split changed') ? 'This split changed since you opened it. Refresh and try again.' : e.message);
     return failure(e);
   }
 }

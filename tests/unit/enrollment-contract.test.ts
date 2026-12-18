@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("a87c91e5908cadd8c5676c70fd77acae9f85feda8faafa1011247e83609d4af4");
+      .toBe("3088190c7bbfe2a4aa8f950d4ed5ead45d1cc7fa9b0ac5e84064db3e5c1c532e");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -243,6 +243,41 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(createHash('sha256').update(fillParentBytes).digest('hex')).toBe('7d619961dd8fd5a03e028e3bb0aba09de50628754d7c2c7ffbb66c7097d71d2e');
     expect(fillDelta.parent_file_sha256).toBe('7d619961dd8fd5a03e028e3bb0aba09de50628754d7c2c7ffbb66c7097d71d2e');
     const fillParent=JSON.parse(fillParentBytes.toString('utf8')) as CommercialDocument;
+    // Split a shift (owner, 18 Dec 2026; migration 271) layers on pay for dates: two operations (split and undo), four
+    // schemas, and a calendar spot's published shift answering its split.
+    const splitDeltaBytes=readFileSync('docs/m0/contracts/shift-split-contract-delta.json');
+    expect(createHash('sha256').update(splitDeltaBytes).digest('hex')).toBe('35e52a225defbb5ae41c8cdff9535444e3d5d3820588cb297f6181194d100e28');
+    const splitDelta=JSON.parse(splitDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;
+      changed_operations:Record<string,{before:string;after:string}>;new_schemas:Record<string,string>;changed_schemas:Record<string,{before:string;after:string}>};
+    const splitParentBytes=execFileSync('git',['show',splitDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(splitParentBytes).digest('hex')).toBe('a87c91e5908cadd8c5676c70fd77acae9f85feda8faafa1011247e83609d4af4');
+    expect(splitDelta.parent_file_sha256).toBe('a87c91e5908cadd8c5676c70fd77acae9f85feda8faafa1011247e83609d4af4');
+    const splitParent=JSON.parse(splitParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreSplitBaseline(current:CommercialDocument):void{
+      expect(Object.keys(splitDelta.new_operations).sort()).toEqual(["post /locations/{locationId}/shift-split","post /locations/{locationId}/shift-split-undo"]);
+      for(const[key,hash]of Object.entries(splitDelta.new_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(splitParent.paths[path]?.[method],key).toBeUndefined();
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing split operation');
+        expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(item,method);
+        if(Object.keys(item).length===0)Reflect.deleteProperty(current.paths,path);
+      }
+      expect(splitDelta.changed_operations).toEqual({});
+      expect(Object.keys(splitDelta.new_schemas).sort()).toEqual(["CodeShiftSplit","CodeShiftSplitPart","CodeSplitShiftResult","CodeUndoShiftSplitResult"]);
+      for(const[name,hash]of Object.entries(splitDelta.new_schemas)){
+        expect(splitParent.components.schemas[name],name).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(Object.keys(splitDelta.changed_schemas).sort()).toEqual(["CodeCalendarSpotPublished"]);
+      for(const[name,patch]of Object.entries(splitDelta.changed_schemas)){
+        expect(operationHash(splitParent.components.schemas[name]),name).toBe(patch.before);expect(operationHash(current.components.schemas[name]),name).toBe(patch.after);
+        type Props={properties:Record<string,unknown>};
+        const before=splitParent.components.schemas[name] as Props,after=current.components.schemas[name] as Props;
+        expect(Object.keys(after.properties).filter(key=>!(key in before.properties)).sort()).toEqual(["split"]);
+        current.components.schemas[name]=structuredClone(splitParent.components.schemas[name]);
+      }
+      expect(current).toEqual(splitParent);
+    }
     // Pay for chosen dates (owner, 15 Dec 2026; migration 267) layers on that: two operations (quote and pay), three
     // schemas, and the person's pay answering the schedule in force and a waiting schedule change.
     const payDatesDeltaBytes=readFileSync('docs/m0/contracts/pay-for-dates-contract-delta.json');
@@ -353,6 +388,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restoreSplitBaseline(current);
       restorePayDatesBaseline(current);
       restoreTankFillBaseline(current);
       restoreTankBaseline(current);

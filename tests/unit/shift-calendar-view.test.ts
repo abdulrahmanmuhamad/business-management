@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CalendarListDay, CalendarSpot } from '@bm/database';
-import { copyPlan, draftSpots, dutiesText, isMissing, missingCount, shiftMonth, shiftSpan, visibleRange } from '../../apps/web/lib/shift-calendar-view';
+import { clockLabel, copyPlan, draftSpots, dutiesText, hoursLabel, initials, isMissing, minutesBetween, missingCount, shiftMonth, shiftSpan, visibleRange } from '../../apps/web/lib/shift-calendar-view';
 
 const spot = (extra: Partial<CalendarSpot> = {}): CalendarSpot => ({ spot: 1, beyond_needed: false, published: null, draft: null, ...extra });
 const person = { assignment_id: 'a', employee_location_assignment_id: 'e', overlap_approved: false };
@@ -57,5 +57,21 @@ describe('publish day and duties', () => {
   it('words report duties plainly', () => {
     expect(dutiesText([])).toBe('none');
     expect(dutiesText(['pos_report', 'pnc_report'])).toBe('PNC report, POS report');
+  });
+});
+
+describe('schedule redesign helpers (owner, 18 Dec 2026)', () => {
+  it('counts minutes for minute and second local times, and overnight', () => {
+    expect(minutesBetween('2026-12-21T09:00', '2026-12-21T13:00')).toBe(240);
+    expect(minutesBetween('2026-12-21T09:00:00', '2026-12-21T13:30:00')).toBe(270);
+    expect(minutesBetween('2026-12-21T23:00:00', '2026-12-22T01:00:00')).toBe(120);
+    expect(minutesBetween('', '')).toBe(0);
+  });
+  it('labels clocks, hours and initials', () => {
+    expect(clockLabel('2026-12-21T00:15:00')).toBe('12:15 AM');
+    expect(clockLabel('13:05')).toBe('1:05 PM');
+    expect(initials('Hesham Ali Saleh')).toBe('HS');
+    expect(initials('  ')).toBe('?');
+    expect(typeof hoursLabel(270)).toBe('string');
   });
 });

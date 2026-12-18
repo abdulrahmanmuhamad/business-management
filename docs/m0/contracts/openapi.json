@@ -102453,6 +102453,10 @@
             ],
             "description": "The person's name, also when this work record has ended."
           },
+          "version": {
+            "type": "number",
+            "description": "The published shift's version, for Split and Remove (migration 271)."
+          },
           "split": {
             "anyOf": [
               {
@@ -102492,6 +102496,10 @@
               "string",
               "null"
             ]
+          },
+          "version": {
+            "type": "number",
+            "description": "Published version, for removing the shift."
           }
         },
         "required": [

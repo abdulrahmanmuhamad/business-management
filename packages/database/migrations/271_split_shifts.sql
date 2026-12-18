@@ -12,7 +12,8 @@
 --   * The cover must be active at the location and free (no other shift or coverage at that time).
 --   * Undo split puts one shift back for the main person while no part has started or has anything recorded.
 --   * A split spot can't be drafted or removed; undo the split first.
---   bm.list_calendar shows the split on the spot.
+--   bm.list_calendar shows the split on the spot, and the published shift's version (for Split and Remove),
+--   also on shifts outside the calendar (removed one by one from the By person view).
 -- Append-only.
 
 GRANT CREATE ON SCHEMA bm TO bm_queue_executor;
@@ -309,10 +310,14 @@ BEGIN
   FOR item IN SELECT * FROM (VALUES
     ('bm.list_calendar(uuid,uuid,date,date)', ARRAY[
       ['''person'', bm.record_person_name(context.tenant_id, v_pub.relation));',
-       '''person'', bm.record_person_name(context.tenant_id, v_pub.relation), ''split'', bm.shift_split_view(context.tenant_id, v_pub.assignment_id));'],
+       '''person'', bm.record_person_name(context.tenant_id, v_pub.relation), ''version'', v_pub.version, ''split'', bm.shift_split_view(context.tenant_id, v_pub.assignment_id));'],
+      ['SELECT a.id AS assignment_id, a.employee_location_assignment_id AS relation, (a.overlap_approved_at IS NOT NULL) AS overlap',
+       'SELECT a.id AS assignment_id, a.employee_location_assignment_id AS relation, (a.overlap_approved_at IS NOT NULL) AS overlap, a.version AS version'],
       ['AND NOT EXISTS (SELECT 1 FROM bm.calendar_slot_assignments c WHERE c.tenant_id = a.tenant_id AND c.assignment_id = a.id);',
        'AND NOT EXISTS (SELECT 1 FROM bm.calendar_slot_assignments c WHERE c.tenant_id = a.tenant_id AND c.assignment_id = a.id)
-       AND NOT EXISTS (SELECT 1 FROM bm.shift_split_parts sp WHERE sp.tenant_id = a.tenant_id AND sp.assignment_id = a.id);']]),
+       AND NOT EXISTS (SELECT 1 FROM bm.shift_split_parts sp WHERE sp.tenant_id = a.tenant_id AND sp.assignment_id = a.id);'],
+      ['''local_end'', a.local_end_at, ''person'', bm.record_person_name(a.tenant_id, a.employee_location_assignment_id))',
+       '''local_end'', a.local_end_at, ''person'', bm.record_person_name(a.tenant_id, a.employee_location_assignment_id), ''version'', a.version)']]),
     ('bm.list_shifts_outside_calendar(uuid,uuid)', ARRAY[
       ['AND NOT EXISTS (SELECT 1 FROM bm.calendar_slot_assignments c WHERE c.tenant_id = a.tenant_id AND c.assignment_id = a.id);',
        'AND NOT EXISTS (SELECT 1 FROM bm.calendar_slot_assignments c WHERE c.tenant_id = a.tenant_id AND c.assignment_id = a.id)

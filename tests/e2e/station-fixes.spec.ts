@@ -92,17 +92,20 @@ test('The owner removes a person from one shift in Team week; overlapping shifts
   const owner = await actorContext(browser, target.owner);
   try {
     const page = await owner.newPage();
+    // Owner, 18 Dec 2026: Team week is the calendar's Week · By person view.
     await page.goto(`/schedule?location=${location}`);
+    await page.getByRole('button', { name: 'Week', exact: true }).click();
+    await page.getByRole('button', { name: 'By person', exact: true }).click();
     const week = page.getByRole('region', { name: 'Weekly employee calendar' });
     const today = new Date().toISOString().slice(0, 10), shiftDay = new Date(Date.now() + 26 * 3600_000).toISOString().slice(0, 10);
     if (monday(shiftDay) !== monday(today)) await page.getByRole('button', { name: 'Next week', exact: true }).click();
-    const shift = week.locator('.team-calendar-shift').first();
+    const shift = week.locator('details.sched-person-shift').first();
     await shift.locator('summary').click();
     await shift.getByRole('button', { name: 'Remove from this shift' }).click();
     const form = shift.getByRole('form', { name: 'Remove from this shift' });
     await form.getByLabel('Reason').fill('Added by mistake');
     await form.getByRole('button', { name: 'Remove', exact: true }).click();
-    await expect(week.locator('.team-calendar-shift')).toHaveCount(0);
+    await expect(week.locator('details.sched-person-shift')).toHaveCount(0);
     expect((await inspect.query<{ state: string }>('SELECT state FROM bm.shift_assignments WHERE employee_location_assignment_id=$1', [employee.employeeLocationIds[0]])).rows.map(row => row.state)).toEqual(['revoked']);
   } finally {
     await owner.close();
@@ -265,18 +268,19 @@ test('The owner sees shifts outside the calendar and removes them', async ({ bro
   const owner = await actorContext(browser, target.owner), worker = await actorContext(browser, employee);
   try {
     const page = await owner.newPage();
-    await page.goto(`/schedule?location=${location}`);
+    // Owner, 18 Dec 2026: the list is on the schedule's Setup tab.
+    await page.goto(`/schedule?location=${location}&tab=setup`);
     const panel = page.getByRole('region', { name: 'Shifts outside the calendar' });
     await expect(panel.getByRole('listitem')).toHaveCount(2);
     await expect(panel.getByRole('listitem').first()).toContainText('started, kept');
-    await panel.getByRole('button', { name: 'Remove 1 shift' }).click();
+    await panel.getByRole('button', { name: 'Remove selected (1)' }).click();
     await expect(panel.getByRole('status')).toContainText('1 shift removed.');
     await expect(panel.getByRole('listitem')).toHaveCount(1);
     expect((await inspect.query<{ state: string }>('SELECT state FROM bm.shift_assignments WHERE employee_location_assignment_id=$1 ORDER BY resolved_start_at', [employee.employeeLocationIds[0]])).rows.map(row => row.state))
       .toEqual(['published', 'revoked']);
     // Employees never see the panel.
     const employeePage = await worker.newPage();
-    await employeePage.goto(`/schedule?location=${location}`);
+    await employeePage.goto(`/schedule?location=${location}&tab=setup`);
     await expect(employeePage.getByRole('region', { name: 'Shifts outside the calendar' })).toHaveCount(0);
   } finally {
     await owner.close(); await worker.close();

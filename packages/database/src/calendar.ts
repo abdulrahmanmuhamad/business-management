@@ -101,6 +101,8 @@ export interface CalendarSpotPublished {
   readonly overlap_approved: boolean;
   /** The person's name, also when this work record has ended. */
   readonly person?: string | null;
+  /** The published shift's version, for Split and Remove (migration 271). */
+  readonly version?: number;
   /** Set when the shift is split between two people (migration 271). */
   readonly split?: ShiftSplit | null;
 }
@@ -154,6 +156,8 @@ export interface CalendarUnmanagedAssignment {
   readonly local_start: string;
   readonly local_end: string;
   readonly person?: string | null;
+  /** Published version, for removing the shift. */
+  readonly version?: number;
 }
 
 export interface CalendarListDay {

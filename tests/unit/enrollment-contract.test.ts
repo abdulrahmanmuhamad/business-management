@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("3088190c7bbfe2a4aa8f950d4ed5ead45d1cc7fa9b0ac5e84064db3e5c1c532e");
+      .toBe("b50a487ad96cc2878bbfc08fc728a2d354ca6981bff2cc454ab96bc93cfcad78");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -246,7 +246,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     // Split a shift (owner, 18 Dec 2026; migration 271) layers on pay for dates: two operations (split and undo), four
     // schemas, and a calendar spot's published shift answering its split.
     const splitDeltaBytes=readFileSync('docs/m0/contracts/shift-split-contract-delta.json');
-    expect(createHash('sha256').update(splitDeltaBytes).digest('hex')).toBe('35e52a225defbb5ae41c8cdff9535444e3d5d3820588cb297f6181194d100e28');
+    expect(createHash('sha256').update(splitDeltaBytes).digest('hex')).toBe('2445a9ab030045de7f76deac63af243c05dd61f21740c731a501ec353a91a77c');
     const splitDelta=JSON.parse(splitDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;
       changed_operations:Record<string,{before:string;after:string}>;new_schemas:Record<string,string>;changed_schemas:Record<string,{before:string;after:string}>};
     const splitParentBytes=execFileSync('git',['show',splitDelta.parent_blob],{maxBuffer:64*1024*1024});
@@ -268,12 +268,13 @@ describe("controlled enrollment OpenAPI contract", () => {
         expect(splitParent.components.schemas[name],name).toBeUndefined();
         expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
       }
-      expect(Object.keys(splitDelta.changed_schemas).sort()).toEqual(["CodeCalendarSpotPublished"]);
+      expect(Object.keys(splitDelta.changed_schemas).sort()).toEqual(["CodeCalendarSpotPublished","CodeCalendarUnmanagedAssignment"]);
+      const added:Record<string,string[]>={CodeCalendarSpotPublished:["split","version"],CodeCalendarUnmanagedAssignment:["version"]};
       for(const[name,patch]of Object.entries(splitDelta.changed_schemas)){
         expect(operationHash(splitParent.components.schemas[name]),name).toBe(patch.before);expect(operationHash(current.components.schemas[name]),name).toBe(patch.after);
         type Props={properties:Record<string,unknown>};
         const before=splitParent.components.schemas[name] as Props,after=current.components.schemas[name] as Props;
-        expect(Object.keys(after.properties).filter(key=>!(key in before.properties)).sort()).toEqual(["split"]);
+        expect(Object.keys(after.properties).filter(key=>!(key in before.properties)).sort()).toEqual(added[name]);
         current.components.schemas[name]=structuredClone(splitParent.components.schemas[name]);
       }
       expect(current).toEqual(splitParent);

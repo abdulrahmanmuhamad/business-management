@@ -1,5 +1,5 @@
 {
-  "parent_blob": "34daa53d6c77f4ce32d5d27e641e3dfee19fe8f0:docs/m0/contracts/openapi.json",
+  "parent_blob": "34daa53d:docs/m0/contracts/openapi.json",
   "parent_file_sha256": "a87c91e5908cadd8c5676c70fd77acae9f85feda8faafa1011247e83609d4af4",
   "new_operations": {
     "post /locations/{locationId}/shift-split": "7e4b5ef59fd3109e0edfcd04403d6dab392cb655307f50cc1b6e2f9dc5504e54",
@@ -15,7 +15,11 @@
   "changed_schemas": {
     "CodeCalendarSpotPublished": {
       "before": "bea9b0a05ea8c710c863ceb0731bbf796526a502130e17117b333e0db1228b8d",
-      "after": "309a0667bf06a15f9946f4e180c38cca8d05a2f2c12db9eca93780966c6f2c38"
+      "after": "2b699b551cfbc4a3a8e5b1c6bb6adc4235b14cb456a1105c786d1ca2362e6b8b"
+    },
+    "CodeCalendarUnmanagedAssignment": {
+      "before": "c8b5994c6a6ad8771bf694f78652313ba18181d60c99232fe71faf6802aed8b0",
+      "after": "5bb6f05803ec52a3a93dcc955ac4e9f10ee6949ba1745f9d581a9ff3925bae2e"
     }
   }
 }

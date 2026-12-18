@@ -25,8 +25,8 @@ test('D-45 owner plans a shift on the calendar: need, draft, publish day, month 
   try {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/schedule?location=${location}`);
-    await expect(page.getByRole('heading', { name: 'Shift calendar', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Shift calendar', exact: true })).toBeAttached();
+    await page.getByRole('button', { name: 'Next week', exact: true }).click();
     const week = page.getByRole('region', { name: 'Weekly shift calendar' });
     // wait until next week has loaded: it has no "today" and no past days (this week always has today)
     await expect(week.locator('.shift-day--today')).toHaveCount(0);
@@ -40,13 +40,13 @@ test('D-45 owner plans a shift on the calendar: need, draft, publish day, month 
     await panel.getByLabel('People needed', { exact: true }).fill('2');
     await panel.getByRole('button', { name: 'Change for this day' }).click();
     await expect(page.getByText('This shift needs 2 people on that day.')).toBeVisible();
-    await expect(panel.getByText('Changed from 1')).toBeVisible();
+    await expect(panel.getByText('Changed from 1 for this day')).toBeVisible();
 
     // draft a person into spot 1 and see it as a draft that is not live yet
-    await panel.getByRole('combobox', { name: 'Employee', exact: true }).selectOption({ label: 'calendar-worker employee' });
-    await panel.getByRole('button', { name: 'Save draft' }).click();
+    await panel.getByRole('combobox', { name: 'Who works this spot', exact: true }).selectOption({ label: 'calendar-worker employee' });
+    await panel.getByRole('button', { name: 'Save as draft' }).click();
     await expect(week.locator('.shift-spot--draft').first()).toContainText('calendar-worker employee');
-    await expect(page.getByRole('button', { name: 'Publish all (1)' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Publish 1 change' })).toBeEnabled();
     expect((await inspect.query('SELECT 1 FROM bm.shift_assignments WHERE employee_location_assignment_id=$1', [relation])).rowCount).toBe(0);
 
     // publish just that day
@@ -56,10 +56,12 @@ test('D-45 owner plans a shift on the calendar: need, draft, publish day, month 
     await expect(week.locator('.shift-spot--draft')).toHaveCount(0);
     expect((await inspect.query("SELECT 1 FROM bm.shift_assignments WHERE employee_location_assignment_id=$1 AND state='published'", [relation])).rowCount).toBe(1);
 
-    // the evening shift shows its report duties
-    await expect(week.getByText('PNC report, POS report').first()).toBeVisible();
+    // the evening shift shows its report duties in its spot panel
+    await week.getByRole('button', { name: /Evening, spot 1/u }).first().click();
+    await expect(panel.getByText('Report duties: PNC report, POS report')).toBeVisible();
+    await panel.getByRole('button', { name: 'Close' }).click();
 
-    await page.getByRole('button', { name: 'Month view' }).click();
+    await page.getByRole('button', { name: 'Month', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Monthly shift calendar' })).toBeVisible();
     expect(await overflows(page)).toBe(false);
     await page.screenshot({ path: info.outputPath('calendar-month-desktop.png'), fullPage: true });
@@ -67,7 +69,7 @@ test('D-45 owner plans a shift on the calendar: need, draft, publish day, month 
     // phone layout: no sideways scrolling in either view
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await overflows(page)).toBe(false);
-    await page.getByRole('button', { name: 'Week view' }).click();
+    await page.getByRole('button', { name: 'Week', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Weekly shift calendar' })).toBeVisible();
     expect(await overflows(page)).toBe(false);
     await page.screenshot({ path: info.outputPath('calendar-week-phone.png'), fullPage: true });

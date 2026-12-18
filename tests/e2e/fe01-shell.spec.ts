@@ -95,7 +95,7 @@ test('FE-01 role alone cannot add operational links; location grants do not accu
     await expect(page.getByRole('link', { name: 'My entries', exact: true })).toHaveAttribute('href', '/my-entries');
     await page.goto(`/schedule?location=${fixture.locations[1]}`);
     await expect(page.getByText('Team schedule view is not authorized at this location.', { exact: true })).toBeVisible();
-    await expect(page.locator('.team-calendar')).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Schedule sections', exact: true })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Open my personal schedule →', exact: true })).toBeVisible();
   } finally { await context.close(); await pool.end(); }
 });

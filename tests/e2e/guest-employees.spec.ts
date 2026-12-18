@@ -66,8 +66,9 @@ test('Guests: add on the phone, guest signs up, schedule shows the Guest tag, ac
     await guest.screenshot({ path: info.outputPath('guest-home.png'), fullPage: true });
 
     // The schedule shows the guest's days with the Guest tag; the list shows the name the guest entered.
-    await page.goto(`/schedule?location=${location}`);
-    const card = page.getByRole('region', { name: 'Guests on the schedule' });
+    // Owner, 18 Dec 2026: for managers the guests are listed on the schedule's Coverage tab.
+    await page.goto(`/schedule?location=${location}&tab=coverage`);
+    const card = page.getByRole('region', { name: 'Coverage', exact: true });
     await expect(card).toContainText('Ali Hassan-Saleh');
     await expect(card.getByText('Guest', { exact: true })).toHaveCount(3);
     await page.goto(`/guests?location=${location}`);

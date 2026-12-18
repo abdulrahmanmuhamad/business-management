@@ -37,7 +37,7 @@ for (const width of [390, 768, 1280, 1440]) test(`FE02 genuine employee OTP, all
   const context = await browser.newContext({ timezoneId: 'America/Los_Angeles' }), page = await context.newPage();
   try {
     await otp(page, email);
-    const routes = [ ['', /My day/u], ['schedule', 'My Schedule'], ['operations', 'Transactions'], ['my-entries', 'My Entries'], ['workforce', 'My hours'], ['pay', 'My pay'], ['pos', 'POS reports'], ['notifications', 'Notifications'], ['account/security', 'My account'] ] as const;
+    const routes = [ ['', /My day/u], ['schedule', 'My schedule'], ['operations', 'Transactions'], ['my-entries', 'My Entries'], ['workforce', 'My hours'], ['pay', 'My pay'], ['pos', 'POS reports'], ['notifications', 'Notifications'], ['account/security', 'My account'] ] as const;
     {
       await page.setViewportSize({ width, height: 900 });
       for (const [route, heading] of routes) {
@@ -79,7 +79,7 @@ for (const width of [390, 768, 1280, 1440]) test(`FE02 genuine employee OTP, all
     await page.screenshot({ path: info.outputPath('mobile-agenda-keyboard-detail.png'), fullPage: true });
     await changeLocationAssignment(pool, { tenantId: target.tenantId, actorUserId: target.owner.userId, assignmentId: employee.employeeLocationIds[0] ?? '', role: 'employee', status: 'inactive', activeFrom: '2020-01-01', expectedVersion: 1, idempotencyKey: randomUUID() });
     await changeLocationAssignment(pool, { tenantId: target.tenantId, actorUserId: target.owner.userId, assignmentId: employee.employeeLocationIds[1] ?? '', role: 'employee', status: 'inactive', activeFrom: '2020-01-01', expectedVersion: 1, idempotencyKey: randomUUID() });
-    for (const [route, heading] of [['schedule', 'My Schedule'], ['workforce', 'My hours'], ['pay', 'My pay'], ['my-entries', 'My Entries']] as const) {
+    for (const [route, heading] of [['schedule', 'My schedule'], ['workforce', 'My hours'], ['pay', 'My pay'], ['my-entries', 'My Entries']] as const) {
       await page.goto(`/${route}`); await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
     }
   } finally { await context.close(); await pool.end(); await inspect.end(); }

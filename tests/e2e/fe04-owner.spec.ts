@@ -99,7 +99,12 @@ test('FE04 manager and limited partner controls retain exact location boundaries
   const contexts = [];
   try { for (const actor of [manager, partner]) {
     const context = await actorContext(browser, actor); contexts.push(context); const page = await context.newPage();
-    await page.goto(`/administration?location=${target.locations[0]}&view=people`); await expect(page.getByRole('button', { name: 'Manage access' })).toHaveCount(0);
+    await page.goto(`/administration?location=${target.locations[0]}&view=people`);
+    // Owner, 17-18 Nov 2026: a manager manages the people at their own store (Manage access on those rows), so the check waits
+    // for the list. Before, the count was read before the list loaded and passed only when it ran early. A bounded partner sees no
+    // Manage access once the page has finished loading.
+    if (actor === manager) await expect(page.locator('.owner-people-list').getByRole('button', { name: 'Manage access' }).first()).toBeVisible();
+    else { await page.waitForLoadState('networkidle'); await expect(page.getByRole('button', { name: 'Manage access' })).toHaveCount(0); }
     const denied = await page.request.post('/api/v1/legal-entities', { headers: mutationHeaders(), data: { name: 'Forbidden entity' } }); expect(denied.ok()).toBe(false);
     const crossLocation = await page.request.get(`/api/v1/locations/${target.locations[1]}/access-setup?collection=assignments&limit=100`, { headers: readHeaders }); expect(crossLocation.ok()).toBe(false);
   } } finally { await Promise.all(contexts.map(context => context.close())); await pool.end(); await inspect.end(); }

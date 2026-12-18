@@ -64,23 +64,34 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
   const through = useMemo(() => [businessDate, lastDay(month)].sort()[1] ?? businessDate, [businessDate, month]);
   // Only the newest request may change the page: a slow answer for an earlier day never replaces the current one.
   const latest = useRef(0);
+  // Too many requests: the ledger asks again by itself once, after the wait the server gives (or 5 seconds).
+  const retry = useRef<number | undefined>(undefined);
+  const [retryTick, setRetryTick] = useState(0);
+  const retried = useRef(false);
   const load = useCallback(async () => {
     const ticket = ++latest.current;
+    window.clearTimeout(retry.current);
     try {
       const next = await apiGet<LedgerData>(`${root}?through=${through}`);
-      if (ticket === latest.current) { setData(next); setProblem(null); }
+      if (ticket === latest.current) { setData(next); setProblem(null); retried.current = false; }
     } catch (error) {
       if (ticket !== latest.current) return;
       if (error instanceof ApiRequestError && [401, 403, 404].includes(error.status)) { setData(null); setProblem("Fuel access is unavailable. Reload the page or sign in again."); }
       else setProblem(errorText(error));
+      if (!retried.current && error instanceof ApiRequestError && error.status === 429) {
+        retried.current = true;
+        retry.current = window.setTimeout(() => { if (ticket === latest.current) setRetryTick((tick) => tick + 1); }, Math.min(30, error.details.retryAfterSeconds ?? 5) * 1000);
+      }
     }
   }, [root, through]);
-  useEffect(() => { const first = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(first); }, [load]);
+  useEffect(() => { const first = window.setTimeout(() => void load(), 0); return () => { window.clearTimeout(first); window.clearTimeout(retry.current); }; }, [load, retryTick]);
   const costsFrom = [`${month}-01`, `${monthOf(businessDate)}-01`].sort()[0] ?? `${month}-01`;
   const loadCosts = useCallback(async () => {
     try { setCosts(await apiGet<DeliveryCosts>(`/api/v1/locations/${locationId}/fuel-invoices?from=${costsFrom}&through=${through}`)); } catch { setCosts(null); }
   }, [locationId, costsFrom, through]);
-  useEffect(() => { const first = window.setTimeout(() => void loadCosts(), 0); return () => window.clearTimeout(first); }, [loadCosts, data]);
+  // Costs follow the dates shown; a save reloads them through `reload` (not every ledger answer: fuel reads share a
+  // 30-a-minute limit, and refetching on each answer made quick month or product flips run into it).
+  useEffect(() => { const first = window.setTimeout(() => void loadCosts(), 0); return () => window.clearTimeout(first); }, [loadCosts]);
   const loadLive = useCallback(async () => {
     try { setLive(await apiGet<TankGaugeLive>(`/api/v1/locations/${locationId}/tank-levels`)); } catch { setLive(null); }
   }, [locationId]);
@@ -88,7 +99,9 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
     const first = window.setTimeout(() => void loadLive(), 0);
     const every = window.setInterval(() => { if (document.visibilityState === "visible") void loadLive(); }, 60_000);
     return () => { window.clearTimeout(first); window.clearInterval(every); };
-  }, [loadLive, data]);
+  }, [loadLive]);
+  // After a save: the ledger, its delivery costs and the gauge's view all reload once.
+  const reload = useCallback(async () => { await load(); void loadCosts(); void loadLive(); }, [load, loadCosts, loadLive]);
 
   if (problem !== null && data === null) return <section className="module-card" aria-label="Fuel"><h2>Fuel</h2><p role="alert">{problem}</p>
     <button type="button" className="module-button module-button--secondary" onClick={() => void load()}>Try again</button></section>;
@@ -112,21 +125,21 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
     </div>
 
     {costs !== null && costs.can_manage && <CostMissing locationId={locationId} costs={costs} />}
-    {missingStarts.length > 0 && <StartingInventory root={root} products={missingStarts} canManage={data.can_manage} today={data.today} onSaved={load} />}
+    {missingStarts.length > 0 && <StartingInventory root={root} products={missingStarts} canManage={data.can_manage} today={data.today} onSaved={reload} />}
     {live !== null && live.connected && (live.alarms?.length ?? 0) > 0 && <GaugeAlarms live={live} />}
     {started && <Tanks data={data} date={date} live={live} locationId={locationId} />}
     {live !== null && live.connected && (live.deliveries?.length ?? 0) > 0 && <GaugeDeliveries live={live} />}
     {started && <DayEntry key={`${businessDate}:${data.days.filter((day) => day.business_date === businessDate).map((day) => `${day.product}${day.updated_at}`).join()}`}
-      root={root} locationId={locationId} data={data} date={businessDate} onSaved={load} />}
+      root={root} locationId={locationId} data={data} date={businessDate} onSaved={reload} />}
     {live?.fill_table && <AutoFillStatus live={live} />}
     {started && <Reconciliation root={root} data={data} month={month} tab={activeTab} tabs={tabs} fills={live?.fills ?? []}
-      onMonth={(next) => setMonth(next)} onTab={setTab} onSaved={load} onInvoice={(day, product) => setInvoice({ date: day, product })} />}
-    {started && data.can_change_start === true && <ChangeStart root={root} data={data} onSaved={load} />}
+      onMonth={(next) => setMonth(next)} onTab={setTab} onSaved={reload} onInvoice={(day, product) => setInvoice({ date: day, product })} />}
+    {started && data.can_change_start === true && <ChangeStart root={root} data={data} onSaved={reload} />}
     {costs !== null && costs.can_manage && <SavedInvoices locationId={locationId} costs={costs} />}
     <OldPhotoReview root={root} />
-    {invoice !== null && <InvoiceViewer root={root} data={data} date={invoice.date} product={invoice.product} costs={costs} locationId={locationId} onClose={() => setInvoice(null)} onSaved={load} />}
+    {invoice !== null && <InvoiceViewer root={root} data={data} date={invoice.date} product={invoice.product} costs={costs} locationId={locationId} onClose={() => setInvoice(null)} onSaved={reload} />}
     {deliveryOpen && <DeliveryDialog root={root} locationId={locationId} data={data} date={businessDate} onClose={() => setDeliveryOpen(false)}
-      onSaved={async () => { await load(); toast.success("Delivery recorded."); }} />}
+      onSaved={async () => { await reload(); toast.success("Delivery recorded."); }} />}
     {problem !== null && <p className="module-message module-message--error" role="alert">{problem}</p>}
   </section>;
 }

@@ -53,10 +53,11 @@ test('Hours redesign: the late reminder clocks an employee in, the owner sees th
     await expect(owner.getByRole('dialog').getByText('On shift')).toBeVisible();
     await owner.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
 
-    await owner.getByRole('button', { name: 'Settings', exact: true }).click();
-    const settings = owner.getByRole('dialog');
+    await owner.getByRole('navigation', { name: 'Hours views' }).getByRole('button', { name: 'Setup', exact: true }).click();
+    const settings = owner.getByRole('region', { name: 'Clock rules' });
     await settings.getByLabel('Counts as on time within (minutes)').fill('7');
-    await settings.getByRole('button', { name: 'Save settings' }).click();
+    await settings.getByRole('button', { name: 'Save rules' }).click();
+    await owner.getByRole('navigation', { name: 'Hours views' }).getByRole('button', { name: 'Week', exact: true }).click();
     await expect(owner.getByText(/: 7 min/u)).toBeVisible();
 
     await owner.setViewportSize({ width: 390, height: 844 });

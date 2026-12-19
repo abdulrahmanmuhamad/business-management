@@ -147,7 +147,7 @@ test('The clock is kept on the server: another device sees it, the start can be 
     await ownerPage.goto(`/workforce?location=${location}`);
     const now = ownerPage.getByRole('region', { name: 'Clocked in now' });
     await expect(now).toContainText('clock-worker employee');
-    await expect(now).toContainText('since');
+    await expect(now).toContainText('clocked in');
 
     // Clock out on the phone (its copy is stale: it refreshes and still saves the time).
     await page.reload();

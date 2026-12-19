@@ -26,14 +26,14 @@ test('Pay redesign: set the usual schedule and a rate, pay part with a photo, th
     await owner.setViewportSize({ width: 1440, height: 900 });
     await owner.goto(`/pay?location=${location}`);
     await expect(owner.getByRole('heading', { name: 'Pay', level: 1 })).toBeVisible();
-    await owner.getByRole('navigation', { name: 'Pay sections' }).getByRole('button', { name: 'Pay setup', exact: true }).click();
+    await owner.getByRole('navigation', { name: 'Pay sections' }).getByRole('button', { name: 'Setup', exact: true }).click();
     const setup = owner.getByRole('region', { name: 'Pay setup' });
     await setup.getByLabel('How often').selectOption('weekly');
     await setup.getByLabel('Pay day').selectOption(payDay);
     await setup.getByRole('button', { name: 'Save pay settings' }).click();
     await expect(owner.getByText('Pay settings saved.')).toBeVisible();
 
-    await owner.getByRole('navigation', { name: 'Pay sections' }).getByRole('button', { name: 'Team pay', exact: true }).click();
+    await owner.getByRole('navigation', { name: 'Pay sections' }).getByRole('button', { name: 'Pay day', exact: true }).click();
     const row = owner.locator('.pay-table tbody tr').filter({ hasText: 'Pay employee' });
     await expect(row).toContainText('Needs rate');
     await row.getByRole('button', { name: /Set up/u }).click();

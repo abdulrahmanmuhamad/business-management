@@ -451,7 +451,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     // Rates and pay schedules moved to the Pay page (owner, 14 Nov 2026).
     await ownerPage.goto(`/pay?location=${locationId}`);
     await expect(ownerPage.getByRole("heading", { name: "Pay", level: 1 })).toBeVisible();
-    await ownerPage.getByRole("navigation", { name: "Pay sections" }).getByRole("button", { name: "Pay setup", exact: true }).click();
+    await ownerPage.getByRole("navigation", { name: "Pay sections" }).getByRole("button", { name: "Setup", exact: true }).click();
     const paySetup = ownerPage.getByRole("region", { name: "Pay setup" });
     await paySetup.getByLabel("How often").selectOption("weekly");
     await paySetup.getByLabel("Pay day").selectOption("4");

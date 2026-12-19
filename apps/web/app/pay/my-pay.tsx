@@ -3,6 +3,7 @@
 import type { MyPayItem, PayRow } from "@bm/database";
 import { useAuthorizedRead } from "../use-authorized-read";
 import { useLiveNow } from "../refresh-signal";
+import "../hours-pay.css";
 import { dollars, hoursText, periodText, rateText, scheduleText, shortDate, statusText, statusTone } from "./pay-format";
 
 function PeriodLine({ row }: { readonly row: PayRow }) {

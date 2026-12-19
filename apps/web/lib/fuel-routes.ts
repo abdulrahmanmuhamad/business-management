@@ -31,7 +31,7 @@ export async function current(request:Request){
     tenantId:value.policy.tenantId,sessionId:value.session.session.id,supportGrantId:value.policy.supportGrantId??null,
     locationId:new URL(request.url).pathname.split("/")[4]??"",operation:"operations.fuel.read"}):
     consumeBusinessMutationRateLimit({actorUserId:value.session.user.id,tenantId:value.policy.tenantId,operation:"operations.fuel.mutate"});
-  if(!limited.allowed)return error("RATE_LIMITED",429);
+  if(!limited.allowed){const refused=error("RATE_LIMITED",429);refused.headers.set("retry-after",String(Math.max(1,Math.ceil(limited.retryAfterSeconds))));return refused;}
   return value;
 }
 

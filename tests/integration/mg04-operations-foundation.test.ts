@@ -3145,7 +3145,8 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
       [["cancel_safe_drop", "correct_safe_drop", "create_safe_drop", "get_safe_drop",
         "list_safe_drop_revisions", "list_safe_drops"]]
     );
-    expect(functions.rows).toHaveLength(7);
+    // Migration 274 adds the correct_safe_drop form that carries the chosen PNC day.
+    expect(functions.rows).toHaveLength(8);
     expect(functions.rows.every((row) => row.owner === "bm_queue_executor" &&
       row.search_path === "search_path=pg_catalog")).toBe(true);
   });

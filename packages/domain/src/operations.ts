@@ -51,6 +51,8 @@ export interface SafeDropCorrectionCommand extends SafeDropExpectedCurrentComman
   readonly category: SafeDropCategoryValue;
   readonly amount: { readonly currency: string; readonly minorUnits: string };
   readonly pncMachineId: string | null;
+  /** The PNC day the person chose for PNC Safe money (migration 274). */
+  readonly pncDay?: string;
 }
 
 export interface SafeDropCancellationCommand extends SafeDropExpectedCurrentCommand {
@@ -77,6 +79,8 @@ export interface SafeDropSourceProjection {
   readonly category: SafeDropCategoryValue;
   readonly amount: { readonly currency: string; readonly minorUnits: string };
   readonly pncMachineId: string | null;
+  readonly pncDay?: string | null;
+  readonly pncDayChosen?: boolean;
   readonly revisionId?: string;
   readonly revisionNumber?: number;
   readonly correctionDeadlineAt?: string;
@@ -115,6 +119,9 @@ export interface PublicSafeDrop {
   readonly category: SafeDropCategoryValue;
   readonly amount: { readonly currency: string; readonly minor_units: string };
   readonly pnc_machine_id: string | null;
+  /** PNC Safe only: the PNC report day the drop counts on, and whether a person chose it. */
+  readonly pnc_day?: string | null;
+  readonly pnc_day_chosen?: boolean;
   readonly revision_id?: string;
   readonly revision_number?: number;
   readonly correction_deadline_at?: string;
@@ -248,9 +255,12 @@ export function parseSafeDropCreate(value: unknown): SafeDropCreateCommand | nul
 export function parseSafeDropCorrection(value: unknown): SafeDropCorrectionCommand | null {
   const body = strictObject(value, [
     "expected_version", "expected_revision_id", "occurred_at", "notes", "evidence_ids",
-    "category", "amount", "pnc_machine_id"
+    "category", "amount", "pnc_machine_id", "pnc_day"
   ]);
   if (body === null) return null;
+  // The PNC day the person chose (migration 274): only with PNC Safe; the server refuses a change to PNC without it.
+  if (body.pnc_day !== undefined && body.pnc_day !== null &&
+      (body.category !== "PNC Safe" || !isSafeDropBusinessDate(body.pnc_day))) return null;
   const expected = parseExpectedCurrent(body);
   if (expected === null) return null;
   const parsed = parseSafeDropCreate({
@@ -270,7 +280,8 @@ export function parseSafeDropCorrection(value: unknown): SafeDropCorrectionComma
     ...(parsed.evidenceIds === undefined ? {} : { evidenceIds: parsed.evidenceIds }),
     category: parsed.category,
     amount: parsed.amount,
-    pncMachineId: parsed.pncMachineId
+    pncMachineId: parsed.pncMachineId,
+    ...(typeof body.pnc_day === "string" ? { pncDay: body.pnc_day } : {})
   };
 }
 
@@ -307,6 +318,8 @@ export function projectSafeDrop(value: SafeDropSourceProjection): PublicSafeDrop
     category: value.category,
     amount: projectMoney(value.amount),
     pnc_machine_id: value.pncMachineId,
+    ...(value.pncDay === undefined ? {} : { pnc_day: value.pncDay }),
+    ...(value.pncDayChosen === undefined ? {} : { pnc_day_chosen: value.pncDayChosen }),
     ...(value.revisionId === undefined ? {} : { revision_id: value.revisionId }),
     ...(value.revisionNumber === undefined ? {} : { revision_number: value.revisionNumber }),
     ...(value.correctionDeadlineAt === undefined ? {} : {

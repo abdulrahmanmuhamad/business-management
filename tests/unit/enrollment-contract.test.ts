@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("8485d82101d859c3d6d5c49e8e476676ab6520d82a858b2dc2f02b51a27f4c71");
+      .toBe("8b746d9a3b09a6c6af672248932a9e446637b9936fb2753b070d2b31c0f77c8b");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -211,8 +211,23 @@ describe("controlled enrollment OpenAPI contract", () => {
       expect(current).toEqual(workforceParent);
     }
     {
-      const definitionsBytes=readFileSync('docs/m0/contracts/schemas.json');
-      expect(definitionsBytes.equals(readFileSync('packages/contracts/src/generated/schemas.json'))).toBe(true);
+      const currentDefinitions=readFileSync('docs/m0/contracts/schemas.json');
+      expect(currentDefinitions.equals(readFileSync('packages/contracts/src/generated/schemas.json'))).toBe(true);
+      // Choose the PNC day (owner, 19 Dec 2026; migration 274) layers on that: the day on a safe drop and its correction.
+      const pncDayDefinitions=(JSON.parse(readFileSync('docs/m0/contracts/pnc-day-contract-delta.json','utf8')) as {definitions:{parent_blob:string;before:string;after:string;changed:string[]}}).definitions;
+      expect(createHash('sha256').update(currentDefinitions).digest('hex')).toBe(pncDayDefinitions.after);
+      const definitionsBytes=execFileSync('git',['show',pncDayDefinitions.parent_blob],{maxBuffer:64*1024*1024});
+      expect(createHash('sha256').update(definitionsBytes).digest('hex')).toBe(pncDayDefinitions.before);
+      {
+        type Fields={$defs:Record<string,{properties:JsonObject;allOf:{then?:{properties:JsonObject}}[]}>};
+        const now=JSON.parse(currentDefinitions.toString('utf8')) as Fields;
+        expect(pncDayDefinitions.changed).toEqual(['SafeDrop','SafeDropCorrection']);
+        Reflect.deleteProperty(now.$defs.SafeDrop.properties,'pnc_day');Reflect.deleteProperty(now.$defs.SafeDrop.properties,'pnc_day_chosen');
+        Reflect.deleteProperty(now.$defs.SafeDropCorrection.properties,'pnc_day');
+        expect(now.$defs.SafeDropCorrection.allOf[1]?.then?.properties.pnc_day).toEqual({type:'null'});
+        Reflect.deleteProperty(now.$defs.SafeDropCorrection.allOf[1]?.then?.properties ?? {},'pnc_day');
+        expect(now).toEqual(JSON.parse(definitionsBytes.toString('utf8')));
+      }
       expect(createHash('sha256').update(definitionsBytes).digest('hex')).toBe(workforceDelta.definitions.after);
       const oldDefinitions=execFileSync('git',['show',workforceDelta.definitions.parent_blob],{maxBuffer:64*1024*1024});
       expect(createHash('sha256').update(oldDefinitions).digest('hex')).toBe(workforceDelta.definitions.before);
@@ -252,6 +267,49 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(createHash('sha256').update(requestsParentBytes).digest('hex')).toBe('b50a487ad96cc2878bbfc08fc728a2d354ca6981bff2cc454ab96bc93cfcad78');
     expect(requestsDelta.parent_file_sha256).toBe('b50a487ad96cc2878bbfc08fc728a2d354ca6981bff2cc454ab96bc93cfcad78');
     const requestsParent=JSON.parse(requestsParentBytes.toString('utf8')) as CommercialDocument;
+    // Choose the PNC day (owner, 19 Dec 2026; migration 274) layers on Hours requests: correcting a saved receipt's total,
+    // two schemas, the PNC day and month answers, and the closed-month refusal on the PNC operations.
+    const pncDayDeltaBytes=readFileSync('docs/m0/contracts/pnc-day-contract-delta.json');
+    expect(createHash('sha256').update(pncDayDeltaBytes).digest('hex')).toBe('db86983ccc52fa30175e1f436e868107131b6920048d0a872b967e0b4ec4fd6b');
+    const pncDayDelta=JSON.parse(pncDayDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;
+      changed_operations:Record<string,{before:string;after:string}>;new_schemas:Record<string,string>;changed_schemas:Record<string,{before:string;after:string}>};
+    const pncDayParentBytes=execFileSync('git',['show',pncDayDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(pncDayParentBytes).digest('hex')).toBe('8485d82101d859c3d6d5c49e8e476676ab6520d82a858b2dc2f02b51a27f4c71');
+    expect(pncDayDelta.parent_file_sha256).toBe('8485d82101d859c3d6d5c49e8e476676ab6520d82a858b2dc2f02b51a27f4c71');
+    const pncDayParent=JSON.parse(pncDayParentBytes.toString('utf8')) as CommercialDocument;
+    function restorePncDayBaseline(current:CommercialDocument):void{
+      expect(Object.keys(pncDayDelta.new_operations)).toEqual(["put /locations/{locationId}/pnc-receipts/{receiptId}/total"]);
+      for(const[key,hash]of Object.entries(pncDayDelta.new_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(pncDayParent.paths[path]?.[method],key).toBeUndefined();
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing PNC day operation');
+        expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(item,method);
+      }
+      for(const[key,patch]of Object.entries(pncDayDelta.changed_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(path).toMatch(/^\/locations\/\{locationId\}\/pnc-(?:days|receipts|setup)(?:\/|$)/u);
+        const item=current.paths[path],before=pncDayParent.paths[path]?.[method];if(item===undefined||before===undefined)throw new Error('Missing PNC day operation');
+        expect(operationHash(before),key).toBe(patch.before);expect(operationHash(item[method]),key).toBe(patch.after);
+        // Only the 409 answer changed: a closed month.
+        const now=structuredClone(item[method]) as {responses:Record<string,unknown>},old=before as {responses:Record<string,unknown>};
+        now.responses['409']=structuredClone(old.responses['409']);expect(now,key).toEqual(old);
+        item[method]=structuredClone(before);
+      }
+      expect(Object.keys(pncDayDelta.new_schemas).sort()).toEqual(["CodePncDropChange","CodePncLikelyCause"]);
+      for(const[name,hash]of Object.entries(pncDayDelta.new_schemas)){
+        expect(pncDayParent.components.schemas[name],name).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(Object.keys(pncDayDelta.changed_schemas).sort()).toEqual(["CodePncDayDetail","CodePncMonth"]);
+      for(const[name,patch]of Object.entries(pncDayDelta.changed_schemas)){
+        expect(operationHash(pncDayParent.components.schemas[name]),name).toBe(patch.before);expect(operationHash(current.components.schemas[name]),name).toBe(patch.after);
+        type Props={properties:Record<string,unknown>};
+        const before=pncDayParent.components.schemas[name] as Props,after=current.components.schemas[name] as Props;
+        expect(Object.keys(after.properties).filter(key=>!(key in before.properties)).sort()).toEqual(name==='CodePncMonth'?["closed"]:["likely","total_changes"]);
+        current.components.schemas[name]=structuredClone(pncDayParent.components.schemas[name]);
+      }
+      expect(current).toEqual(pncDayParent);
+    }
     function restoreHoursRequestsBaseline(current:CommercialDocument):void{
       expect(Object.keys(requestsDelta.new_operations).sort()).toEqual(["get /hours/requests"]);
       for(const[key,hash]of Object.entries(requestsDelta.new_operations)){
@@ -416,6 +474,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restorePncDayBaseline(current);
       restoreHoursRequestsBaseline(current);
       restoreSplitBaseline(current);
       restorePayDatesBaseline(current);

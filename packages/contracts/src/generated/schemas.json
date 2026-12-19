@@ -778,6 +778,17 @@
               "type": "null"
             }
           ]
+        },
+        "pnc_day": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The PNC day the person chose (owner, 19 Dec 2026), only with PNC Safe. Required when the entry was not PNC before; otherwise null keeps the day it has."
         }
       },
       "required": [
@@ -806,6 +817,9 @@
           "then": {
             "properties": {
               "pnc_machine_id": {
+                "type": "null"
+              },
+              "pnc_day": {
                 "type": "null"
               }
             }
@@ -914,6 +928,21 @@
               "type": "null"
             }
           ]
+        },
+        "pnc_day": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "PNC Safe: the PNC report day the drop counts on (the day a person chose, else the day it was dropped). Null for the other categories."
+        },
+        "pnc_day_chosen": {
+          "type": "boolean",
+          "description": "Whether a person chose that day."
         },
         "revision_id": {
           "$ref": "#/$defs/Id"

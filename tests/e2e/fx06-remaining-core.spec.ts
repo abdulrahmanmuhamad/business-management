@@ -308,7 +308,9 @@ test('FX-06 PNC: typed totals stay per receipt through Close/Escape; Cancel, err
     // Newly found inventory gap: the reason is a separate form, kept per PNC day, never silently saved as typed.
     const dateName = new Date(`${yesterday}T12:00:00Z`).toLocaleDateString('en-US',{timeZone:'UTC',weekday:'long',month:'long',day:'numeric',year:'numeric'});
     await page.getByRole('button', { name: `${dateName}: details`, exact: true }).click();
-    const detail = page.getByRole('dialog', { name: dateName, exact: true }), reason = detail.getByLabel('Reason for the difference');
+    const detail = page.getByRole('dialog', { name: 'Write a reason', exact: true }), reason = detail.getByLabel('Reason for the difference');
+    // Owner, 19 Dec 2026: a day with a difference opens on Fix PNC; the reason is its last step.
+    await page.getByRole('dialog').getByRole('button', { name: 'Write a reason', exact: true }).click();
     await reason.fill('Receipt includes a missing manual drop'); await page.keyboard.press('Escape');
     await page.getByRole('button', { name: `${dateName}: details`, exact: true }).click(); await expect(reason).toHaveValue('Receipt includes a missing manual drop');
     await discard(kept(page, 'pnc.reason')); await expect(reason).toHaveValue('');
@@ -323,7 +325,7 @@ test('FX-06 PNC: typed totals stay per receipt through Close/Escape; Cancel, err
     await expect(detail).toHaveCount(0);
     await reasonGate.remove();
     const day = await db.readPncDay(pool, { sessionId: f.sessionId, locationId: f.location, date: yesterday }); expect(day.reason?.text).toBe('Manual drop was omitted');
-    await page.getByRole('button', { name: `${dateName}: details`, exact: true }).click(); await expect(reason).toHaveValue('Newer difference explanation');await discard(kept(page,'pnc.reason'));await expect(reason).toHaveValue('Manual drop was omitted');await reason.fill('Final verified explanation');const finalReason=page.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith(`/pnc-days/${yesterday}/reason`));await detail.getByRole('button',{name:'Save reason',exact:true}).click();expect((await finalReason).status()).toBe(200);await expect(detail).toHaveCount(0);await page.getByRole('button',{name:`${dateName}: details`,exact:true}).click();await expect(reason).toHaveValue('Final verified explanation');await expect(kept(page,'pnc.reason').getByRole('button',{name:'Discard it',exact:true})).toHaveCount(0);expect((await db.readPncDay(pool,{sessionId:f.sessionId,locationId:f.location,date:yesterday})).reason?.text).toBe('Final verified explanation');
+    await page.getByRole('button', { name: `${dateName}: details`, exact: true }).click(); await expect(reason).toHaveValue('Newer difference explanation');await discard(kept(page,'pnc.reason'));await expect(reason).toHaveValue('Manual drop was omitted');await reason.fill('Final verified explanation');const finalReason=page.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith(`/pnc-days/${yesterday}/reason`));await detail.getByRole('button',{name:'Save reason',exact:true}).click();expect((await finalReason).status()).toBe(200);await expect(detail).toHaveCount(0);await page.getByRole('button',{name:`${dateName}: details`,exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Change the reason',exact:true}).click();await expect(reason).toHaveValue('Final verified explanation');await expect(kept(page,'pnc.reason').getByRole('button',{name:'Discard it',exact:true})).toHaveCount(0);expect((await db.readPncDay(pool,{sessionId:f.sessionId,locationId:f.location,date:yesterday})).reason?.text).toBe('Final verified explanation');
   } finally { await context.close(); await pool.end(); await inspect.end(); }
 });
 
@@ -339,8 +341,9 @@ test('FX-06 PNC reason scope: two actual day editors keep independent unsent rea
     }
     const page=await context.newPage();await page.goto(`/operations?location=${f.location}&module=pnc`);const reason=page.getByLabel('Reason for the difference');
     const open=async(date:string)=>page.getByRole('button',{name:`${new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US',{timeZone:'UTC',weekday:'long',month:'long',day:'numeric',year:'numeric'})}: details`,exact:true}).click();
-    await open(dates[0]??'');await reason.fill('First day unsent reason');await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
-    await open(dates[1]??'');await expect(reason).toHaveValue('');await reason.fill('Second day unsent reason');await page.keyboard.press('Escape');await open(dates[0]??'');await expect(reason).toHaveValue('First day unsent reason');await discard(kept(page,'pnc.reason'));await expect(reason).toHaveValue('');await page.keyboard.press('Escape');
+    const write=()=>page.getByRole('dialog').getByRole('button',{name:'Write a reason',exact:true}).click();
+    await open(dates[0]??'');await write();await reason.fill('First day unsent reason');await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
+    await open(dates[1]??'');await write();await expect(reason).toHaveValue('');await reason.fill('Second day unsent reason');await page.keyboard.press('Escape');await open(dates[0]??'');await expect(reason).toHaveValue('First day unsent reason');await discard(kept(page,'pnc.reason'));await expect(reason).toHaveValue('');await page.keyboard.press('Escape');
     await open(dates[1]??'');await expect(reason).toHaveValue('Second day unsent reason');await discard(kept(page,'pnc.reason'));await expect(reason).toHaveValue('');for(const date of dates)expect((await db.readPncDay(pool,{sessionId:f.sessionId,locationId:f.location,date})).reason).toBeNull();
   }finally{await context.close();await pool.end();await inspect.end();}
 });

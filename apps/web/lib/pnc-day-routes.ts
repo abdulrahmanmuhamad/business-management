@@ -1,10 +1,11 @@
 import {
-  databaseErrorCode, databaseErrorConstraint, readPncDay, readPncMonth, readPncReceipt, readPncSetup, savePncReason, savePncSetup,
+  correctPncReceiptTotal, databaseErrorCode, databaseErrorConstraint, readPncDay, readPncMonth, readPncReceipt, readPncSetup, savePncReason, savePncSetup,
   sendPncReceipt, submitPncReceipt, typePncReceipt
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
 import { idempotencyKey, requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from "./business-rate-limit";
+import { monthClosedResponse } from "./month-closed";
 import { posJsonRequest, readPosJson } from "./pos-api";
 import { authenticatedContext, policyPool } from "./server-context";
 
@@ -29,6 +30,7 @@ function refused(value: unknown): Response {
     pnc_receipt_future: [422, "That day is not over yet. A PNC day ends at 10:00 PM."],
     pnc_receipt_day: [422, "Pick the day printed as Period Ended: a day that is over, within the last year."],
     pnc_receipt_total: [422, "Enter a total from 0.00 to 100,000,000.00."],
+    pnc_receipt_same_total: [422, "That is the total already saved."],
     pnc_receipt_version: [409, "Someone changed this receipt. Reload and try again."],
     pnc_receipt_typeable: [409, "This receipt was already saved. Reload to see it."],
     pnc_reason: [422, "Write the reason in 1,000 characters or less."],
@@ -38,6 +40,7 @@ function refused(value: unknown): Response {
     pnc_setup_version: [409, "Someone changed the PNC setup. Reload and try again."],
     pnc_setup_site_taken: [409, "That Site Name is already used by another location."]
   };
+  const monthClosed = monthClosedResponse(value); if (monthClosed) return monthClosed;
   const constraint = databaseErrorConstraint(value), hit = constraint === undefined ? undefined : plain[constraint];
   if (hit) return error(hit[0] === 409 ? "STATE_CONFLICT" : "INVALID_FIELDS", hit[0], hit[1]);
   const code = databaseErrorCode(value);
@@ -143,6 +146,16 @@ export async function pncReceiptTotalPOST(request: Request, { params }: Params) 
     || !isCents(input.total_cents) || !Number.isSafeInteger(input.expected_version)) return invalid();
   try { return success(await typePncReceipt(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, receiptId: ctx.receiptId,
     expectedVersion: Number(input.expected_version), date: input.receipt_date, cents: input.total_cents })); }
+  catch (e) { return refused(e); }
+}
+
+/** PUT { expected_version, total_cents }: the right total of a saved receipt that was read wrong (managers and owners). */
+export async function pncReceiptTotalPUT(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request);
+  if (ctx.receiptId === undefined || input === null || !keys(input, "expected_version,total_cents") || !Number.isSafeInteger(input.expected_version) || !isCents(input.total_cents)) return invalid();
+  try { return success(await correctPncReceiptTotal(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, receiptId: ctx.receiptId,
+    expectedVersion: Number(input.expected_version), cents: input.total_cents })); }
   catch (e) { return refused(e); }
 }
 

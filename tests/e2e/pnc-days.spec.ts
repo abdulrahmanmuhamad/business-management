@@ -72,14 +72,21 @@ for (const width of [1280, 390]) test(`PNC: owner sets up the safe, the receipt 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     await page.getByRole("button", { name: "Wednesday, October 14, 2026: details" }).click();
+    // Owner, 19 Dec 2026: a day with a difference opens on what to check first; the reason is the last step.
+    const fix = page.getByRole("dialog", { name: "Fix PNC · Wed, Oct 14" });
+    await expect(fix).toContainText("The PNC safe received $0.40 more than the drops recorded.");
+    expect(await fix.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await fix.getByRole("button", { name: "Check the 2 drops" }).click();
     const dialog = page.getByRole("dialog", { name: "Wednesday, October 14, 2026" });
     await expect(dialog).toContainText("Tue 10:00 PM → Wed 10:00 PM · Report D000012");
     await expect(dialog.getByText("+$0.40", { exact: true })).toBeVisible();
     await expect(dialog.getByRole("region", { name: "PNC Safe drops in this day" }).getByRole("listitem")).toHaveCount(2);
     await expect(dialog.getByRole("img", { name: "PNC receipt" })).toBeVisible();
     expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-    await dialog.getByLabel("Reason for the difference").fill("Forty cents were not entered");
-    await dialog.getByRole("button", { name: "Save reason" }).click();
+    await dialog.getByRole("button", { name: "Write a reason" }).click();
+    const reason = page.getByRole("dialog", { name: "Write a reason" });
+    await reason.getByLabel("Reason for the difference").fill("Forty cents were not entered");
+    await reason.getByRole("button", { name: "Save reason" }).click();
     await expect(page.getByText("Reason saved.")).toBeVisible();
     await expect(row).toContainText("Forty cents were not entered");
     await expect(row).not.toContainText("Needs a reason");

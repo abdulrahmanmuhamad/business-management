@@ -62,10 +62,31 @@ export function operationsRateLimitError(retryAfterSeconds: number): Response {
   });
 }
 
+/** Changing an entry to PNC (migration 274): why the chosen day, or the change itself, was refused. */
+function pncDayRefusal(error: unknown): Response | null {
+  const { constraint, detail } = (error !== null && typeof error === "object" ? error : {}) as { constraint?: unknown; detail?: unknown };
+  switch (constraint) {
+    case "pnc_day_required":
+      return operationsError("INVALID_FIELDS", 422, "Choose which day's PNC report this money goes on.", {}, { pnc_day: "Choose which day's PNC report this money goes on." });
+    case "pnc_day_range":
+      return operationsError("INVALID_FIELDS", 422, "Choose a PNC day up to today's, within the last year.", {}, { pnc_day: "Choose a PNC day up to today's, within the last year." });
+    case "safe_drop_already_pnc": {
+      const day = typeof detail === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(detail)
+        ? new Date(`${detail}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }) : null;
+      return operationsError("STATE_CONFLICT", 409, `This money is already on ${day === null ? "a PNC report" : `the PNC report for ${day}`}: it was moved there from Cash reconciliation. Changing the entry too would count it twice.`);
+    }
+    case "safe_drop_money_moved":
+      return operationsError("STATE_CONFLICT", 409, "This money was already picked up or transferred in Cash reconciliation, so the entry can't be changed to PNC. Ask the owner to check Cash reconciliation first.");
+    default: return null;
+  }
+}
+
 export function operationsDatabaseError(
   error: unknown,
   operation: "create" | "correct" | "cancel" | "get" | "list" | "history"
 ): Response {
+  const monthClosed = monthClosedResponse(error); if (monthClosed) return monthClosed;
+  const pncDay = pncDayRefusal(error); if (pncDay) return pncDay;
   if (error instanceof OperationsConflictError) {
     return error.conflictKind === "STATE_CONFLICT"
       ? operationsError("STATE_CONFLICT", 409, "The requested operation conflicts with current state.")

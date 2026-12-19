@@ -96,13 +96,15 @@ export function retryAfterSeconds(header: string | null, now = Date.now()): numb
 /**
  * The message shown in existing forms: the server's own safe message, followed by the next step for the families
  * where the server's wording cannot know it (connection, server failure, sign-in, rate limit), and the reference
- * whenever support may need it. Field, conflict and permission messages are left exactly as the server wrote them,
+ * only for connection and server failures, where support may need it. Field, conflict and permission messages are left exactly as the server wrote them,
  * so existing wording and its tests are unchanged.
  */
 export function composeMessage(serverMessage: string, facts: ErrorFacts, requestId: string | undefined): string {
   const guidance = guidanceFor(facts);
   const reference = shortReference(requestId);
   const addStep = ["transport", "server", "signed_out", "rate_limited", "closed_period", "pending_evidence"].includes(guidance.family) && guidance.nextStep !== "";
-  const addReference = reference !== undefined && ["transport", "server", "other", "conflict", "closed_period"].includes(guidance.family);
+  // Owner, 18 Dec 2026: a reference is only for failures support has to look into (connection, server). Messages a
+  // person can act on (a conflict, a closed month, a refusal) stay plain.
+  const addReference = reference !== undefined && ["transport", "server"].includes(guidance.family);
   return [serverMessage.trim(), addStep ? guidance.nextStep : "", addReference ? `Reference ${reference}.` : ""].filter(part => part !== "").join(" ");
 }

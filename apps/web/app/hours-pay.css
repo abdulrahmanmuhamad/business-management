@@ -155,3 +155,12 @@ dialog.hp-drawer .module-stack { gap: 12px; }
 .hp-table tbody th { font-size: 14px; font-weight: 400; }
 .hp-person strong { font-size: 14px; }
 dialog.hp-drawer .hp-two { grid-template-columns: minmax(0, 1fr); }
+
+/* Tablet (768–1023px, fe03 at 768): the page never grows past the screen; wide tables scroll inside their own box. */
+.hp-page { min-width: 0; max-width: 100%; }
+.hp-page > * { min-width: 0; }
+.hp-table-wrap { max-width: 100%; }
+@media (min-width: 48rem) and (max-width: 63.99rem) {
+  .hp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hp-table--week .hp-badges, .hp-table--week .hours-badges { white-space: normal; }
+}

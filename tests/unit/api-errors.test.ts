@@ -44,6 +44,11 @@ describe("API error guidance", () => {
       .toBe("Pay is unavailable right now. The server could not confirm this save. Try again: the app sends the same entry again, so it will not be saved twice. Reference 5F0C2A9E.");
     expect(shortReference(reference)).toBe("5F0C2A9E");
   });
+  it("keeps messages a person can act on plain: no reference on a conflict or a closed month (owner, 18 Dec 2026)", () => {
+    const overlap = "Some of these hours are already recorded for that day, so they can't be added twice. Only the hours that aren't recorded yet can be sent or approved.";
+    expect(composeMessage(overlap, { status: 409, code: "STATE_CONFLICT", method: "POST" }, reference)).toBe(overlap);
+    expect(composeMessage("This month is closed.", { status: 409, code: "MONTH_CLOSED", method: "POST" }, reference)).not.toMatch(/Reference/u);
+  });
   it("never puts technical detail into the message: only the server message, a fixed step and the reference", () => {
     const text = composeMessage("Request failed with 500.", { status: 500, method: "GET" }, reference);
     expect(text).not.toMatch(/select|insert|stack|at \w+ \(|postgres|sql/iu);

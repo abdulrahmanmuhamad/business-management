@@ -181,19 +181,19 @@ export function workforceDatabaseError(error: unknown, detail = false): Response
   const monthClosed = monthClosedResponse(error); if (monthClosed) return monthClosed;
   const refusal = timeRefusal(error);
   if (refusal !== null) return refusal;
-  if (error instanceof TimekeepingAuthorizationError) return workforceError("FORBIDDEN", 403, "Workforce access is not authorized.");
-  if (error instanceof OperationsConflictError) return workforceError(error.conflictKind, 409, "The request conflicts with current state.");
-  if (error instanceof TypeError || error instanceof RangeError) return workforceError("INVALID_FIELDS", 422, "Workforce fields are not semantically valid.");
+  if (error instanceof TimekeepingAuthorizationError) return workforceError("FORBIDDEN", 403, "You can't make this change. Ask the owner if you think you should be able to.");
+  if (error instanceof OperationsConflictError) return workforceError(error.conflictKind, 409, "Someone changed this a moment ago. Refresh and try again.");
+  if (error instanceof TypeError || error instanceof RangeError) return workforceError("INVALID_FIELDS", 422, "Check the times and try again.");
   // Extra time over an existing time record would count those hours twice (owner, 17 Dec 2026; migration 268).
   if (databaseErrorCode(error) === "BM409" && error !== null && typeof error === "object" && "constraint" in error && error.constraint === "extra_time_overlaps_recorded") {
-    return workforceError("STATE_CONFLICT", 409, "Part of this time is already recorded, so it can't be added again. Only the time that isn't recorded yet can be sent or approved.");
+    return workforceError("STATE_CONFLICT", 409, "Some of these hours are already recorded for that day, so they can't be added twice. Only the hours that aren't recorded yet can be sent or approved.");
   }
   switch (databaseErrorCode(error)) {
-    case "BM403": return workforceError("FORBIDDEN", 403, "Workforce access is not authorized.");
-    case "BM404": case "P0002": case "23503": return workforceError("NOT_FOUND", 404, "The requested workforce record was not found.");
-    case "BM409": case "40001": case "55000": return workforceError("STATE_CONFLICT", 409, "The workforce state changed. Restart the request.");
+    case "BM403": return workforceError("FORBIDDEN", 403, "You can't make this change. Ask the owner if you think you should be able to.");
+    case "BM404": case "P0002": case "23503": return workforceError("NOT_FOUND", 404, "This record isn't here any more. Refresh the page.");
+    case "BM409": case "40001": case "55000": return workforceError("STATE_CONFLICT", 409, "Someone changed this a moment ago. Refresh and try again.");
     case "23505": return workforceError("IDEMPOTENCY_CONFLICT", 409, "The idempotency key conflicts with another request.");
-    case "BM422": case "22003": case "22023": case "23514": return workforceError("INVALID_FIELDS", 422, "Workforce fields are not semantically valid.");
+    case "BM422": case "22003": case "22023": case "23514": return workforceError("INVALID_FIELDS", 422, "Check the times and try again.");
     default: return workforceError("UNAVAILABLE", 503, detail ? "Workforce detail is temporarily unavailable." : "Workforce is temporarily unavailable.");
   }
 }

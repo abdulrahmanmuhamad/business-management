@@ -101,7 +101,7 @@ test('An employee enters sales with the Mid grade split; the table is view only;
     await start.getByLabel('Regular opening (gal)').fill('6000');
     // FX-06: another module and back reopens the change with the typing kept.
     const modules = ownerPage.getByRole('navigation', { name: 'Daily modules' });
-    await modules.getByRole('link', { name: 'POS reports' }).click();
+    await modules.getByRole('link', { name: 'POS' }).click();
     await expect(start).toHaveCount(0);
     await modules.getByRole('link', { name: /Fuel/u }).click();
     await expect(start.getByLabel('Regular opening (gal)')).toHaveValue('6000');

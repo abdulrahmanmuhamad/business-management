@@ -95,7 +95,9 @@ const pages: readonly (readonly [string, string, readonly string[], boolean?])[]
   ['Legal entities', '/administration?location=A&view=entities', []],
   ['Location settings', '/settings?location=A', []],
   ['Transfers', '/transfers?location=A', ['+ New transfer'], true],
-  ['Operations · cash', '/operations?location=A&module=cash', []],
+  ['Operations · safe drop', '/operations?location=A&module=cash', ['Safe drop'], true],
+  ['Operations · payout', '/operations?location=A&module=cash', ['Payout'], true],
+  ['Operations · names and alerts', '/operations?location=A&module=cash', ['Names and alerts'], true],
   ['Operations · lottery', '/operations?location=A&module=lottery', []],
   ['Operations · fuel', '/operations?location=A&module=fuel', []]
 ];

@@ -120,7 +120,9 @@ for (const [name, path, opens, sheet] of pages) {
     try {
       const page = await context.newPage(); await page.setViewportSize({ width: 1280, height: 1000 });
       const sent = mutations(page);
-      const open = async () => { for (const label of opens) await page.getByRole('button', { name: label, exact: true }).first().click(); await page.waitForLoadState('networkidle'); };
+      const open = async () => { for (const label of opens) await page.getByRole('button', { name: label, exact: true }).first().click(); await page.waitForLoadState('networkidle');
+        // A sheet loads what it shows before its form appears.
+        if (sheet === true) await expect(page.locator('form[data-kept-form]:visible').first()).toBeVisible(); };
       await page.goto(path.replace('A', a)); await page.waitForLoadState('networkidle');
       await open();
       await expandAll(page);

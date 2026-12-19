@@ -33,6 +33,9 @@ export interface SafeDropProjection {
   readonly category: SafeDropCategory;
   readonly amount: ExactMoney;
   readonly pncMachineId: string | null;
+  /** PNC Safe only: the PNC day the drop counts on (migration 274), and whether a person chose it. */
+  readonly pncDay?: string | null;
+  readonly pncDayChosen?: boolean;
   readonly revisionId?: string;
   readonly revisionNumber?: number;
   readonly correctionDeadlineAt?: string;
@@ -139,6 +142,8 @@ export interface SafeDropCorrectionInput extends OperationsSessionContext, SafeD
   readonly category: SafeDropCategory;
   readonly amount: ExactMoney;
   readonly pncMachineId: string | null;
+  /** The PNC day the person chose; null when nothing was chosen (refused if the entry becomes PNC). Left out by callers that don't ask. */
+  readonly pncDay?: string | null;
   readonly idempotencyKey: string;
 }
 
@@ -359,17 +364,19 @@ export function correctSafeDrop(
   assertUuid(input.recordId, "recordId");
   assertSafeDropExpectedCurrent(input);
   const validated = validateSafeDropCreateInput(input);
+  const asksPncDay = input.pncDay !== undefined;
+  if (input.pncDay !== undefined && input.pncDay !== null && !/^\d{4}-\d{2}-\d{2}$/u.test(input.pncDay)) throw new TypeError("pncDay must be a date.");
   return withApplicationTransaction(pool, async (client) => {
     await applyLargeAmountConfirmation(client, input);
     return selectJson(client,
     `SELECT bm.correct_safe_drop(
-       $1,$2,$3,$4,$5,$6,$7::timestamptz,$8::smallint,$9,$10::uuid[],$11,$12,$13,$14,$15
+       $1,$2,$3,$4,$5,$6,$7::timestamptz,$8::smallint,$9,$10::uuid[],$11,$12,$13,$14,$15${asksPncDay ? ",$16::date" : ""}
      ) AS result`,
     [input.sessionId, input.supportGrantId ?? null, input.locationId, input.recordId,
       input.expectedVersion ?? null, input.expectedRevisionId ?? null, input.occurredAt,
       validated.sourceUtcOffsetMinutes, validated.notes, [...validated.evidenceIds],
       input.category, input.amount.currency, input.amount.minorUnits, input.pncMachineId,
-      input.idempotencyKey]
+      input.idempotencyKey, ...(asksPncDay ? [input.pncDay] : [])]
   );
   });
 }

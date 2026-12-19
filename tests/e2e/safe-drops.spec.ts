@@ -11,7 +11,7 @@ import {
 const safeDropKeys = [
   "amount", "business_date", "category", "correction_deadline_at", "created_at", "economic_event_id",
   "editable_until", "evidence_ids", "id", "is_active_for_operational_totals", "location_id", "notes",
-  "occurred_at", "original_author_id", "pnc_machine_id", "revision_id", "revision_number",
+  "occurred_at", "original_author_id", "pnc_day", "pnc_day_chosen", "pnc_machine_id", "revision_id", "revision_number",
   "shift_assignment_id", "source_kind", "status", "tenant_id", "updated_at", "version"
 ] as const;
 

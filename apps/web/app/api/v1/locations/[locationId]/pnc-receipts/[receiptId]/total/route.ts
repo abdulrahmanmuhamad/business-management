@@ -1,1 +1,1 @@
-export { pncReceiptTotalPOST as POST } from '../../../../../../../../lib/pnc-day-routes';
+export { pncReceiptTotalPOST as POST, pncReceiptTotalPUT as PUT } from '../../../../../../../../lib/pnc-day-routes';

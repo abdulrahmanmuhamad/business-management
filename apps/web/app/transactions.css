@@ -1,0 +1,61 @@
+/* Daily transactions (owner, 19 Dec 2026): the "Daily transactions redesign" canvas. The PNC day question and Fix PNC. */
+.pnc-ask, .pnc-fix { display: grid; gap: 14px; }
+.pnc-ask__entry { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.pnc-ask__entry > span { display: grid; gap: 3px; min-width: 0; }
+.pnc-ask__entry small { font-size: 12px; color: var(--muted-text); }
+.pnc-ask__options { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.pnc-ask__options legend { padding: 0; font-size: 18px; font-weight: 700; line-height: 1.35; }
+.pnc-ask__options .field-note { margin: 2px 0 4px; }
+.pnc-ask__option { display: flex; align-items: center; gap: 12px; min-height: 62px; box-sizing: border-box; padding: 11px 13px; border: 1px solid var(--control-border); border-radius: 12px; background: var(--surface); cursor: pointer; }
+.pnc-ask__option--on { padding: 10px 12px; border: 2px solid var(--accent); background: var(--accent-soft); }
+.pnc-ask__option:focus-within { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.pnc-ask__option input { flex-shrink: 0; width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: var(--accent); }
+.pnc-ask__option > span:nth-of-type(1) { flex: 1 1 auto; display: grid; gap: 1px; min-width: 0; }
+.pnc-ask__option strong { font-size: 15px; }
+.pnc-ask__option small { font-size: 12px; color: var(--muted-text); }
+.pnc-ask__tag { flex-shrink: 0; padding: 3px 9px; border-radius: 999px; background: var(--surface-2); color: var(--muted-text); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.pnc-ask__tag--ok { background: var(--success-bg); color: var(--success-text); }
+.pnc-ask__tag--on { background: var(--accent-soft); color: var(--accent); }
+.pnc-ask__calendar, .pnc-ask__effect { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.pnc-ask__month { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pnc-ask__month .module-button { min-width: 44px; padding-inline: 0; }
+.pnc-ask__grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; }
+.pnc-ask__grid > span { font-size: 11px; font-weight: 700; color: var(--muted-text); }
+.pnc-ask__grid button { min-height: 44px; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+.pnc-ask__grid button:disabled { background: var(--surface-2); color: var(--muted-text); opacity: .6; cursor: default; }
+.pnc-ask__grid button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.pnc-ask__effect table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.pnc-ask__effect caption { padding-bottom: 6px; text-align: left; font-size: 14px; font-weight: 700; color: var(--text); }
+.pnc-ask__effect th, .pnc-ask__effect td { padding: 4px 0; text-align: right; font-variant-numeric: tabular-nums; }
+.pnc-ask__effect th:first-child { text-align: left; }
+.pnc-ask__effect thead th, .pnc-ask__effect tbody th { font-weight: 400; color: var(--muted-text); }
+.pnc-ask__effect td:last-child { font-weight: 700; }
+.pnc-ask__verdict { margin: 0; padding: 9px 11px; border-radius: 9px; font-size: 13px; line-height: 1.5; }
+.pnc-ask__verdict--match { background: var(--success-bg); color: var(--success-text); font-weight: 600; }
+.pnc-ask__verdict--warn { background: var(--warning-bg); color: var(--warning-text); font-weight: 600; }
+.pnc-ask__verdict--wait { background: var(--surface-2); color: var(--text); }
+.pnc-ask__actions { display: grid; gap: 10px; }
+.pnc-ask .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pnc-prompt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 14px; border-radius: 12px; background: var(--accent-soft); }
+.pnc-prompt p { margin: 2px 0 0; font-size: 13px; }
+.pnc-prompt--quiet { background: var(--surface-2); }
+.pnc-fix__what { margin: 0; font-size: 14px; font-weight: 600; }
+.pnc-fix__likely { display: grid; gap: 12px; padding: 13px 14px; border: 1px solid var(--accent-border); border-radius: 12px; background: var(--accent-soft); }
+.pnc-fix__likely h3 { margin: 0; font-size: 12px; color: var(--accent); }
+.pnc-fix__cause { display: grid; gap: 7px; }
+.pnc-fix__cause span { font-size: 13px; }
+.pnc-fix__else { margin: 2px 0 0; font-size: 15px; }
+.pnc-fix__step { display: grid; gap: 8px; padding: 13px 14px; border: 1px solid var(--border); border-radius: 12px; }
+.pnc-fix__step h3 { margin: 0; font-size: 14px; }
+.pnc-fix__step p { margin: 0; font-size: 13px; color: var(--muted-text); }
+.pnc-fix .pnc-reason { display: grid; gap: 12px; }
+.pnc-drops__change { display: block; margin-top: 3px; font-size: 12px; color: var(--muted-text); }
+.pnc-changes { margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted-text); }
+/* A pop-up that fills a phone's screen and is a side panel on a computer. */
+dialog.tx-panel { margin: 0 0 0 auto; box-sizing: border-box; width: min(460px, 100vw); max-width: none; height: 100vh; height: 100dvh; max-height: none; padding: 18px 22px 22px; border-radius: 0; overflow: auto; align-content: start; }
+dialog.tx-panel .fuel-ledger__dialog-head { margin-bottom: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+@media (max-width: 47.99rem) { dialog.tx-panel { width: 100vw; padding: 12px 16px 20px; } }
+.pnc-ask__effect :is(th, td) { background: none; border: 0; }
+.pnc-drops li { align-items: center; }
+.pnc-drops a.text-link { display: inline; min-height: 0; }
+dialog.tx-panel .module-stack { background: none; }

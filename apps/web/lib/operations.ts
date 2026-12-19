@@ -105,6 +105,8 @@ export function correctSafeDropApplication(pool: DatabasePool, input: Operations
     ...(body.notes === undefined ? {} : { notes: body.notes }),
     ...(body.evidenceIds === undefined ? {} : { evidenceIds: body.evidenceIds }),
     category: body.category, amount: body.amount, pncMachineId: body.pncMachineId,
+    // Always sent: without a chosen day the database refuses a change to PNC (migration 274).
+    pncDay: body.pncDay ?? null,
     idempotencyKey: input.idempotencyKey
   }).then((result) => projectSafeDropMutationResult(result));
 }

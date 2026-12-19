@@ -1,0 +1,68 @@
+{
+  "parent_blob": "5d0b1b932d4cad78a6bf430bd80138be0d71a699:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "8485d82101d859c3d6d5c49e8e476676ab6520d82a858b2dc2f02b51a27f4c71",
+  "new_operations": {
+    "put /locations/{locationId}/pnc-receipts/{receiptId}/total": "991b2a1635063651c000e57ba2d1bca94985d099ebac9e6b14f98129352ce383"
+  },
+  "changed_operations": {
+    "put /locations/{locationId}/pnc-days/{date}/reason": {
+      "before": "a48b512f13a0fefc22d0f822c6869eba3bdc5991c2873bdab27c2843f5dfc629",
+      "after": "aafeb2071d87fb44fa89854eaf252415eeecf8a3d58cbb6df1bafd768604c593"
+    },
+    "get /locations/{locationId}/pnc-days/{date}": {
+      "before": "14bfc63af8f3ad9c20b52be42f2556982dfb2550cbb37e8c26031ae86c1685b8",
+      "after": "6539144ddc52babb11785eef39a62cae0c32377722b6edc94b58b0352c37d250"
+    },
+    "get /locations/{locationId}/pnc-days": {
+      "before": "e7e2aeb170d81c7e584eb8b49b30c82d435919b6214cfe3c57ecf83b9f1a4088",
+      "after": "962d47930ca9fc8019a8ef60295b97c95214701e397fd1fb728155d7c1e9c147"
+    },
+    "get /locations/{locationId}/pnc-receipts/{receiptId}": {
+      "before": "f0c0e446fe8a4bbeba53445ab121c1cb674b62514e4f27f4e608163f728d07c9",
+      "after": "25b8d3d8f35b7945a311e88e14d583ad5fd6dba7ead5cc54008084b39035026a"
+    },
+    "post /locations/{locationId}/pnc-receipts/{receiptId}/send": {
+      "before": "3f25bb636ea18469561731d604115ba4726e9afb267c320a1290b75c4c5de8e8",
+      "after": "060ee9897f3f48f50305a9a7d0ce719e7c134e5b5c1cc70546c677ccba4cf1f0"
+    },
+    "post /locations/{locationId}/pnc-receipts/{receiptId}/total": {
+      "before": "71545231181fdcb97f155a06bffd35442779e7aff822a8733e6a08b956fca3f0",
+      "after": "2d5ac14539537bac11896414b1e9f8f1692ce8ac59c31d9d3ff391118c176099"
+    },
+    "post /locations/{locationId}/pnc-receipts": {
+      "before": "32ecfac16a9a7e586a64a42184f2be645ca742a6e92ca70ca2c752b573c09848",
+      "after": "bfb1b078278810aabd8b4daafd4ecff8b3067cc8212738811786737c1a36e21f"
+    },
+    "get /locations/{locationId}/pnc-setup": {
+      "before": "54a54661d179152069cbe4386018ed86fa09e3820b5c3b995e6646055878c63b",
+      "after": "a76a8ae2eccfbf68cf7fa5be597bf2d0ff2475fb312c72c2421055033fc27f71"
+    },
+    "put /locations/{locationId}/pnc-setup": {
+      "before": "7342e29a2532e2a441169ca29b7f8aab3eb222d7c3c3422768fdcf906483da01",
+      "after": "973fa027e77423328df18738f5921802a4f969757b0b8cdd0103283230b53c07"
+    }
+  },
+  "new_schemas": {
+    "CodePncDropChange": "e457912c4aedcc1ad2054b5ce4a2ad26cebbd136e37682b99a9c4ce9da54b6d0",
+    "CodePncLikelyCause": "0dbb7bc125a45f7b2728bac973377688942250588f035be387c27ebfd21af2c0"
+  },
+  "changed_schemas": {
+    "CodePncDayDetail": {
+      "before": "13486fcd139c95a8c69ff555cfd67ba4db6ffcac77df3d10e0d6c11cb7c5cc2e",
+      "after": "69d26f2212022f540fb8fba8025a4304cb2c2b1cd8b37d18a4a3b832e34db8e0"
+    },
+    "CodePncMonth": {
+      "before": "cc34d172b94853d77a04b865174814595f34783ca8cfbec644e15422cb4cdb14",
+      "after": "764cc7ebe7a524a8238caa5f05cf1d878ac0d863564a91a6a5bc1317f9f59a33"
+    }
+  },
+  "definitions": {
+    "parent_blob": "5d0b1b932d4cad78a6bf430bd80138be0d71a699:docs/m0/contracts/schemas.json",
+    "before": "ee3c7c16eea3d3046c245219feb26d0d19556a1da3c024742576cd13f10a6ff0",
+    "after": "f49e401352f123df617d289c6eab06fcbf3e7dd6b29a16acba8f8a6fe6ca7112",
+    "changed": [
+      "SafeDrop",
+      "SafeDropCorrection"
+    ]
+  }
+}

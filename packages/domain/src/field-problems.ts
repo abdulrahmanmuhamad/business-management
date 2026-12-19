@@ -1,4 +1,4 @@
-import { isNotFutureInstant, isSafeDropInstant, safeDropCategoryValues } from "./operations.js";
+import { isNotFutureInstant, isSafeDropBusinessDate, isSafeDropInstant, safeDropCategoryValues } from "./operations.js";
 
 /**
  * FX-02 (UX-07): which request fields need attention, and why, in words the person who sent the request can act on.
@@ -55,7 +55,9 @@ export function safeDropFieldProblems(value: unknown, now: number = Date.now()):
       : safeDropCategoryValues.includes(category as (typeof safeDropCategoryValues)[number]) ? null : "Choose where the money went."],
     ["notes", textProblem(value.notes, 4000, "the notes")],
     ["evidence_ids", evidenceProblem(value.evidence_ids)],
-    ["pnc_machine_id", value.pnc_machine_id !== undefined && value.pnc_machine_id !== null && category !== "PNC Safe" ? "A PNC machine applies only to the PNC safe." : null]
+    ["pnc_machine_id", value.pnc_machine_id !== undefined && value.pnc_machine_id !== null && category !== "PNC Safe" ? "A PNC machine applies only to the PNC safe." : null],
+    ["pnc_day", value.pnc_day === undefined || value.pnc_day === null ? null : category !== "PNC Safe" ? "A PNC day applies only to the PNC safe."
+      : isSafeDropBusinessDate(value.pnc_day) ? null : "Choose a PNC day."]
   ]);
 }
 

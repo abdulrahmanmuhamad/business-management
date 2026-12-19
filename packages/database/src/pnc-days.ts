@@ -60,11 +60,20 @@ export interface PncMonth {
   readonly manage: boolean;
   readonly owner: boolean;
   readonly can_upload: boolean;
+  /** The month is closed and not reopened. */
+  readonly closed: boolean;
   readonly setup: boolean;
   readonly cutoff: string;
   readonly days: readonly PncDay[];
   readonly waiting: readonly PncReceipt[];
   readonly mine: readonly PncReceipt[];
+}
+
+export interface PncDropChange { readonly was: "PNC Safe" | "Reg Safe" | "Liquid Cash"; readonly was_pnc_day: string | null; readonly by: string; readonly at: string }
+/** other_type: kept as Weekend or 1's and 5's; other_day: PNC, on the day before or after; extra: on this day; twice: on this day more than once. */
+export interface PncLikelyCause {
+  readonly id: string; readonly why: "other_type" | "other_day" | "extra" | "twice"; readonly category: "PNC Safe" | "Reg Safe" | "Liquid Cash";
+  readonly cents: number; readonly at: string; readonly business_date: string; readonly pnc_day: string | null; readonly person: string;
 }
 
 export interface PncDayDetail {
@@ -77,7 +86,13 @@ export interface PncDayDetail {
   readonly receipt: PncReceipt | null;
   readonly drops_cents: number;
   readonly difference_cents: number | null;
-  readonly drops: readonly { readonly at: string; readonly cents: number; readonly member: string | null; readonly person: string }[];
+  readonly drops: readonly { readonly id: string; readonly business_date: string; readonly at: string; readonly cents: number; readonly member: string | null; readonly person: string;
+    /** Set when the drop was changed to PNC, or to this PNC day, after it was recorded (migration 274). */
+    readonly change: PncDropChange | null }[];
+  /** Entries with exactly the missing or extra amount. */
+  readonly likely: readonly PncLikelyCause[];
+  /** Earlier totals of the saved receipt, newest first. */
+  readonly total_changes: readonly { readonly before_cents: number; readonly total_cents: number; readonly by: string; readonly at: string }[];
   readonly people: readonly { readonly person: string; readonly printed_name: string | null; readonly receipt_cents: number | null; readonly drops_cents: number }[];
   readonly cashiers_read: boolean;
   readonly reason: { readonly text: string; readonly by: string; readonly at: string; readonly version: number } | null;
@@ -125,6 +140,11 @@ export const typePncReceipt = (pool: DatabasePool, input: {
   sessionId: string; locationId: string; receiptId: string; expectedVersion: number; date: string; cents: number;
 }) => call<PncReceipt>(pool, "SELECT bm.pnc_receipt_type($1,$2,$3,$4,$5::date,$6::bigint) AS result",
   [input.sessionId, input.locationId, input.receiptId, input.expectedVersion, input.date, input.cents]);
+
+/** Corrects the total of a saved receipt that was read wrong (migration 274). */
+export const correctPncReceiptTotal = (pool: DatabasePool, input: { sessionId: string; locationId: string; receiptId: string; expectedVersion: number; cents: number }) =>
+  call<PncReceipt>(pool, "SELECT bm.pnc_receipt_correct($1,$2,$3,$4,$5::bigint) AS result",
+    [input.sessionId, input.locationId, input.receiptId, input.expectedVersion, input.cents]);
 
 /** Saves (or, empty, clears) a day's reason. With expectedDifferenceCents (the difference shown), a save after it changed is refused (migration 196). */
 export const savePncReason = (pool: DatabasePool, input: { sessionId: string; locationId: string; date: string; reason: string; expectedVersion: number;

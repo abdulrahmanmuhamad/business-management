@@ -401,7 +401,8 @@ describe("BM-012 Safe Drop application create", () => {
     });
     expect(Date.parse(result.editable_until) - Date.parse(result.created_at)).toBe(36 * 60 * 60 * 1000);
     expect(validateSafeDrop(result), JSON.stringify(validateSafeDrop.errors)).toBe(true);
-    expect(Object.keys(result)).toHaveLength(23);
+    // 23, and since migration 274 the PNC report day the drop counts on and whether a person chose it.
+    expect(Object.keys(result)).toHaveLength(25);
   });
 
   it("replays one authorized result and maps changed-payload idempotency to 409", async () => {

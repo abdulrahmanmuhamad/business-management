@@ -40,7 +40,7 @@ for (const width of [1440, 390]) test(`a Weekend Safe Drop changed to PNC asks f
     const weekend = await drop("Reg Safe", 50_000, `${day}T16:20:00Z`);
     const page = await context.newPage(); await page.setViewportSize({ width, height: 950 });
     await page.goto(`/operations?location=${f.location}&date=${day}&module=cash&open=safe_drop:${weekend.id}`);
-    const detail = page.getByRole("region", { name: "Transaction detail" });
+    const detail = page.getByRole("dialog").first();
     await expect(detail).toContainText("Not on PNC");
     await detail.getByRole("button", { name: "Change to PNC", exact: true }).click();
     const ask = page.getByRole("dialog", { name: "Change to PNC" });
@@ -124,9 +124,10 @@ test("an employee changes their own entry through the correction form: the same 
   try {
     const page = await context.newPage(); await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/operations?location=${location}&date=${entry.businessDate}&module=cash&open=safe_drop:${entry.id}`);
-    const form = page.locator("form").filter({ has: page.getByRole("heading", { name: "Correct Safe Drop", exact: true }) });
-    await form.getByLabel("Category").selectOption("PNC Safe"); await form.getByLabel("Amount", { exact: true }).fill("45.00");
-    await form.getByRole("button", { name: "Save Correction" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Change details", exact: true }).click();
+    const form = page.getByRole("dialog", { name: "Change entry", exact: true });
+    await form.getByRole("radio", { name: "PNC Safe", exact: true }).check(); await form.getByLabel("Amount", { exact: true }).fill("45.00");
+    await form.getByRole("button", { name: "Save changes" }).click();
     const ask = page.getByRole("dialog", { name: "Change to PNC" });
     await expect(ask).toContainText("should this $45.00 be added to?");
     // Nothing is saved while the question is open.

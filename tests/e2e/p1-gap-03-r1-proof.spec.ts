@@ -9,6 +9,7 @@ import {
   actorContext, createHttpTenant, createTenantActor, createSupportActor,
   grantPermission, inspectionPool, runtimePool, mutationHeaders
 } from "./bm013-http-helpers.js";
+import { entries } from "./transactions-helpers";
 import { encodeWeeklyWorkforceCursor, parseWeeklyWorkforceCursor } from "../../apps/web/lib/workforce-api.js";
 
 const origin = { origin: "http://localhost:3100", "sec-fetch-site": "same-origin" };
@@ -67,25 +68,20 @@ for (const width of [1280, 390]) test(`R1 opened Operations detail survives dela
     const page = await context.newPage();
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`/operations?location=${f.locationId}`);
-    const panel = page.locator("section.record-panel").filter({ has: page.getByRole("heading", { name: "Safe Drops", exact: true }) });
-    const row = panel.getByRole("button").filter({ hasText: "USD 3.22" });
+    const row = entries(page).filter({ hasText: "$3.22" });
     await expect(row).toBeVisible();
     await create("444");
-    await page.route(`**/api/v1/locations/${f.locationId}/safe-drops?*`, async route => {
+    await page.route(`**/api/v1/locations/${f.locationId}/transactions-day?*`, async route => {
       await gate;
       await route.continue();
     });
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(page.getByText("Loading operations records...", { exact: true })).toBeVisible();
-    await row.click();
-    const heading = page.getByRole("heading", { name: "Safe Drop", exact: true });
-    await expect(heading).toBeVisible();
-    await expect(page.locator(".revision-item")).toHaveCount(1);
-    release();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await row.getByRole("button").first().click(); release();
+    const panel = page.getByRole("dialog", { name: "Weekend Safe Drop", exact: true });
+    await expect(panel.getByRole("region", { name: "History" }).getByRole("listitem")).toHaveCount(1);
     // The new row proves the refreshed list has rendered, without a timed wait.
-    await expect(panel.getByRole("button").filter({ hasText: "USD 4.44" })).toBeVisible();
-    await expect(heading).toBeVisible();
-    await expect(page.locator("section.record-detail")).toContainText(`private-refresh-${width}`);
+    await expect(entries(page).filter({ hasText: "$4.44" })).toHaveCount(1);
+    await expect(panel).toContainText(`private-refresh-${width}`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   } finally {
     release();

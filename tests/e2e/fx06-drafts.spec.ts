@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { actorContext, createHttpTenant, inspectionPool, runtimePool, withInspectionTenant } from './bm013-http-helpers';
+import { closePanel, openPayout, openSafeDrop } from './transactions-helpers';
 
 // FX-06/07 online-draft race (reviewer task, 8 Dec 2026): the first draft PUT is still pending (revision unknown) when the
 // person discards the typing or the entry is saved. Two orderings: the PUT is held before it reaches the server, or the
@@ -42,12 +43,12 @@ for (const ordering of ['held before the server', 'committed, answer held'] as c
       const tab = (name: string) => page.getByRole('navigation', { name: 'Daily modules' }).getByRole('link', { name });
       await page.goto(url);
       // Another scope's draft (the payout) that must survive everything below.
-      await page.locator('form#new-payout').getByLabel('Amount', { exact: true }).fill('7.00');
+      await openPayout(page); await page.locator('form#new-payout').getByLabel('Amount', { exact: true }).fill('7.00');
       await expect(page.locator('form#new-payout').getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible({ timeout: 10_000 });
       // Kept in memory, then restored (so "Discard it" is offered), then typed again: that is the first draft PUT.
-      await amount(page).fill('11.11');
-      await tab('POS reports').click();
-      await tab('Safe Drops & Payouts').click();
+      await closePanel(page.getByRole('dialog')); await openSafeDrop(page); await amount(page).fill('11.11');
+      await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click(); await tab('POS').click();
+      await tab('Transactions').click(); await openSafeDrop(page);
       await expect(amount(page)).toHaveValue('11.11');
       const held = await holdNextDraftPut(page, ordering);
       await amount(page).fill('22.22');
@@ -58,18 +59,18 @@ for (const ordering of ['held before the server', 'committed, answer held'] as c
       await held.done;
       // The discarded value is not drafted online: not after leaving and coming back, not after a reload.
       await expect.poll(async () => (await drafts(inspect, target.tenantId)).filter((row) => row.form_kind === 'operations.safe-drop')).toEqual([]);
-      await tab('POS reports').click();
-      await tab('Safe Drops & Payouts').click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click(); await tab('POS').click();
+      await tab('Transactions').click(); await openSafeDrop(page);
       await expect(amount(page)).toHaveValue('');
-      await page.reload();
+      await page.reload(); await openSafeDrop(page);
       await expect(amount(page)).toHaveValue('');
       // Newer typing is drafted normally (no false "changed elsewhere" conflict) and survives a reload.
       await amount(page).fill('33.33');
       await expect(safeDrop(page).getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible({ timeout: 10_000 });
       await expect(safeDrop(page).getByRole('alert').filter({ hasText: 'changed in another tab' })).toHaveCount(0);
-      await page.reload();
+      await page.reload(); await openSafeDrop(page);
       await expect(amount(page)).toHaveValue('33.33');
-      await expect(page.locator('form#new-payout').getByLabel('Amount', { exact: true })).toHaveValue('7.00');
+      await closePanel(page.getByRole('dialog')); await openPayout(page); await expect(page.locator('form#new-payout').getByLabel('Amount', { exact: true })).toHaveValue('7.00');
       const rows = await drafts(inspect, target.tenantId);
       expect(rows.map((row) => [row.form_kind, row.amount])).toEqual([['operations.payout', '7.00'], ['operations.safe-drop', '33.33']]);
     } finally { await context.close(); await pool.end(); await inspect.end(); }
@@ -82,23 +83,23 @@ for (const ordering of ['held before the server', 'committed, answer held'] as c
     const context = await actorContext(browser, target.owner, 'UTC');
     try {
       const page = await context.newPage(), url = `/operations?location=${a}&date=2026-12-03&module=cash`;
-      await page.goto(url);
+      await page.goto(url); await openSafeDrop(page);
       const held = await holdNextDraftPut(page, ordering);
       await amount(page).fill('44.44');
       await held.reached;
       const saved = page.waitForResponse((response) => response.request().method() === 'POST' && response.url().includes('/safe-drops') && response.ok());
       await safeDrop(page).getByRole('button', { name: 'Save Safe Drop' }).click();
-      await saved;
+      await saved; await expect(page.getByRole('dialog')).toHaveCount(0); await openSafeDrop(page);
       await expect(amount(page)).toHaveValue('');
       held.release();
       await held.done;
       await expect.poll(async () => (await drafts(inspect, target.tenantId))).toEqual([]);
-      await page.reload();
+      await page.reload(); await openSafeDrop(page);
       await expect(amount(page)).toHaveValue('');
       // Newer typing after the save is its own draft.
       await amount(page).fill('55.55');
       await expect(safeDrop(page).getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible({ timeout: 10_000 });
-      await page.reload();
+      await page.reload(); await openSafeDrop(page);
       await expect(amount(page)).toHaveValue('55.55');
       expect((await drafts(inspect, target.tenantId)).map((row) => [row.form_kind, row.amount])).toEqual([['operations.safe-drop', '55.55']]);
       const entries = await withInspectionTenant(inspect,target.tenantId,client=>client.query("SELECT r.current_version,r.current_state,s.amount_minor_units::text AS amount FROM bm.operation_records r JOIN bm.safe_drop_revisions s ON s.tenant_id=r.tenant_id AND s.operation_revision_id=r.current_revision_id WHERE r.tenant_id=$1 AND r.kind='safe_drop'",[target.tenantId]));
@@ -115,12 +116,12 @@ test('an online draft typed, kept while away and typed again keeps its revision 
   try {
     const page = await context.newPage();
     const tab = (name: string) => page.getByRole('navigation', { name: 'Daily modules' }).getByRole('link', { name });
-    await page.goto(`/operations?location=${a}&date=2026-12-03&module=cash`);
+    await page.goto(`/operations?location=${a}&date=2026-12-03&module=cash`); await openSafeDrop(page);
     await amount(page).fill('61.00');
     await expect(safeDrop(page).getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible({ timeout: 10_000 });
     await amount(page).fill('62.00'); // not yet acknowledged: still unsaved typing kept in memory
-    await tab('POS reports').click();
-    await tab('Safe Drops & Payouts').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click(); await tab('POS').click();
+    await tab('Transactions').click(); await openSafeDrop(page);
     await expect(amount(page)).toHaveValue('62.00');
     await amount(page).fill('63.00');
     await expect(safeDrop(page).getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible({ timeout: 10_000 });
@@ -154,11 +155,11 @@ test('typing that reaches a form before its listeners are attached is kept (slow
       } as typeof EventTarget.prototype.addEventListener;
     });
     const tab = (name: string) => page.getByRole('navigation', { name: 'Daily modules' }).getByRole('link', { name });
-    await page.goto(`/operations?location=${a}&date=2026-12-03&module=cash`);
+    await page.goto(`/operations?location=${a}&date=2026-12-03&module=cash`); await openPayout(page);
     await expect(page.locator('form#new-payout').getByLabel('Amount', { exact: true })).toHaveValue('8.00');
     await expect(page.locator('form#new-payout').getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible({ timeout: 10_000 });
-    await tab('POS reports').click();
-    await tab('Safe Drops & Payouts').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click(); await tab('POS').click();
+    await tab('Transactions').click(); await openPayout(page);
     await expect(page.locator('form#new-payout').getByLabel('Amount', { exact: true })).toHaveValue('8.00');
   } finally { await context.close(); await pool.end(); }
 });
@@ -171,15 +172,15 @@ test('a draft revision survives leaving the module (second field typed first, so
   try {
     const page = await context.newPage();
     const tab = (name: string) => page.getByRole('navigation', { name: 'Daily modules' }).getByRole('link', { name });
-    await page.goto(`/operations?location=${a}&date=2026-12-03&module=cash`);
+    await page.goto(`/operations?location=${a}&date=2026-12-03&module=cash`); await openSafeDrop(page);
     await amount(page).fill('71.00');
-    await safeDrop(page).getByLabel('Notes').fill('first');
+    await safeDrop(page).getByLabel('Note', { exact: true }).fill('first');
     await expect(safeDrop(page).getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible({ timeout: 10_000 });
-    await safeDrop(page).getByLabel('Notes').fill('second');
-    await tab('POS reports').click();
-    await tab('Safe Drops & Payouts').click();
-    await expect(safeDrop(page).getByLabel('Notes')).toHaveValue('second');
-    await safeDrop(page).getByLabel('Notes').fill('third');
+    await safeDrop(page).getByLabel('Note', { exact: true }).fill('second');
+    await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click(); await tab('POS').click();
+    await tab('Transactions').click(); await openSafeDrop(page);
+    await expect(safeDrop(page).getByLabel('Note', { exact: true })).toHaveValue('second');
+    await safeDrop(page).getByLabel('Note', { exact: true }).fill('third');
     await expect(safeDrop(page).getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible({ timeout: 10_000 });
     await expect(safeDrop(page).getByRole('alert').filter({ hasText: 'changed in another tab' })).toHaveCount(0);
     expect((await inspect.query("SELECT data->>'notes' AS notes FROM bm.form_drafts WHERE tenant_id=$1", [target.tenantId])).rows).toEqual([{ notes: 'third' }]);

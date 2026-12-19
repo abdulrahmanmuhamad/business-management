@@ -77,7 +77,7 @@ test('An employee adds EBT with a photo to their shift; others see it read only;
     // The owner: the EBT counts in payouts, can change Alice's entry, and has the history.
     const ownerPage = await owner.newPage(); await ownerPage.setViewportSize({ width: 1280, height: 900 });
     await ownerPage.goto(`/operations?location=${location}&date=${today}&module=cash`);
-    const inPayouts = ownerPage.getByRole('region', { name: 'EBT in payouts' });
+    const inPayouts = ownerPage.getByRole('region', { name: 'Payouts', exact: true });
     await expect(inPayouts).toContainText('$186.40');
     await ownerPage.goto(`/operations?location=${location}&date=${today}&module=ebt`);
     const ownerEbt = ownerPage.getByRole('region', { name: 'EBT', exact: true });

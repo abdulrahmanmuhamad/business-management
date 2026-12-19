@@ -95,7 +95,9 @@ const pages: readonly (readonly [string, string, readonly string[], boolean?])[]
   ['Legal entities', '/administration?location=A&view=entities', []],
   ['Location settings', '/settings?location=A', []],
   ['Transfers', '/transfers?location=A', ['+ New transfer'], true],
-  ['Operations · cash', '/operations?location=A&module=cash', []],
+  ['Operations · safe drop', '/operations?location=A&module=cash', ['Safe drop'], true],
+  ['Operations · payout', '/operations?location=A&module=cash', ['Payout'], true],
+  ['Operations · names and alerts', '/operations?location=A&module=cash', ['Names and alerts'], true],
   ['Operations · lottery', '/operations?location=A&module=lottery', []],
   ['Operations · fuel', '/operations?location=A&module=fuel', []]
 ];
@@ -118,7 +120,9 @@ for (const [name, path, opens, sheet] of pages) {
     try {
       const page = await context.newPage(); await page.setViewportSize({ width: 1280, height: 1000 });
       const sent = mutations(page);
-      const open = async () => { for (const label of opens) await page.getByRole('button', { name: label, exact: true }).first().click(); await page.waitForLoadState('networkidle'); };
+      const open = async () => { for (const label of opens) await page.getByRole('button', { name: label, exact: true }).first().click(); await page.waitForLoadState('networkidle');
+        // A sheet loads what it shows before its form appears.
+        if (sheet === true) await expect(page.locator('form[data-kept-form]:visible').first()).toBeVisible(); };
       await page.goto(path.replace('A', a)); await page.waitForLoadState('networkidle');
       await open();
       await expandAll(page);

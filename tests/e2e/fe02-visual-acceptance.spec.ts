@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 import { createScheduleVersion, publishScheduleVersion, createPermanentVendor, createSafeDrop } from '@bm/database';
 import { createHttpTenant, createTenantActor, grantOperations, runtimePool, inspectionPool } from './bm013-http-helpers';
+import { choose, openPayout } from './transactions-helpers';
 import { monday, moveDate } from '../../apps/web/lib/employee-presentation';
 
 for (const width of [390, 440, 768, 1280]) test(`FE02 visual acceptance navigation, compact Home, vendor and POS ${width}`, async ({ browser }, info) => {
@@ -74,25 +75,25 @@ for (const width of [390, 440, 768, 1280]) test(`FE02 visual acceptance navigati
     await expect(page.getByRole('heading', { name: /^Day report · /u })).toBeVisible(); await expect(page.getByLabel('Day report: choose photos')).toBeEnabled();
     await page.screenshot({ path: info.outputPath(`pos-upload-${width}.png`), fullPage: true });
     await page.goto(`/operations?location=${location}&date=${date}&module=cash#new-payout`);
-    const payout = page.locator('form#new-payout'), choice = payout.getByRole('combobox', { name: 'Permanent vendor', exact: true });
+    const payout = page.locator('form#new-payout'), choice = payout.locator('select[name=vendor_id]');
     await expect(choice.locator('option', { hasText: 'Synthetic existing supplier' })).toHaveCount(1);
-    await payout.getByLabel('Other vendor name', { exact: true }).fill('SHOULD NEVER BE SENT'); await choice.selectOption(vendor.id); await expect(payout.getByLabel('Other vendor name', { exact: true })).toHaveCount(0);
-    await choice.selectOption(''); await expect(payout.getByLabel('Other vendor name', { exact: true })).toHaveValue(''); await expect(payout.getByLabel('Other vendor name', { exact: true })).toHaveAttribute('required', '');
-    await payout.getByLabel('Other vendor name', { exact: true }).fill('Synthetic Other supplier'); await choice.selectOption(vendor.id);
-    await payout.getByRole('combobox', { name: 'Method', exact: true }).selectOption('Check'); await payout.getByLabel('Check number', { exact: true }).fill('SHOULD CLEAR'); await payout.getByRole('combobox', { name: 'Method', exact: true }).selectOption('Cash'); await expect(payout.getByLabel('Check number', { exact: true })).toHaveCount(0);
+    await choice.selectOption('other'); await payout.getByLabel('Vendor name', { exact: true }).fill('SHOULD NEVER BE SENT'); await choice.selectOption(vendor.id); await expect(payout.getByLabel('Vendor name', { exact: true })).toHaveCount(0);
+    await choice.selectOption('other'); await expect(payout.getByLabel('Vendor name', { exact: true })).toHaveValue(''); await expect(payout.getByLabel('Vendor name', { exact: true })).toHaveAttribute('required', '');
+    await payout.getByLabel('Vendor name', { exact: true }).fill('Synthetic Other supplier'); await choice.selectOption(vendor.id);
+    await choose(payout, 'Check'); await payout.getByLabel('Check number', { exact: true }).fill('SHOULD CLEAR'); await choose(payout, 'Cash'); await expect(payout.getByLabel('Check number', { exact: true })).toHaveCount(0);
     await payout.getByLabel('Amount', { exact: true }).fill('12.34'); await payout.getByLabel('Invoice number', { exact: true }).fill('SYN-FE02-VENDOR');
-    const saved = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/v1/locations/${location}/payouts`); await payout.getByRole('button', { name: 'Save Payout', exact: true }).click(); const response = await saved; expect(response.status()).toBe(201);
+    const saved = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/v1/locations/${location}/payouts`); await payout.getByRole('button', { name: 'Save payout', exact: true }).click(); const response = await saved; expect(response.status()).toBe(201);
     const payload = response.request().postDataJSON() as Record<string, unknown>; expect(payload.vendor_id).toBe(vendor.id); expect(payload).not.toHaveProperty('other_name'); expect(payload).not.toHaveProperty('check_number'); const record = await response.json() as { id: string };
     const read = await page.request.get(`/api/v1/locations/${location}/payouts/${record.id}`); expect(read.status()).toBe(200); expect(await read.json()).toMatchObject({ vendor_id: vendor.id, amount: { currency: 'USD', minor_units: '1234' } });
-    await choice.selectOption(''); await payout.getByLabel('Other vendor name', { exact: true }).fill('Synthetic Other supplier'); await payout.getByRole('combobox', { name: 'Method', exact: true }).selectOption('Check'); await expect(payout.getByLabel('Check number', { exact: true })).toHaveValue('');
+    await openPayout(page); await choice.selectOption('other'); await payout.getByLabel('Vendor name', { exact: true }).fill('Synthetic Other supplier'); await choose(payout, 'Check'); await expect(payout.getByLabel('Check number', { exact: true })).toHaveValue('');
     await payout.getByLabel('Check number', { exact: true }).fill('SYN-OTHER-01'); await payout.getByLabel('Amount', { exact: true }).fill('4.56'); await payout.getByLabel('Invoice number', { exact: true }).fill('SYN-FE02-OTHER');
     if (width < 768) {
-      await page.setViewportSize({ width, height: 500 }); await payout.getByLabel('Other vendor name', { exact: true }).focus(); await payout.getByLabel('Other vendor name', { exact: true }).evaluate(el => el.scrollIntoView({ block: 'center' }));
-      const input = await payout.getByLabel('Other vendor name', { exact: true }).boundingBox(), bar = await page.getByRole('navigation', { name: 'Employee navigation', exact: true }).boundingBox();
+      await page.setViewportSize({ width, height: 500 }); await payout.getByLabel('Vendor name', { exact: true }).focus(); await payout.getByLabel('Vendor name', { exact: true }).evaluate(el => el.scrollIntoView({ block: 'center' }));
+      const input = await payout.getByLabel('Vendor name', { exact: true }).boundingBox(), bar = await page.getByRole('navigation', { name: 'Employee navigation', exact: true }).boundingBox();
       if (!input || !bar) throw Error('Missing focused control geometry'); expect(input.y + input.height).toBeLessThan(bar.y);
       await page.screenshot({ path: info.outputPath(`reduced-viewport-input-${width}.png`) }); await page.setViewportSize({ width, height: 956 });
     }
-    const otherSaved = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/v1/locations/${location}/payouts`); await payout.getByRole('button', { name: 'Save Payout', exact: true }).click(); const otherResponse = await otherSaved; expect(otherResponse.status()).toBe(201);
+    const otherSaved = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/v1/locations/${location}/payouts`); await payout.getByRole('button', { name: 'Save payout', exact: true }).click(); const otherResponse = await otherSaved; expect(otherResponse.status()).toBe(201);
     const otherPayload = otherResponse.request().postDataJSON() as Record<string, unknown>; expect(otherPayload).toMatchObject({ method: 'Check', other_name: 'Synthetic Other supplier', check_number: 'SYN-OTHER-01' }); expect(otherPayload).not.toHaveProperty('vendor_id');
     const otherRecord = await otherResponse.json() as { id: string }; const otherRead = await page.request.get(`/api/v1/locations/${location}/payouts/${otherRecord.id}`); expect(otherRead.status()).toBe(200); expect(await otherRead.json()).toMatchObject({ other_name: 'Synthetic Other supplier', amount: { currency: 'USD', minor_units: '456' } });
     await info.attach('persisted-vendor-and-authority', { body: JSON.stringify({ email, tenant: target.tenantId, location, date, payload, record, pos: 'employee on a live shift with the POS duty can send the day report photos' }), contentType: 'application/json' });

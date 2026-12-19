@@ -40,7 +40,7 @@ test('fuel table: typing during a pending save and during its refresh survives; 
     await expect(water(today)).toHaveValue('13');
     if (yesterday.slice(0, 7) === today.slice(0, 7)) await expect(water(yesterday)).toHaveValue('3');
     // Kept and guarded: another module and back restores it.
-    await modules.getByRole('link', { name: 'POS reports' }).click();
+    await modules.getByRole('link', { name: 'POS' }).click();
     await modules.getByRole('link', { name: /Fuel/u }).click();
     await expect(water(today)).toHaveValue('13');
     // Saving again sends only the remaining changes.

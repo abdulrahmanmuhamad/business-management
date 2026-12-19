@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { createScheduleVersion, publishScheduleVersion } from '../../packages/database/dist/index.js';
 import { actorContext, createHttpTenant, createTenantActor, grantOperations, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
+import { openSafeDrop } from './transactions-helpers';
 
 // Owner, 15 Dec 2026 ("low memory" when taking a photo on the phone): Android closes Chrome while the phone's camera
 // app is open. On phones "Take photo" now opens the camera inside the page, so the browser is never handed off.
 test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } });
 
-const form = (page: Page, name: string) => page.locator('form').filter({ has: page.getByRole('heading', { name, exact: true }) });
 
 async function onShiftNow(pool: ReturnType<typeof runtimePool>, target: HttpTenant, actor: HttpActor) {
   const locationId = target.locations[0] ?? '';
@@ -35,10 +35,10 @@ test('On a phone, Take photo opens the camera in the page and the Safe Drop save
     const page = await context.newPage();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/operations?location=${loc}`);
-    const cash = form(page, 'New Safe Drop');
+    const cash = await openSafeDrop(page);
     await cash.getByLabel('Amount').fill('25.00');
     const chooser = page.waitForEvent('filechooser', { timeout: 3_000 }).then(() => true, () => false);
-    await cash.getByText('Take photo', { exact: true }).click();
+    await openSafeDrop(page); await cash.getByText('Take photo', { exact: true }).click();
     const camera = page.getByRole('dialog', { name: /^Take photo/u });
     await expect(camera).toBeVisible();
     expect(await chooser).toBe(false); // the phone's camera app is not opened
@@ -60,7 +60,7 @@ test('On a phone, Take photo opens the camera in the page and the Safe Drop save
     // If the camera is refused, the box says so and offers the phone camera, which opens the camera input.
     await context.clearPermissions();
     await page.evaluate(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('refused', 'NotAllowedError')); });
-    await cash.getByText('Take photo', { exact: true }).click();
+    await openSafeDrop(page); await cash.getByText('Take photo', { exact: true }).click();
     await expect(camera.getByText('Camera access is turned off for this site. You can use the phone camera instead.')).toBeVisible();
     const fallback = page.waitForEvent('filechooser');
     await camera.getByRole('button', { name: 'Use the phone camera' }).click();

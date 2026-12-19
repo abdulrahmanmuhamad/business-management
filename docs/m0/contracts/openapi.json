@@ -63239,6 +63239,206 @@
         }
       }
     },
+    "/locations/{locationId}/transactions-day": {
+      "get": {
+        "operationId": "getLocationsLocationIdTransactionsDay",
+        "summary": "GET ?business_date=YYYY-MM-DD&part=safe_drops|payouts|pnc: one part of a business day, whole, for Daily transactions.",
+        "description": "GET ?business_date=YYYY-MM-DD&part=safe_drops|payouts|pnc: one part of a business day, whole, for Daily transactions.\n\nNeeds a signed-in session. The request must come from the app's own origin. Counts toward the business change rate limit.\n\nServed by `apps/web/app/api/v1/locations/[locationId]/transactions-day/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/locations/[locationId]/transactions-day/route.ts",
+        "x-bm-authority": [
+          "rate-limit",
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "business_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "part",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeTransactionsDay"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/locations/{locationId}/pnc-days": {
       "get": {
         "operationId": "getLocationsLocationIdPncDays",
@@ -115752,6 +115952,370 @@
           "protectedPrimary"
         ],
         "x-bm-from-code": "packages/database/src/access.ts#TenantMembershipSummary"
+      },
+      "CodeTransactionsDay": {
+        "type": "object",
+        "properties": {
+          "business_date": {
+            "type": "string"
+          },
+          "part": {
+            "type": "string",
+            "enum": [
+              "payouts",
+              "pnc",
+              "safe_drops"
+            ]
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeTransactionsDayEntry"
+            }
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ]
+            },
+            "description": "Who made the changes to these entries, for an opened entry's history."
+          },
+          "pnc_cutoff": {
+            "type": "string",
+            "description": "When a PNC day ends here (HH:MM)."
+          },
+          "pnc": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CodeTransactionsDayPnc"
+              }
+            ],
+            "description": "Only for part \"pnc\", and only for people who see the PNC days."
+          }
+        },
+        "required": [
+          "business_date",
+          "part",
+          "entries",
+          "people",
+          "pnc_cutoff",
+          "pnc"
+        ],
+        "x-bm-from-code": "packages/database/src/transactions-day.ts#TransactionsDay"
+      },
+      "CodeTransactionsDayEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "payout",
+              "safe_drop"
+            ]
+          },
+          "version": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "cancelled"
+            ]
+          },
+          "projection": {
+            "type": "string",
+            "enum": [
+              "authorized",
+              "creator_amount",
+              "restricted"
+            ],
+            "description": "\"restricted\": an employee payment this person may not see. Everything that says whose or how much is null."
+          },
+          "occurred_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "Liquid Cash",
+              "PNC Safe",
+              "Reg Safe",
+              null
+            ]
+          },
+          "purpose": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "Owner Expense",
+              "Payroll",
+              "Vendor",
+              null
+            ]
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "Cash",
+              "Check",
+              null
+            ]
+          },
+          "amount": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "currency": {
+                "type": "string"
+              },
+              "minor_units": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "currency",
+              "minor_units"
+            ]
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "invoice_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "check_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payee": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The vendor, or the employee paid."
+          },
+          "pay_period": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "through": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "through"
+            ]
+          },
+          "author_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "evidence_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Null when this person may not know whether there is a photo."
+          },
+          "pnc_day": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The PNC report day a PNC entry counts on."
+          },
+          "cancelled": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "by": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "by",
+              "reason"
+            ]
+          },
+          "can_correct": {
+            "type": "boolean"
+          },
+          "can_cancel": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "version",
+          "status",
+          "projection",
+          "occurred_at",
+          "created_at",
+          "category",
+          "purpose",
+          "method",
+          "amount",
+          "notes",
+          "invoice_number",
+          "check_number",
+          "payee",
+          "pay_period",
+          "author_id",
+          "author",
+          "mine",
+          "evidence_ids",
+          "pnc_day",
+          "cancelled",
+          "can_correct",
+          "can_cancel"
+        ],
+        "x-bm-from-code": "packages/database/src/transactions-day.ts#TransactionsDayEntry"
+      },
+      "CodeTransactionsDayPnc": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "cutoff": {
+            "type": "string"
+          },
+          "setup": {
+            "type": "boolean"
+          },
+          "owner": {
+            "type": "boolean"
+          },
+          "receipt_cents": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "drops_cents": {
+            "type": "number"
+          },
+          "difference_cents": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Receipt minus drops."
+          },
+          "reading": {
+            "type": "boolean"
+          },
+          "waiting_receipt_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A receipt sent to the managers that still needs its total."
+          },
+          "can_write": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "difference",
+              "explained",
+              "matched",
+              "no_receipt",
+              "open"
+            ]
+          }
+        },
+        "required": [
+          "date",
+          "cutoff",
+          "setup",
+          "owner",
+          "receipt_cents",
+          "drops_cents",
+          "difference_cents",
+          "reading",
+          "waiting_receipt_id",
+          "can_write",
+          "status"
+        ],
+        "x-bm-from-code": "packages/database/src/transactions-day.ts#TransactionsDayPnc"
       },
       "CodeUndoShiftSplitResult": {
         "type": "object",

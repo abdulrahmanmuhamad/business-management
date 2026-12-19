@@ -6,6 +6,7 @@ import {
   settlePosReading, type PosReading
 } from '@bm/database';
 import { actorContext, createHttpTenant, createSupportActor, createTenantActor, inspectionPool, mutationHeaders, runtimePool, withInspectionTenant, type HttpActor } from './bm013-http-helpers';
+import { closePanel, openEntry } from './transactions-helpers';
 
 // FX-06 final (reviewer task, 8 Dec 2026): a dedicated browser case for every kept subform that was "source review" only.
 // Each one proves what applies of: exact restore (scalars, selections, grouped checkboxes, dynamic rows), Close/Escape
@@ -47,47 +48,44 @@ test('Operations and My entries: a cancellation reason is kept per record, Disca
     };
     const first = await create('1111'), second = await create('2222');
     const page = await context.newPage(); const sent = mutations(page);
-    const list = page.locator('section.record-panel').filter({ has: page.getByRole('heading', { name: 'Safe Drops', exact: true }) });
-    const detail = page.getByRole('region', { name: 'Transaction detail', exact: true });
-    const reason = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Cancel Safe Drop', exact: true }) }).locator('textarea[name=reason]');
+    const detail = page.getByRole('dialog', { name: 'Cancel entry', exact: true }), reason = detail.locator('textarea[name=reason]');
+    const open = async (amount: string) => (await openEntry(page, `$${amount}`)).getByRole('button', { name: 'Cancel entry', exact: true }).click();
     await page.goto(`/operations?location=${a}&module=cash`);
-    await list.getByRole('button').filter({ hasText: '11.11' }).click();
+    await open('11.11');
     await reason.fill('Counted twice');
     // Closing the detail keeps it; another record has its own empty reason; reopening brings it back.
     await detail.getByRole('button', { name: 'Close', exact: true }).click();
-    await list.getByRole('button').filter({ hasText: '22.22' }).click();
+    await open('22.22');
     await expect(reason).toHaveValue('');
     await detail.getByRole('button', { name: 'Close', exact: true }).click();
-    await list.getByRole('button').filter({ hasText: '11.11' }).click();
+    await open('11.11');
     await expect(reason).toHaveValue('Counted twice');
-    await expectLeaveAsks(page, true, 'Cancellation reason');
+    await closePanel(page.getByRole('dialog')); await expectLeaveAsks(page, true, 'Cancellation reason'); await open('11.11');
     // A cancelled confirmation keeps it.
-    await page.locator('form').filter({ has: page.getByRole('heading', { name: 'Cancel Safe Drop', exact: true }) }).getByRole('button', { name: 'Cancel Safe Drop', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: /Keep|Back|No/u }).first().click();
+    await detail.getByRole('button', { name: 'Keep it', exact: true }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Cancel entry', exact: true }).click();
     await expect(reason).toHaveValue('Counted twice');
     // Discard: empty, nothing sent, no warning, and it stays empty after closing and reopening.
     await detail.getByRole('button', { name: 'Close', exact: true }).click();
-    await list.getByRole('button').filter({ hasText: '11.11' }).click();
-    await page.locator('form').filter({ has: page.getByRole('heading', { name: 'Cancel Safe Drop', exact: true }) }).getByRole('button', { name: 'Discard it' }).click();
+    await open('11.11');
+    await detail.getByRole('button', { name: 'Discard it' }).click();
     await expect(reason).toHaveValue('');
     expect(sent).toEqual([]);
     await detail.getByRole('button', { name: 'Close', exact: true }).click();
-    await list.getByRole('button').filter({ hasText: '11.11' }).click();
+    await open('11.11');
     await expect(reason).toHaveValue('');
     // A confirmed cancellation of the second record clears only its own reason.
     await reason.fill('Wrong day');
     await detail.getByRole('button', { name: 'Close', exact: true }).click();
-    await list.getByRole('button').filter({ hasText: '22.22' }).click();
+    await open('22.22');
     await reason.fill('Duplicate entry');
     const cancelled = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/safe-drops/${second}/cancellation`));
-    await page.locator('form').filter({ has: page.getByRole('heading', { name: 'Cancel Safe Drop', exact: true }) }).getByRole('button', { name: 'Cancel Safe Drop', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Cancel Safe Drop', exact: true }).click();
+    await detail.getByRole('button', { name: 'Cancel this entry', exact: true }).click();
     const response = await cancelled; expect(response.status()).toBe(200);
     expect(JSON.parse(response.request().postData() ?? '{}')).toMatchObject({ cancellation_reason: 'Duplicate entry' });
-    await detail.getByRole('button', { name: 'Close', exact: true }).click().catch(() => undefined);
-    await list.getByRole('button').filter({ hasText: '11.11' }).click();
+    await expect(page.getByRole('dialog')).toContainText('Cancelled by'); await closePanel(page.getByRole('dialog'));
+    await open('11.11');
     await expect(reason).toHaveValue('Wrong day');
-    await page.locator('form').filter({ has: page.getByRole('heading', { name: 'Cancel Safe Drop', exact: true }) }).getByRole('button', { name: 'Discard it' }).click();
+    await detail.getByRole('button', { name: 'Discard it' }).click();
 
     // My entries: the same reason form, kept per entry.
     await page.goto('/my-entries');
@@ -347,7 +345,7 @@ test('Lottery: scratch closings are kept per day until Save; pack dialogs keep e
     await lottery.getByLabel('Cell 1 closing').fill('28');
     await lottery.getByLabel('Cell 2 closing').fill('45');
     const modules = page.getByRole('navigation', { name: 'Daily modules' });
-    await modules.getByRole('link', { name: 'Safe Drops & Payouts' }).click();
+    await modules.getByRole('link', { name: 'Transactions' }).click();
     await modules.getByRole('link', { name: /Lottery/u }).click();
     await sections.getByRole('button', { name: 'Scratch-off table' }).click();
     await expect(lottery.getByLabel('Cell 1 closing')).toHaveValue('28');

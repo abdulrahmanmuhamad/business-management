@@ -57,9 +57,9 @@ for (const width of [390, 440, 768, 1280, 1440]) test(`FE03 manager location aut
     const response = await saved; expect(response.status()).toBe(200);
     expect((await inspect.query('SELECT id FROM bm.permanent_vendors WHERE tenant_id=$1 AND name=$2', [target.tenantId, vendorName])).rowCount).toBe(1);
     await page.goto(`/operations?location=${b}`);
-    await expect(page.getByRole('heading', { name: 'New Safe Drop', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Safe drop', exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'New Vendor', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'Safe Drop Totals', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Safe drops', exact: true })).toBeVisible();
     const denied = await page.request.get(`/api/v1/locations/${c}/dashboard?business_date=${date}`);
     expect(denied.status()).toBe(403);
     expect(await denied.text()).not.toContain('Synthetic FE03 location C');

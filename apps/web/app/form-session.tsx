@@ -318,7 +318,10 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
     };
     // Nothing in memory: bring back the online draft, if any (it rechecks the person's current authority).
     if (persist && (previous === undefined || !previous.dirty)) {
-      void draftRequest("GET", url).then((result) => {
+      // In order behind a draft write or its cleanup: a form that opens again right after its save must not get the saved
+      // typing back from a draft that is about to be removed.
+      void inDraftOrder(url, async () => {
+        const result = await draftRequest("GET", url);
         if (!current() || result.status !== 200) return;
         const draft = (result.payload.draft ?? null) as { revision?: number; data?: FieldValues; saved_at?: string } | null;
         // Typing or a reset since the page opened wins over an older draft that arrives late.
@@ -336,7 +339,7 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
         kept.set(key, { values: draft.data, dirty: true, updatedAt: Date.now(), persisted: true, label: label.current, mounted: true });
         setState({ restored: true, dirty: true, draft: "saved", savedAt: draft.saved_at, restoredFrom: "server" });
         notify();
-      }, () => undefined);
+      });
     }
     // A successful save resets the form; a reset clears what was kept, here and online.
     // A reset (successful save or Discard) also cancels a pending second restore write, so old values never come back.

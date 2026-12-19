@@ -123,28 +123,30 @@ test('Cash settings: owner renames the Safe Drop categories and sets the alert a
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/operations?location=${location}&module=cash`);
     // The standard names, and the settings card with alerts on at 100.00.
-    const card = page.getByRole('form', { name: /Cash alerts and names/u });
+    await page.getByRole('button', { name: 'Names and alerts', exact: true }).click();
+    const card = page.getByRole('form', { name: /Names and alerts/u });
     await expect(card).toBeVisible();
-    await expect(card.getByLabel('Alert when above (USD)')).toHaveValue('100.00');
-    await expect(page.getByLabel('Category').first()).toContainText('Weekend Safe Drop');
-    await card.getByLabel('Name for the second safe category').fill('Weekend drop');
-    await card.getByLabel('Name for cash kept outside the safes').fill('Ones and fives');
-    await card.getByLabel('Alert when above (USD)').fill('250');
+    await expect(card.getByLabel('Tell us when it is more than')).toHaveValue('100.00');
+    await expect(page.getByRole('region', { name: 'Safe drops', exact: true })).toContainText('Weekend Safe Drop');
+    await card.getByLabel('Name for Weekend Safe Drop').fill('Weekend drop');
+    await card.getByLabel("Name for 1's and 5's").fill('Ones and fives');
+    await card.getByLabel('Tell us when it is more than').fill('250');
     await card.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
-    await expect(page.getByLabel('Category').first()).toContainText('Weekend drop');
-    await expect(page.getByLabel('Category').first()).toContainText('Ones and fives');
+    await expect(page.getByRole('region', { name: 'Safe drops', exact: true })).toContainText('Weekend drop');
+    await expect(page.getByRole('region', { name: 'Safe drops', exact: true })).toContainText('Ones and fives');
     // Two categories cannot share a name.
-    await card.getByLabel('Name for cash kept outside the safes').fill('weekend drop');
+    await card.getByLabel("Name for 1's and 5's").fill('weekend drop');
     await card.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'different name' })).toBeVisible();
     await owner.close();
 
     const staff = await actorContext(browser, employee, 'UTC'), mine = await staff.newPage();
     await mine.goto(`/operations?location=${location}&module=cash`);
-    await expect(mine.getByLabel('Category').first()).toContainText('Weekend drop');
-    await expect(mine.getByLabel('Category').first()).toContainText('Ones and fives');
-    await expect(mine.getByRole('form', { name: /Cash alerts and names/u })).toHaveCount(0);
+    if (await mine.getByRole('dialog').count() === 0) await mine.getByRole('button', { name: 'Safe drop', exact: true }).click();
+    await expect(mine.getByRole('dialog', { name: 'New safe drop', exact: true })).toContainText('Weekend drop');
+    await expect(mine.getByRole('dialog', { name: 'New safe drop', exact: true })).toContainText('Ones and fives');
+    await expect(mine.getByRole('form', { name: /Names and alerts/u })).toHaveCount(0);
     const seen = await mine.evaluate(async (url) => (await fetch(url)).json(), `/api/v1/locations/${location}/cash-settings`) as Record<string, unknown>;
     expect(seen).toMatchObject({ can_edit: false, alert_over_minor_units: null });
     await staff.close();

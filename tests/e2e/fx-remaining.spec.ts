@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { actorContext, createHttpTenant, runtimePool } from './bm013-http-helpers';
+import { openSafeDrop } from './transactions-helpers';
 
 // Owner, 7 Dec 2026: the last engineering gaps of FX-07 (no save without its recovery record), FX-02 (Pay and cash
 // settings name the field) and FX-06 (unsent typing on settings, time, pay and POS forms).
@@ -11,7 +12,7 @@ test('FX-07: when the recovery record cannot be kept, the money save is not sent
   const [a = ''] = target.locations;
   try {
     const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
-    await page.goto(`/operations?location=${a}&date=2026-12-03&module=cash`);
+    await page.goto(`/operations?location=${a}&date=2026-12-03&module=cash`); await openSafeDrop(page);
     const sent: string[] = [];
     page.on('request', (request) => { if (request.method() === 'POST' && request.url().endsWith(`/locations/${a}/safe-drops`)) sent.push(request.url()); });
     await page.route((url) => url.pathname === '/api/v1/me/submission-intents', async (route) => {

@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import { createScheduleVersion, publishScheduleVersion, savePncSetup } from '../../packages/database/dist/index.js';
 import { monday } from '../../apps/web/lib/employee-presentation';
 import { actorContext, createHttpTenant, createTenantActor, inspectionPool, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
+import { openEntry, openSafeDrop } from './transactions-helpers';
 
 // Owner report, 12 Nov 2026 (Crown Belair): an employee had two work records at one location and two copies of every
 // night shift. Report uploads refused ("doesn't show one shift"), lists showed him twice, the copies could not be removed.
@@ -204,7 +205,7 @@ test('Employees open the day photos in the viewer; a large-cash notice opens its
   try {
     const page = await writer.newPage();
     await page.goto(`/operations?location=${location}`);
-    const cash = page.locator('form').filter({ has: page.getByRole('heading', { name: 'New Safe Drop', exact: true }) });
+    const cash = await openSafeDrop(page);
     await cash.getByLabel('Amount').fill('250.00');
     const photo = Buffer.from(await page.evaluate(async () => {
       const canvas = document.createElement('canvas'); canvas.width = 400; canvas.height = 300;
@@ -224,8 +225,9 @@ test('Employees open the day photos in the viewer; a large-cash notice opens its
     // A colleague sees the day's entry with its photo and opens it inside the app.
     const other = await reader.newPage();
     await other.goto(`/operations?location=${location}`);
-    const row = other.getByRole('row').filter({ hasText: 'USD 250.00' });
-    await row.getByRole('button', { name: 'Open photo 1' }).click();
+    await other.getByRole('button', { name: 'Everyone today', exact: true }).click();
+    const opened = await openEntry(other, '$250.00');
+    await opened.getByRole('button', { name: 'Open photo 1' }).click();
     const viewer = other.getByRole('dialog', { name: /Photo viewer/u });
     await expect(viewer).toBeVisible();
     await expect.poll(async () => viewer.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
@@ -240,8 +242,8 @@ test('Employees open the day photos in the viewer; a large-cash notice opens its
     await ownerPage.goto('/notifications');
     await ownerPage.getByRole('button', { name: /A large cash entry was recorded/u }).first().click();
     await expect(ownerPage).toHaveURL(new RegExp(`open=safe_drop:${record.id}`, 'u'));
-    await expect(ownerPage.getByRole('region', { name: 'Transaction detail' })).toBeVisible();
-    await expect(ownerPage.getByRole('region', { name: 'Transaction detail' }).getByRole('img', { name: 'Photo 1' })).toBeVisible();
+    await expect(ownerPage.getByRole('dialog')).toBeVisible();
+    await expect(ownerPage.getByRole('dialog').getByRole('img', { name: 'Photo 1' })).toBeVisible();
   } finally {
     await Promise.all([writer.close(), reader.close(), owner.close()]);
     await pool.end();

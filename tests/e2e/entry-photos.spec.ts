@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { createScheduleVersion, publishScheduleVersion } from '../../packages/database/dist/index.js';
 import { actorContext, createHttpTenant, createTenantActor, grantOperations, mutationHeaders, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
+import { entries, openEntry, openPayout, openSafeDrop } from './transactions-helpers';
 import { monday, moveDate } from '../../apps/web/lib/employee-presentation';
-
-const form = (page: Page, name: string) => page.locator('form').filter({ has: page.getByRole('heading', { name, exact: true }) });
 
 async function published(pool: ReturnType<typeof runtimePool>, target: HttpTenant, actor: HttpActor) {
   for (const [index, locationId] of target.locations.slice(0, 2).entries()) {
@@ -38,8 +37,8 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
 
     const page = await employeeContext.newPage();
     await page.goto(`/operations?location=${loc}`);
-    const cash = form(page, 'New Safe Drop');
-    await expect(cash.getByText('Photo of the drop slip (required)')).toBeVisible();
+    const cash = await openSafeDrop(page);
+    await expect(cash.getByText('Employees must add a photo at this store.')).toBeVisible();
     await cash.getByLabel('Amount').fill('40.00');
     await cash.getByRole('button', { name: 'Save Safe Drop' }).click();
     await expect(cash.locator('.field-error')).toHaveText('Add a photo of the receipt or drop slip before saving.');
@@ -73,7 +72,7 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
     expect(body.evidence_ids).toHaveLength(1);
 
     // Tapping Save straight after taking the photo saves once the upload has finished: no second tap.
-    await cash.getByLabel('Amount').fill('7.50');
+    await openSafeDrop(page); await cash.getByLabel('Amount').fill('7.50');
     const quick = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/locations/${loc}/safe-drops`, { timeout: 60_000 });
     await cash.getByLabel('Photo of the drop slip: take photo').setInputFiles({ name: 'image.jpg', mimeType: 'image/jpeg', buffer: big });
     await cash.getByRole('button', { name: 'Save Safe Drop' }).click();
@@ -87,18 +86,17 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
     expect(bypass.status()).toBeGreaterThanOrEqual(400);
 
     // Payout: same rule.
-    const pay = form(page, 'New Payout');
-    await expect(pay.getByText('Photo of the receipt (required)')).toBeVisible();
+    const pay = await openPayout(page);
+    await expect(pay.getByText('Employees must add a photo at this store.')).toBeVisible();
     // Both ways in: the camera, or a photo or file already on the phone.
     await expect(pay.getByText('Take photo', { exact: true })).toBeVisible();
-    await expect(pay.getByText('Choose photo or file', { exact: true })).toBeVisible();
+    await expect(pay.getByText('Choose file', { exact: true })).toBeVisible();
     await expect(pay.getByLabel('Photo of the receipt: take photo')).toHaveAttribute('capture', 'environment');
     await expect(pay.getByLabel('Photo of the receipt: choose photo or file')).not.toHaveAttribute('capture', /.*/u);
 
     // The employee who took it sees the photo on their own Safe Drop (no report-file permission needed).
     await page.goto(`/operations?location=${loc}`);
-    await page.locator('.employee-record-open').filter({ hasText: 'Weekend Safe Drop' }).first().click();
-    await expect(page.getByRole('region', { name: 'Transaction detail' }).getByRole('img', { name: 'Photo 1' })).toBeVisible();
+    await expect((await openEntry(page, '$40.00')).getByRole('img', { name: 'Photo 1' })).toBeVisible();
     await expect(page.getByText(/report-file access/u)).toHaveCount(0);
 
     // A manager with ordinary Operations access sees it too.
@@ -107,15 +105,15 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
     const managerContext = await actorContext(browser, manager), managerPage = await managerContext.newPage();
     try {
       await managerPage.goto(`/operations?location=${loc}`);
-      await managerPage.locator('.record-row').filter({ hasText: 'Weekend Safe Drop' }).first().click();
+      await openEntry(managerPage, '$40.00');
       await expect(managerPage.getByRole('img', { name: 'Photo 1' })).toBeVisible();
     } finally { await managerContext.close(); }
 
     // Owner opens the Safe Drop and sees the photo.
     await ownerPage.goto(`/operations?location=${loc}`);
-    const row = ownerPage.locator('.record-row').filter({ hasText: 'Weekend Safe Drop' }).first();
+    const row = entries(ownerPage).filter({ hasText: '$40.00' });
     await expect(row.getByText('Photo', { exact: true })).toBeVisible();
-    await row.click();
+    await openEntry(ownerPage, '$40.00');
     await expect(ownerPage.getByRole('img', { name: 'Photo 1' })).toBeVisible();
   } finally { await owner.close(); await employeeContext.close(); await pool.end(); }
 });

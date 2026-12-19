@@ -7,6 +7,7 @@ async function settled(page: Page, url: string, action: () => Promise<unknown>, 
   const response = page.waitForResponse(r => r.url().endsWith(url) && r.request().method() === method);
   await action(); const result = await response; expect(result.status(), await result.text()).toBe(status); await result.finished();
 }
+const entries = (page: Page) => page.locator('.tx-table tbody tr, .tx-list li');
 const date = () => new Date().toISOString().slice(0, 10);
 const headers = { origin: 'http://localhost:3100', 'sec-fetch-site': 'same-origin' };
 for (const width of [1280, 390]) {
@@ -56,7 +57,7 @@ for (const width of [1280, 390]) {
       expect(ledger.settings).toMatchObject({ version: 1, diesel_enabled: true, mid_mode: 'split', capacities: { regular: 12000, diesel: 8000 } });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
       await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: info.outputPath(`owner-settings-${width}.png`), fullPage: true });
-      await page.goto(`/operations?location=${loc}&date=${historicalDate}&module=cash`); await expect(page.getByText('USD 12.34', { exact: true }).first()).toBeVisible();
+      await page.goto(`/operations?location=${loc}&date=${historicalDate}&module=cash`); await expect(entries(page).filter({ hasText: '$12.34' })).toBeVisible();
     } finally { await context.close(); await pool.end(); await inspect.end(); }
   });
 }

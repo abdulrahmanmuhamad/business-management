@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ModalDialog } from "../modal-dialog";
-import { apiGet, apiSend, idempotencyKey, intentAt, type ApiRecord } from "../module-client-utils";
+import { ApiRequestError, apiGet, apiSend, idempotencyKey, intentAt, type ApiRecord } from "../module-client-utils";
 import { calendarCells, centsText, clockLabel, dayLabel, dayTimeLabel, pncDayEffect, pncDayOf, shiftDay, signedCents, type PncDaySummary } from "../../lib/pnc-day";
 
 /**
@@ -10,7 +10,7 @@ import { calendarCells, centsText, clockLabel, dayLabel, dayTimeLabel, pncDayEff
  * Nothing is chosen for the person and nothing is saved until they choose. Managers and owners see what the choice does
  * to that day's report; employees only choose.
  */
-interface PncMonth { readonly month: string; readonly today: string; readonly manage: boolean; readonly cutoff: string; readonly closed: boolean; readonly days: readonly PncDaySummary[] }
+interface PncMonth { readonly month: string; readonly today: string; readonly manage: boolean; readonly owner: boolean; readonly cutoff: string; readonly closed: boolean; readonly days: readonly PncDaySummary[] }
 interface Balances { readonly setup: { readonly start_date: string; readonly weekend_mode: string } | null; readonly ones: { readonly balance: number } | null; readonly weekend: { readonly balance: number } | null }
 
 export interface PncQuestionEntry {
@@ -21,17 +21,33 @@ export interface PncQuestionEntry {
   readonly pncDay: string | null;
 }
 
+/** Why a change to PNC was refused. `moved`, `closed` and `changed` take the place of the question, with what to do next. */
+export interface PncRefusal { readonly kind: "moved" | "closed" | "changed" | "late" | "other"; readonly text: string }
+const refusalTitle = { moved: "This money is already on a PNC report", closed: "The month is closed", changed: "Someone changed this entry first", late: "The 36 hours to change it are over" } as const;
+
+/** The screen that takes the place of the question when the money can't be changed to PNC. */
+export function PncBlocked({ refusal, locationId, manage = false, owner = false, onShowEntry, onBack, onClose }: { readonly refusal: PncRefusal & { readonly kind: Exclude<PncRefusal["kind"], "other"> }; readonly locationId: string; readonly manage?: boolean; readonly owner?: boolean; readonly onShowEntry?: (() => void) | undefined; readonly onBack: () => void; readonly onClose: () => void }) {
+  return <ModalDialog panel="screen" title="Can’t change to PNC" onClose={onClose}><div className="tx-form">
+    <section className="tx-blocked" role="alert"><h3>{refusalTitle[refusal.kind]}</h3><p>{refusal.text}{refusal.kind === "changed" ? " Nothing you chose was saved. Look at the new version, then choose the day again." : ""}</p>
+      {refusal.kind === "moved" && manage && <a className="module-button module-button--secondary" href={`/cash?location=${locationId}`}>Open Cash reconciliation</a>}
+      {refusal.kind === "closed" && owner && <a className="module-button module-button--secondary" href={`/reports?location=${locationId}&view=months`}>Open Months</a>}
+      {refusal.kind === "changed" && onShowEntry !== undefined && <button type="button" className="module-button module-button--secondary" onClick={onShowEntry}>Show the new version</button>}</section>
+    <div className="tx-foot"><button type="button" className="module-button module-button--secondary" onClick={onBack}>Back</button></div></div></ModalDialog>;
+}
+
 type Mode = "" | "dropped" | "open" | "other";
 
-export function PncDayQuestion({ locationId, timezone, entry, pncName, onChoose, onClose }: {
+export function PncDayQuestion({ locationId, timezone, entry, pncName, onChoose, onClose, onShowEntry }: {
   readonly locationId: string; readonly timezone: string; readonly entry: PncQuestionEntry; readonly pncName: string;
   /** Saves with the chosen day; resolves to the reason when it was refused. */
-  readonly onChoose: (day: string) => Promise<string | null>; readonly onClose: () => void;
+  readonly onChoose: (day: string) => Promise<PncRefusal | null>; readonly onClose: () => void;
+  /** Goes to the entry as it is now, after someone else changed it. */
+  readonly onShowEntry?: () => void;
 }) {
   const [months, setMonths] = useState<Readonly<Record<string, PncMonth>>>({});
   const [current, setCurrent] = useState<PncMonth | null>(null), [failed, setFailed] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>(""), [other, setOther] = useState<string | null>(null), [shown, setShown] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null), [balance, setBalance] = useState<{ readonly now: number } | null>(null);
+  const [busy, setBusy] = useState(false), [problem, setProblem] = useState<PncRefusal | null>(null), [balance, setBalance] = useState<{ readonly now: number } | null>(null);
   const base = `/api/v1/locations/${locationId}/pnc-days`;
 
   const loadMonth = useCallback(async (month: string): Promise<PncMonth | null> => {
@@ -55,6 +71,8 @@ export function PncDayQuestion({ locationId, timezone, entry, pncName, onChoose,
     return () => { live = false; window.clearTimeout(first); };
   }, [entry.category, entry.occurredAt, entry.pncDay, loadMonth, locationId, timezone]);
 
+  if (problem !== null && problem.kind !== "other") return <PncBlocked refusal={{ kind: problem.kind, text: problem.kind === "closed" ? "This entry or the day you picked is in a closed month. The owner can reopen the month for 24 hours in Reports, Months." : problem.text }} locationId={locationId} manage={current?.manage === true} owner={current?.owner === true} onShowEntry={onShowEntry} onClose={onClose}
+    onBack={problem.kind === "changed" && onShowEntry !== undefined ? onShowEntry : () => setProblem(null)} />;
   const title = entry.pncDay === null ? "Change to PNC" : "Change PNC day";
   if (current === null) return <ModalDialog panel="screen" title={title} onClose={onClose}>
     {failed === null ? <p className="field-note" role="status">Loading PNC days…</p> : <p className="module-message module-message--error" role="alert">{failed}</p>}
@@ -118,8 +136,8 @@ export function PncDayQuestion({ locationId, timezone, entry, pncName, onChoose,
       {day !== null && !current.manage && <p className="pnc-ask__verdict pnc-ask__verdict--wait" role="status">Your {centsText(entry.cents)} will be added to the PNC report for {dayLabel(day)}. Your manager will see that you changed it.</p>}
       {closed && <p className="module-message module-message--error" role="alert">This month is closed. The owner can reopen it in Reports, Months.</p>}
       {current.manage && <p className="field-note">{from !== null && balance !== null ? `${from} balance goes from ${centsText(balance.now)} to ${centsText(balance.now - entry.cents)}. ` : ""}The entry keeps its own business day in Daily transactions.</p>}
-      {problem !== null && <p className="module-message module-message--error" role="alert">{problem}</p>}
-      <div className="pnc-ask__actions">
+      {problem !== null && <p className="module-message module-message--error" role="alert">{problem.text}</p>}
+      <div className="pnc-ask__actions tx-foot">
         <button type="button" className="module-button" disabled={day === null || busy || closed || unchanged} aria-busy={busy} onClick={() => void save()}>
           {busy ? "Saving…" : day === null ? "Choose a day to continue" : entry.pncDay === null ? `Change to PNC for ${dayLabel(day)}` : `Move to ${dayLabel(day)}`}</button>
         <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={onClose}>Back, don’t change it</button>
@@ -148,17 +166,30 @@ export function PncDayQuestionFor({ locationId, timezone, recordId, person, name
   readonly nameOf: (category: string) => string; readonly onSaved: (day: string) => void; readonly onClose: () => void;
 }) {
   const [record, setRecord] = useState<ApiRecord | null>(null), [failed, setFailed] = useState<string | null>(null);
+  const [tries, setTries] = useState(0), reload = () => { setRecord(null); setFailed(null); setTries((value) => value + 1); };
   useEffect(() => {
     let live = true;
     apiGet<ApiRecord>(`/api/v1/locations/${locationId}/safe-drops/${recordId}`).then((value) => { if (live) setRecord(value); },
       (error: unknown) => { if (live) setFailed(error instanceof Error ? error.message : "The entry could not be loaded."); });
     return () => { live = false; };
-  }, [locationId, recordId]);
+  }, [locationId, recordId, tries]);
   const allowed = (record?.capabilities as { can_correct?: boolean } | undefined)?.can_correct === true;
-  if (record === null || !allowed) return <ModalDialog panel="screen" title="Change to PNC" onClose={onClose}>
-    {failed !== null ? <p className="module-message module-message--error" role="alert">{failed}</p> : record === null ? <p className="field-note" role="status">Loading the entry…</p>
-      : <p className="module-message" role="status">The 36 hours to change this entry are over. Only the owner can change it now.</p>}
-  </ModalDialog>;
+  if (record === null) return <ModalDialog panel="screen" title="Change to PNC" onClose={onClose}>
+    {failed !== null ? <p className="module-message module-message--error" role="alert">{failed}</p> : <p className="field-note" role="status">Loading the entry…</p>}</ModalDialog>;
+  if (!allowed) return <PncBlocked locationId={locationId} onBack={onClose} onClose={onClose}
+    refusal={{ kind: "late", text: `${person} saved this on ${dayTimeLabel(String(record.created_at), timezone)}. From ${dayTimeLabel(String(record.correction_deadline_at ?? record.editable_until), timezone)} only the owner can change it.` }} />;
   return <PncDayQuestion locationId={locationId} timezone={timezone} entry={questionEntry(record, nameOf(String(record.category)), person)} pncName={pncName} onClose={onClose}
-    onChoose={async (day) => { try { await savePncDay(locationId, record, day); onSaved(day); return null; } catch (error) { return error instanceof Error ? error.message : "The change was not saved. Try again."; } }} />;
+    onShowEntry={reload}
+    onChoose={async (day) => {
+      try { await savePncDay(locationId, record, day); onSaved(day); return null; }
+      catch (error) { return error instanceof ApiRequestError && error.status === 409 && error.code === "STATE_CONFLICT" && !/cash reconciliation/iu.test(error.message) ? { kind: "changed", text: "It was saved again while this was open." } : refusalOf(error); }
+    }} />;
+}
+
+/** A refused change to PNC, as the card the canvas shows in place of the question. */
+export function refusalOf(error: unknown): PncRefusal {
+  const text = error instanceof Error && error.message ? error.message : "The change was not saved. Try again.";
+  if (error instanceof ApiRequestError && error.code === "MONTH_CLOSED") return { kind: "closed", text };
+  if (/cash reconciliation/iu.test(text)) return { kind: "moved", text: error instanceof ApiRequestError ? error.details.serverMessage ?? text : text };
+  return { kind: "other", text };
 }

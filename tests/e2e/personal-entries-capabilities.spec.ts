@@ -17,6 +17,7 @@ import {
   withInspectionTenant,
   runtimePool
 } from "./bm013-http-helpers.js";
+import { entries } from "./transactions-helpers";
 
 function watchBrowser(page: Page, issues: string[], expectedHttpErrors: Set<string>): void {
   page.on("console", (message) => {
@@ -191,10 +192,10 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     await expect(employeePage.getByRole("button", { name: /Safe Drop · USD 88\.88/u })).toBeVisible();
 
     await ownerPage.goto(`/operations?location=${locationId}`);
-    await expect(ownerPage.getByRole("heading", { name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
-    await expect(ownerPage.getByRole("button", { name: /Weekend Safe Drop.*USD 1,234\.57/u })).toBeVisible();
-    await ownerPage.getByLabel("Payouts status").selectOption("all");
-    await expect(ownerPage.getByRole("button", { name: /Owner Expense.*cancelled.*USD 42\.50/u })).toBeVisible();
+    await expect(ownerPage.getByRole("heading", { name: /^(Daily transactions|Transactions)$/u })).toBeVisible();
+    await expect(entries(ownerPage).filter({ hasText: "Weekend Safe Drop" }).filter({ hasText: "$1,234.57" })).toBeVisible();
+    await ownerPage.getByRole("button", { name: /^Cancelled/u }).click();
+    await expect(entries(ownerPage).filter({ hasText: "Owner expense" }).filter({ hasText: "$42.50" })).toBeVisible();
 
     await managerPage.goto(`/workforce?location=${locationId}`);
     await expect(managerPage.getByRole("heading", { name: "Hours", exact: true })).toBeVisible();

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { PhotoViewer, type ViewerItem } from "../photo-viewer";
 import { preparePhotoForUpload } from "../photo-upload";
 import { cameraLabelClick } from "../in-page-camera";
+import { TxIcon } from "./tx-parts";
 import { ApiRequestError, apiGet, apiSend, idempotencyKey, sha256Hex, uploadEvidenceContent, type ApiRecord } from "../module-client-utils";
 
 export type EntryPhotoStatus = "none" | "uploading" | "checking" | "ready" | "failed";
@@ -104,7 +105,9 @@ export function useEntryPhoto(locationId: string) {
 }
 
 /** The photo box in a Safe Drop or Payout form: take a photo with the camera, or choose a photo or file. */
-export function EntryPhotoField({ label, required, error, photo, onChoose, onClear }: {
+export function EntryPhotoField({ label, required, error, photo, onChoose, onClear, note, heading = true }: {
+  /** Daily transactions: the short form, with this line under the buttons ("" for none). */
+  readonly note?: string; readonly heading?: boolean;
   readonly label: string; readonly required: boolean; readonly error?: string | undefined;
   readonly photo: EntryPhoto; readonly onChoose: (file: File | null) => void; readonly onClear: () => void;
 }) {
@@ -114,16 +117,17 @@ export function EntryPhotoField({ label, required, error, photo, onChoose, onCle
   const reset = () => { if (camera.current) camera.current.value = ""; if (files.current) files.current.value = ""; };
   const picked = (event: { readonly target: HTMLInputElement }) => onChoose(event.target.files?.[0] ?? null);
   return (
-    <div className="form-field entry-photo" role="group" aria-labelledby={headingId}>
-      <span id={headingId} className="entry-photo__label">{label}{required ? " (required)" : " (optional)"}</span>
+    <div className={`form-field entry-photo${note === undefined ? "" : " entry-photo--short"}`} role="group" aria-labelledby={headingId}>
+      <span id={headingId} className={heading ? "entry-photo__label" : "visually-hidden"}>{label}{note !== undefined ? "" : required ? " (required)" : " (optional)"}</span>
       <div className="entry-photo__actions">
-        <label htmlFor={cameraId} className="module-button module-button--secondary entry-photo__pick" onClick={(event) => cameraLabelClick(event, onChoose, { title: label })}>Take photo</label>
+        <label htmlFor={cameraId} className="module-button module-button--secondary entry-photo__pick" onClick={(event) => cameraLabelClick(event, onChoose, { title: label })}>{note === undefined ? null : <TxIcon name="camera" />}Take photo</label>
         <input ref={camera} id={cameraId} className="entry-photo__input" name="photo_camera" type="file" accept="image/*" capture="environment"
           aria-label={`${label}: take photo`} aria-invalid={error ? true : undefined} aria-describedby={describedBy} onChange={picked} />
-        <label htmlFor={fileId} className="module-button module-button--secondary entry-photo__pick">Choose photo or file</label>
+        <label htmlFor={fileId} className="module-button module-button--secondary entry-photo__pick">{note === undefined ? "Choose photo or file" : "Choose file"}</label>
         <input ref={files} id={fileId} className="entry-photo__input" name="photo" type="file" accept="image/*,application/pdf"
           aria-label={`${label}: choose photo or file`} aria-invalid={error ? true : undefined} aria-describedby={describedBy} onChange={picked} />
       </div>
+      {note ? <span className="tx-hint">{note}</span> : null}
       {photo.previewUrl ? <span className="entry-photo__preview" role="img" aria-label={`Preview of ${photo.fileName}`}
         style={{ backgroundImage: `url("${photo.previewUrl}")` }} /> : photo.fileName && photo.status !== "failed" ? <span className="entry-photo__file">{photo.fileName}</span> : null}
       {photo.message ? (

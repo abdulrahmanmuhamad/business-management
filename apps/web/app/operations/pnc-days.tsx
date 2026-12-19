@@ -7,7 +7,9 @@ import { cameraLabelClick } from "../in-page-camera";
 import { SmallPhoto } from "../small-photo";
 import { apiGet, apiSend, intentFor, ApiRequestError, idempotencyKey, sha256Hex, type ApiRecord } from "../module-client-utils";
 import { categoryName, useCashLabels } from "../cash-labels";
+import { useRefreshSignal } from "../refresh-signal";
 import { PncDayQuestionFor } from "./pnc-day-question";
+import { TxPill } from "./tx-parts";
 import { csvPlain, csvText } from "../../lib/csv-text";
 
 /**
@@ -267,7 +269,7 @@ const causeText: Record<Cause["why"], string> = {
  * One PNC day (managers and owners). A day with a difference opens on "Fix PNC" (owner, 19 Dec 2026): the likely cause
  * first, then what else to check, and a reason only when nothing explains it.
  */
-function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved, onChanged }: {
+export function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved, onChanged }: {
   readonly base: string; readonly date: string; readonly timezone: string; readonly cutoff: string; readonly onClose: () => void; readonly onSaved: (text: string) => Promise<void>;
   /** Something on the day changed while the pop-up stays open. */
   readonly onChanged: () => void;
@@ -397,6 +399,65 @@ function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved, onChange
       {detail.can_write && receipt && (off || detail.reason) && <div><button type="button" className="module-button module-button--secondary" onClick={() => go("reason")}>{detail.reason ? "Change the reason" : "Write a reason"}</button></div>}
     </div>
   </Dialog>;
+}
+
+const statusTag: Record<"open" | "no_receipt" | "matched" | "explained" | "difference", readonly [string, "ok" | "bad" | "quiet"]> = {
+  open: ["Open", "quiet"], no_receipt: ["No receipt", "bad"], matched: ["Matches the receipt", "ok"], explained: ["Explained", "quiet"], difference: ["Needs a reason", "bad"]
+};
+/**
+ * One PNC day as a page (owner, 19 Dec 2026; canvas "Daily transactions redesign"): the receipt, the drops counted on it
+ * and how each one got there, and the difference. Reached from Daily transactions.
+ */
+export function PncDayPage({ locationId, date, timezone, onStatus, onAll }: {
+  readonly locationId: string; readonly date: string; readonly timezone: string; readonly onStatus: (tag: ReactNode) => void; readonly onAll: () => void;
+}) {
+  const base = `/api/v1/locations/${locationId}`, labels = useCashLabels(locationId);
+  const [detail, setDetail] = useState<DayDetail | null>(null), [failed, setFailed] = useState<string | null>(null), [open, setOpen] = useState(false), [note, setNote] = useState<string | null>(null);
+  const signal = useRefreshSignal(), ticket = useRef(0);
+  const load = useCallback(async () => {
+    const mine = ++ticket.current;
+    try { const value = await apiGet<DayDetail>(`${base}/pnc-days/${date}`); if (mine === ticket.current) { setDetail(value); setFailed(null); } }
+    catch (error) { if (mine === ticket.current) setFailed(errorText(error)); }
+  }, [base, date]);
+  useEffect(() => { const first = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(first); }, [load, signal.tick]);
+  const receipt = detail?.receipt ?? null, off = detail?.difference_cents ?? null;
+  const status = detail === null ? null : receipt === null ? detail.date === detail.today ? "open" : "no_receipt" : off === 0 ? "matched" : detail.reason !== null && detail.reason.earlier !== true ? "explained" : "difference";
+  useEffect(() => { onStatus(status === null ? null : <TxPill tone={statusTag[status][1]}>{statusTag[status][0]}</TxPill>); return () => onStatus(null); }, [onStatus, status]);
+  const all = <button type="button" className="tx-link" onClick={onAll}>All PNC days</button>;
+  if (detail === null) return <div className="tx-page"><div>{all}</div>{failed === null ? <p className="field-note" role="status">Loading the PNC report…</p> : <p className="module-message module-message--error" role="alert">{failed}</p>}</div>;
+  const instant = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", timeZone: timezone });
+  const additions = detail.additions ?? [];
+  // What was changed to PNC for this day after it was recorded: the cards say what the day was before that.
+  const changed = detail.drops.filter((drop) => drop.change !== null).reduce((sum, drop) => sum + drop.cents, 0), before = detail.drops_cents - changed;
+  const rows = [...detail.drops.map((drop) => ({ key: drop.id, at: drop.at, person: drop.person, cents: drop.cents, href: `/operations?location=${locationId}&date=${drop.business_date}&module=cash&open=safe_drop:${drop.id}`,
+    mark: drop.change === null ? null : drop.change.was === "PNC Safe" ? "Moved here" : "Changed to PNC",
+    how: drop.change === null ? "Dropped in the PNC safe" : `${drop.change.was === "PNC Safe" ? `Was on ${drop.change.was_pnc_day === null ? "another day" : dayName(drop.change.was_pnc_day)}. Moved to` : `Was ${categoryName(labels, drop.change.was)}. Changed to PNC for`} this day by ${drop.change.by}, ${at(drop.change.at, timezone)}` })),
+    ...additions.map((item, index) => ({ key: `added-${index}`, at: item.at, person: item.by, cents: item.cents, href: null, mark: "Added", how: `${item.label}, from Cash reconciliation` }))];
+  const name = (row: (typeof rows)[number]) => row.href === null ? <>{at(row.at, timezone)}</> : <a href={row.href}>{at(row.at, timezone)}</a>;
+  const total = `${rows.length} ${rows.length === 1 ? "drop" : "drops"}`;
+  return <div className="tx-page">
+    <div className="tx-row"><p className="field-note">{instant(detail.starts_at)} to {instant(detail.ends_at)}</p>{all}</div>
+    {note !== null && <p className="module-message module-message--success" role="status">{note}</p>}
+    {failed !== null && <p className="module-message module-message--error" role="alert">{failed}</p>}
+    <div className="tx-cards tx-cards--pnc">
+      <section className="tx-card" aria-label="PNC receipt"><span className="tx-small">PNC receipt</span><strong className="tx-figure">{receipt?.total_cents == null ? "—" : pncMoney(receipt.total_cents)}</strong>
+        <span className="tx-small">{receipt === null ? status === "open" ? `This day is open until ${clock(new Date(detail.ends_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: timezone }))}` : "No receipt yet" : `${receipt.report_number ? `Report ${receipt.report_number} · ` : ""}sent by ${receipt.submitted_by}, ${new Date(receipt.submitted_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: timezone })}`}</span></section>
+      <section className="tx-card" aria-label="PNC drops"><span className="tx-small">PNC drops</span><strong className="tx-figure">{pncMoney(detail.drops_cents)}</strong><span className="tx-small">{changed > 0 ? `Was ${pncMoney(before)} before the change` : total}</span></section>
+      <section className="tx-card" aria-label="Difference"><span className="tx-small">Difference</span><strong className={`tx-figure${off === null ? "" : off === 0 ? " tx-figure--ok" : " tx-figure--bad"}`}>{off === null ? "—" : pncDifference(off)}</strong>
+        <span className="tx-small">{off === null ? "Shows when the receipt is in" : changed > 0 && receipt?.total_cents != null ? `Was ${pncDifference(receipt.total_cents - before)}` : off === 0 ? "No difference" : off > 0 ? "Receipt above drops" : "Receipt below drops"}</span></section>
+    </div>
+    {detail.reason !== null && <p className="tx-note tx-note--quiet"><strong>Reason:</strong> {detail.reason.text} ({detail.reason.by}){detail.reason.earlier ? ". Written for an earlier difference" : ""}</p>}
+    <div className="tx-row tx-row--start">{status === "difference" && detail.can_write && <button type="button" className="module-button" onClick={() => setOpen(true)}>Fix this difference</button>}
+      {status !== "difference" && <button type="button" className="module-button module-button--secondary" onClick={() => setOpen(true)}>{receipt === null ? "By person and details" : "Receipt photo and by person"}</button>}
+      {status === "no_receipt" && detail.can_write && <button type="button" className="module-button" onClick={onAll}>Add the receipt</button>}</div>
+    <h2 className="tx-heading">Drops counted on this day</h2>
+    {rows.length === 0 ? <section className="tx-card tx-state"><strong>No PNC drops on this day</strong></section> : <div className="tx-table tx-table--pnc"><table><caption className="visually-hidden">Drops counted on {longDay(date)}</caption>
+      <thead><tr><th scope="col">Dropped</th><th scope="col">Recorded by</th><th scope="col">Mark</th><th scope="col">How it got here</th><th scope="col" className="tx-right">Amount</th></tr></thead>
+      <tbody>{rows.map((row) => <tr key={row.key}><th scope="row">{name(row)}</th><td>{row.person}</td><td>{row.mark === null ? null : <TxPill tone="accent">{row.mark}</TxPill>}</td><td className={`tx-quiet${row.mark === null ? " tx-plain" : ""}`}>{row.how}</td><td className="tx-right"><strong>{pncMoney(row.cents)}</strong></td></tr>)}</tbody>
+      <tfoot><tr><th scope="row" colSpan={4}>{total}</th><td className="tx-right">{pncMoney(detail.drops_cents)}</td></tr></tfoot></table></div>}
+    <p className="field-note">To undo a change, open the entry and change its type or its PNC report day. The same day question comes up again.</p>
+    {open && <PncDayDialog base={base} date={date} timezone={timezone} cutoff={new Date(detail.ends_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: timezone })} onClose={() => setOpen(false)} onChanged={() => void load()} onSaved={async (text) => { setNote(text); await load(); }} />}
+  </div>;
 }
 
 function TotalChanges({ changes, timezone }: { readonly changes: DayDetail["total_changes"]; readonly timezone: string }) {

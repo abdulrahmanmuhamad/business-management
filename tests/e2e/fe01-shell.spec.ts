@@ -67,8 +67,8 @@ for (const role of ['employee', 'manager', 'owner', 'support'] as const) {
       }
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.goto(`/operations?location=${locationId}`);
-      await expect(page.getByRole('heading', { name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
-      await expect(page.getByRole('link', { name: 'Safe Drops & Payouts', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: /^(Daily transactions|Transactions)$/u })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Transactions', exact: true }).last()).toBeVisible();
       await page.screenshot({ path: info.outputPath(`${role}-operations.png`), fullPage: true });
     } finally { await context.close(); await pool.end(); await inspect.end(); }
   });

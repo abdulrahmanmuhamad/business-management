@@ -67,6 +67,7 @@ export * from "./guests.js";
 export * from "./documents.js";
 export * from "./cash.js";
 export * from "./pnc-days.js";
+export * from "./transactions-day.js";
 export * from "./pos-days.js";
 export * from "./vendors.js";
 export * from "./hours.js";

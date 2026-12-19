@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { createScheduleVersion, delegatePermission, publishScheduleVersion } from '@bm/database';
 import { actorContext, createHttpTenant, createTenantActor, inspectionPool, mutationHeaders, runtimePool } from './bm013-http-helpers.js';
+import { openEntry } from './transactions-helpers';
 
 function required<T>(value: T | undefined): T { if (value === undefined) throw new Error('Missing fixture value'); return value; }
 const readHeaders = { origin: 'http://localhost:3100', 'sec-fetch-site': 'same-origin' };
@@ -30,11 +31,11 @@ test('FE03 R1 Operations and My Entries preserve sub-minute occurrence instants'
     const page = await ownerContext.newPage();
     await page.goto(`/operations?location=${locationId}`);
     await page.getByLabel('Business date').fill(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(instant)));
-    await page.locator('button.record-row').filter({ hasText: 'USD 7.77' }).click();
-    const form = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Correct Safe Drop', exact: true }) });
-    await form.getByRole('textbox', { name: 'Notes', exact: true }).fill('Owner notes only');
+    await (await openEntry(page, '$7.77')).getByRole('button', { name: 'Change details', exact: true }).click();
+    const form = page.getByRole('dialog', { name: 'Change entry', exact: true });
+    await form.getByRole('textbox', { name: 'Note', exact: true }).fill('Owner notes only');
     const corrected = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/safe-drops/${record.id}/corrections`));
-    await form.getByRole('button', { name: 'Save Correction' }).click();
+    await form.getByRole('button', { name: 'Save changes' }).click();
     expect((await corrected).status()).toBe(200);
     expect(await persisted()).toEqual({ instant: instant.slice(0, -1), version: 2 });
     const ownPage = await employeeContext.newPage();

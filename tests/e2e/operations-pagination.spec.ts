@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
+import { expect, test, type Locator, type Request } from "@playwright/test";
 import {
   createPayout,
   createPermanentVendor,
@@ -7,14 +7,7 @@ import {
   withTenantTransaction
 } from "../../packages/database/dist/index.js";
 import { actorContext, createHttpTenant, inspectionPool, runtimePool, withInspectionTenant } from "./bm013-http-helpers.js";
-
-function formWithHeading(page: Page, heading: string): Locator {
-  return page.locator("form").filter({ has: page.getByRole("heading", { name: heading, exact: true }) });
-}
-
-function panelWithHeading(page: Page, heading: string): Locator {
-  return page.locator("section.record-panel").filter({ has: page.getByRole("heading", { name: heading, exact: true }) });
-}
+import { card, choose, closePanel, entries, openEntry, openPayout, openSafeDrop } from "./transactions-helpers";
 
 async function optionValues(select: Locator): Promise<readonly string[]> {
   return select.evaluate((element) => {
@@ -98,92 +91,64 @@ test("Operations lists paginate independently and selector-free PNC configuratio
     expect(seeded.vendorIds).toHaveLength(51);
 
     await page.goto(`/operations?location=${locationId}`);
-    await expect(page.getByRole("heading", { name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^(Daily transactions|Transactions)$/u })).toBeVisible();
     await page.getByLabel("Business date").fill("2026-09-25");
-    const safePanel = panelWithHeading(page, "Safe Drops");
-    const payoutPanel = panelWithHeading(page, "Payouts");
-    await expect(safePanel.locator(".record-row")).toHaveCount(50);
-    await expect(payoutPanel.locator(".record-row")).toHaveCount(50);
+    // The page shows the whole day at once (owner, 19 Dec 2026): every one of the 51 + 51 entries is in the list, the
+    // totals, the search and the filters. The API's own pages still work as before.
+    await expect(entries(page)).toHaveCount(102);
+    await expect(card(page, "Safe drops")).toContainText("51 entries"); await expect(card(page, "Payouts")).toContainText("51 entries");
     const safeDropHttpPage = await page.evaluate(async ({ location }) => {
       const response = await fetch(`/api/v1/locations/${location}/safe-drops?business_date=2026-09-25&limit=50`);
       return await response.json() as { next_cursor: string | null; items: unknown[] };
     }, { location: locationId });
     expect(safeDropHttpPage.items).toHaveLength(50);
     expect(safeDropHttpPage.next_cursor).toEqual(expect.any(String));
-    await expect(safePanel.getByRole("button", { name: "Load more safe drops" })).toBeVisible();
-    await expect(payoutPanel.getByRole("button", { name: "Load more payouts" })).toBeVisible();
+    await closePanel(await openEntry(page, "$100.51"));
+    const opened = await openEntry(page, "$200.51");
+    await expect(opened.getByRole("definition").filter({ hasText: "Payout page seed 51" })).toBeVisible();
+    await closePanel(opened);
 
-    await safePanel.getByRole("button", { name: "Load more safe drops" }).click();
-    await expect(safePanel.locator(".record-row")).toHaveCount(51);
-    await expect(safePanel.getByText("USD 100.51", { exact: true })).toBeVisible();
-    await safePanel.getByRole("button").filter({ hasText: "USD 100.51" }).click();
-    await expect(page.getByRole("heading", { name: "Safe Drop", exact: true })).toBeVisible();
-    await expect(page.getByRole("definition").filter({ hasText: "Weekend Safe Drop" })).toBeVisible();
-    await page.getByRole("button", { name: "Close" }).click();
-
-    let failedContinuation = false;
-    await page.route(`**/api/v1/locations/${locationId}/payouts?**`, async (route) => {
-      const url = new URL(route.request().url());
-      if (!failedContinuation && url.searchParams.has("cursor")) {
-        failedContinuation = true;
-        await route.fulfill({
-          status: 409,
-          contentType: "application/json",
-          body: JSON.stringify({ code: "STATE_CONFLICT", request_id: randomUUID(), message: "Payout authority changed. Restart pagination." })
-        });
+    // One part that fails once leaves the other on screen, and Try again brings it back whole.
+    let failedRead = false;
+    await page.route(`**/api/v1/locations/${locationId}/transactions-day?**`, async (route) => {
+      if (!failedRead && new URL(route.request().url()).searchParams.get("part") === "payouts") {
+        failedRead = true;
+        await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: "STATE_CONFLICT", request_id: randomUUID(), message: "Synthetic failed part." }) });
         return;
       }
       await route.fallback();
     });
-    await payoutPanel.getByRole("button", { name: "Load more payouts" }).click();
-    await expect(payoutPanel.locator(".record-row")).toHaveCount(50);
-    await expect(payoutPanel.getByRole("alert")).toContainText("Restart pagination.");
-    await payoutPanel.getByRole("button", { name: "Refresh payouts" }).click();
-    await expect(payoutPanel.locator(".record-row")).toHaveCount(50);
-    await payoutPanel.getByRole("button", { name: "Load more payouts" }).click();
-    await expect(payoutPanel.locator(".record-row")).toHaveCount(51);
-    await expect(payoutPanel.getByText("USD 200.51", { exact: true })).toBeVisible();
-    await payoutPanel.getByRole("button").filter({ hasText: "USD 200.51" }).click();
-    await expect(page.getByRole("heading", { name: "Payout", exact: true })).toBeVisible();
-    await expect(page.getByRole("definition").filter({ hasText: "Payout page seed 51" })).toBeVisible();
-    await page.getByRole("button", { name: "Close" }).click();
+    await page.reload();
+    await expect(page.getByText("Payouts didn’t load", { exact: true })).toBeVisible(); await expect(entries(page)).toHaveCount(51);
+    await page.getByRole("button", { name: "Try again" }).click(); await expect(entries(page)).toHaveCount(102);
 
-    const payoutForm = formWithHeading(page, "New Payout");
-    const vendorSelect = payoutForm.getByLabel("Permanent vendor");
-    await expect.poll(async () => (await optionValues(vendorSelect)).length).toBe(51);
+    const payoutForm = await openPayout(page);
+    const vendorSelect = payoutForm.locator("select[name=vendor_id]");
+    await expect.poll(async () => (await optionValues(vendorSelect)).length).toBe(52);
     await expect(vendorSelect.locator(`option[value="${laterVendorRow.id}"]`)).toHaveText(laterVendorRow.name);
     const vendorValues = await optionValues(vendorSelect);
     expect(new Set(vendorValues).size).toBe(vendorValues.length);
     await vendorSelect.selectOption(laterVendorRow.id);
-    await payoutForm.getByLabel("Purpose").selectOption({ label: "Vendor" });
-    await payoutForm.getByLabel("Method").selectOption({ label: "Cash" });
     await payoutForm.getByLabel("Amount").fill("77.77");
-    await payoutForm.getByLabel("Occurred at").fill("2026-09-25T03:45");
+    await payoutForm.getByLabel("Date and time paid").fill("2026-09-25T03:45");
     await payoutForm.getByLabel("Invoice number").fill("LATER-PAGE-VENDOR");
     const vendorPayoutResponse = page.waitForResponse((response) =>
       response.request().method() === "POST" && new URL(response.url()).pathname === `/api/v1/locations/${locationId}/payouts`
     );
-    await payoutForm.getByRole("button", { name: "Save Payout" }).click();
+    await payoutForm.getByRole("button", { name: "Save payout" }).click();
     expect((await vendorPayoutResponse).status()).toBe(201);
-    await expect(payoutPanel.getByText("USD 77.77", { exact: true })).toBeVisible();
+    await expect(entries(page).filter({ hasText: "$77.77" })).toHaveCount(1);
 
     await page.getByLabel("Business date").fill("2026-09-26");
-    await expect(safePanel.locator(".record-row")).toHaveCount(0);
-    await expect(payoutPanel.locator(".record-row")).toHaveCount(0);
-    await expect(safePanel.getByText("USD 100.51", { exact: true })).toHaveCount(0);
-
+    await expect(entries(page)).toHaveCount(0);
     await page.getByLabel("Business date").fill("2026-09-25");
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(safePanel.getByText("USD 100.51", { exact: true })).toHaveCount(0);
-    await expect(payoutPanel.getByText("USD 200.51", { exact: true })).toHaveCount(0);
-    await expect(safePanel.getByRole("button", { name: "Load more safe drops" })).toBeVisible();
-    await expect(payoutPanel.getByRole("button", { name: "Load more payouts" })).toBeVisible();
+    await expect(entries(page)).toHaveCount(103);
 
-    const safeDropForm = formWithHeading(page, "New Safe Drop");
-    await safeDropForm.getByLabel("Category").selectOption({ label: "PNC Safe" });
+    const safeDropForm = await openSafeDrop(page);
+    await choose(safeDropForm, "PNC Safe");
     await safeDropForm.getByLabel("Amount").fill("12.34");
-    await safeDropForm.getByLabel("Occurred at").fill("2026-09-25T03:34");
-    await safeDropForm.getByLabel("Notes").fill("PNC validation keeps these notes");
+    await safeDropForm.getByLabel("Date and time dropped").fill("2026-09-25T03:34");
+    await safeDropForm.getByLabel("Note", { exact: true }).fill("PNC validation keeps these notes");
     const mutationAttempts: string[] = [];
     const mutationListener = (request: Request) => {
       if (request.method() === "POST" && new URL(request.url()).pathname === `/api/v1/locations/${locationId}/safe-drops`) {
@@ -193,30 +158,30 @@ test("Operations lists paginate independently and selector-free PNC configuratio
     page.on("request", mutationListener);
     await expect(safeDropForm.locator('select[name="pnc_machine_id"]')).toHaveCount(0);
     const deniedResponse=page.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/safe-drops`);
-    await safeDropForm.getByRole("button", { name: "Save Safe Drop" }).click();
+    await safeDropForm.getByRole("button", { name: "Save safe drop" }).click();
     expect((await deniedResponse).status()).toBe(422);
     await expect(page.getByText("Safe Drop fields are not semantically valid.", { exact: true })).toBeVisible();
-    await expect(safeDropForm.getByRole("button", { name: "Save Safe Drop" })).toBeEnabled();
+    await expect(safeDropForm.getByRole("button", { name: "Save safe drop" })).toBeEnabled();
     await expect(safeDropForm.getByLabel("Amount")).toHaveValue("12.34");
-    await expect(safeDropForm.getByLabel("Notes")).toHaveValue("PNC validation keeps these notes");
+    await expect(safeDropForm.getByLabel("Note", { exact: true })).toHaveValue("PNC validation keeps these notes");
     expect(mutationAttempts).toHaveLength(1);
     await withInspectionTenant(inspector,target.tenantId,client=>client.query("UPDATE bm.pnc_machines SET active_from='2020-01-01',version=version+1 WHERE tenant_id=$1 AND id=$2",[target.tenantId,machineId]));
     const pncResponse = page.waitForResponse((response) =>
       response.request().method() === "POST" && new URL(response.url()).pathname === `/api/v1/locations/${locationId}/safe-drops`
     );
-    await safeDropForm.getByRole("button", { name: "Save Safe Drop" }).click();
+    await safeDropForm.getByRole("button", { name: "Save safe drop" }).click();
     const pncResult = await pncResponse;
     const pncResultBody = await pncResult.json() as unknown;
     expect(pncResult.status(), JSON.stringify(pncResultBody)).toBe(201);
-    await expect(safePanel.getByText("USD 12.34", { exact: true })).toBeVisible();
+    await expect(entries(page).filter({ hasText: "$12.34" })).toHaveCount(1);
     page.off("request", mutationListener);
 
     await page.setViewportSize({ width: 320, height: 820 });
-    await expect(safePanel.getByRole("button", { name: "Load more safe drops" })).toBeVisible();
+    await expect(entries(page)).toHaveCount(104);
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(payoutForm.getByLabel("Permanent vendor")).toBeVisible();
+    await closePanel(await openPayout(page));
     await page.setViewportSize({ width: 1366, height: 820 });
-    await expect(page.getByRole("heading", { name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^(Daily transactions|Transactions)$/u })).toBeVisible();
 
     const expectedConflict = apiIssues.findIndex((issue) => issue.startsWith("409 GET "));
     if (expectedConflict >= 0) apiIssues.splice(expectedConflict, 1);

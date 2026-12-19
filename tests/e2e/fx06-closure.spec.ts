@@ -42,7 +42,7 @@ test('A/B: fuel table and explanation drafts are scoped to fuel type and month, 
     await expect(explanation).toHaveValue('');
 
     // B. Another module and back, and another location and back: the right drafts per product and month.
-    await modules.getByRole('link', { name: 'POS reports' }).click();
+    await modules.getByRole('link', { name: 'POS' }).click();
     await expect(rec).toHaveCount(0);
     await modules.getByRole('link', { name: /Fuel/u }).click();
     await expect(water(today)).toHaveValue('11');
@@ -97,7 +97,7 @@ test('C/D: Save sends only its product and date and keeps the other drafts; Disc
     await expect(explanation).toHaveValue('');
     expect(f.tablePosts.bodies).toHaveLength(1);
     expect(f.explanationPosts.bodies).toHaveLength(0);
-    await modules.getByRole('link', { name: 'POS reports' }).click();
+    await modules.getByRole('link', { name: 'POS' }).click();
     await modules.getByRole('link', { name: /Fuel/u }).click();
     await tab('Premium').click();
     await expect(editButton).toBeVisible();
@@ -149,7 +149,7 @@ test('a save clears only its own form, and newer typing during a slow save stays
     await expect(page.getByText('Explanation saved.')).toBeVisible();
     await expect(text).toHaveValue('First, and more');
     const modules = page.getByRole('navigation', { name: 'Daily modules' });
-    await modules.getByRole('link', { name: 'POS reports' }).click();
+    await modules.getByRole('link', { name: 'POS' }).click();
     await modules.getByRole('link', { name: /Fuel/u }).click();
     await expect(text).toHaveValue('First, and more');
     await expect(startCard.getByLabel('Regular opening (gal)')).toHaveValue('6000 gal?');

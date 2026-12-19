@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { createScheduleVersion, publishScheduleVersion, changeLocationAssignment, createPayout, createSafeDrop, executeFoundationCounterCommand, withTenantTransaction } from '../../packages/database/dist/index.js';
 import { actorContext, createHttpTenant, createTenantActor, grantOperations, inspectionPool, mutationHeaders, runtimePool, type HttpActor, type HttpTenant, grantTemporaryCoverage } from './bm013-http-helpers';
+import { choose, openEntry, openPayout, openSafeDrop } from './transactions-helpers';
 import { monday, moveDate } from '../../apps/web/lib/employee-presentation';
 
 const headers = { origin: 'http://localhost:3100', 'sec-fetch-site': 'same-origin' };
@@ -99,39 +100,39 @@ for (const role of ['employee', 'manager', 'owner'] as const) test(`FE02 ${role}
     const vendorResponse = await owner.request.post(`/api/v1/locations/${loc}/vendors`, { headers: { ...headers, ...mutationHeaders() }, data: { name: 'Synthetic existing vendor', location_ids: [loc] } });
     expect(vendorResponse.status()).toBe(201); const vendor = await vendorResponse.json() as { id: string };
     await page.goto(`/operations?location=${loc}`);
-    const payout = form(page, 'New Payout'); await expect(payout.getByLabel('Permanent vendor').locator('option')).toHaveCount(2);
+    const payout = await openPayout(page), vendors_ = payout.locator('select[name=vendor_id]'); await expect(vendors_.locator('option')).toHaveCount(3); await vendors_.selectOption('other');
     await expect(payout.getByLabel('Check number', { exact: true })).toHaveCount(0);
-    await payout.getByRole('combobox', { name: 'Method', exact: true }).selectOption('Check'); await payout.getByLabel('Check number', { exact: true }).fill('UNUSED');
-    await payout.getByRole('combobox', { name: 'Method', exact: true }).selectOption('Cash'); await expect(payout.getByLabel('Check number')).toHaveCount(0);
-    await payout.getByRole('combobox', { name: 'Method', exact: true }).selectOption('Check'); await expect(payout.getByLabel('Check number')).toHaveValue('');
-    await payout.getByRole('combobox', { name: 'Method', exact: true }).selectOption('Cash');
-    await payout.getByLabel('Other vendor name').fill('Unused custom vendor'); await payout.getByLabel('Permanent vendor').selectOption(vendor.id); await expect(payout.getByLabel('Other vendor name')).toHaveCount(0);
-    await payout.getByLabel('Permanent vendor').selectOption(''); await expect(payout.getByLabel('Other vendor name')).toHaveValue('');
-    await payout.getByLabel('Permanent vendor').selectOption(vendor.id); await payout.getByLabel('Invoice number').fill('INV-FE02'); await payout.getByLabel('Amount', { exact: true }).fill(exactAmount);
+    await choose(payout, 'Check'); await payout.getByLabel('Check number', { exact: true }).fill('UNUSED');
+    await choose(payout, 'Cash'); await expect(payout.getByLabel('Check number')).toHaveCount(0);
+    await choose(payout, 'Check'); await expect(payout.getByLabel('Check number')).toHaveValue('');
+    await choose(payout, 'Cash');
+    await payout.getByLabel('Vendor name', { exact: true }).fill('Unused custom vendor'); await vendors_.selectOption(vendor.id); await expect(payout.getByLabel('Vendor name', { exact: true })).toHaveCount(0);
+    await vendors_.selectOption('other'); await expect(payout.getByLabel('Vendor name', { exact: true })).toHaveValue('');
+    await vendors_.selectOption(vendor.id); await payout.getByLabel('Invoice number').fill('INV-FE02'); await payout.getByLabel('Amount', { exact: true }).fill(exactAmount);
     const path = `/api/v1/locations/${loc}/payouts`;
     const failed = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === 'POST');
     await page.route(url => url.pathname === path, async route => { if (route.request().method() === 'POST') await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'Synthetic transient failure' }) }); else await route.continue(); });
-    await payout.getByRole('button', { name: 'Save Payout' }).click(); await confirmLarge(); const failedResponse = await failed; expect(failedResponse.status()).toBe(503); await expect(page.getByRole('alert').filter({ hasText: 'Synthetic transient failure' })).toBeVisible();
-    await expect(payout.getByLabel('Amount', { exact: true })).toHaveValue(exactAmount); await expect(payout.getByLabel('Permanent vendor')).toHaveValue(vendor.id);
+    await payout.getByRole('button', { name: 'Save payout' }).click(); await confirmLarge(); const failedResponse = await failed; expect(failedResponse.status()).toBe(503); await expect(page.getByRole('alert').filter({ hasText: 'Synthetic transient failure' })).toBeVisible();
+    await expect(payout.getByLabel('Amount', { exact: true })).toHaveValue(exactAmount); await expect(vendors_).toHaveValue(vendor.id);
     await page.unrouteAll({ behavior: 'wait' });
     const saved = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === 'POST');
-    await payout.getByRole('button', { name: 'Save Payout' }).click(); await confirmLarge(); const response = await saved; expect(response.status()).toBe(201);
+    await payout.getByRole('button', { name: 'Save payout' }).click(); await confirmLarge(); const response = await saved; expect(response.status()).toBe(201);
     expect(response.request().headers()['idempotency-key']).toBe(failedResponse.request().headers()['idempotency-key']);
     expect(response.request().postDataJSON()).toMatchObject({ method: 'Cash', purpose: 'Vendor', vendor_id: vendor.id, invoice_number: 'INV-FE02', amount: { currency: 'USD', minor_units: exactMinor } });
     expect(response.request().postDataJSON()).not.toHaveProperty('check_number'); expect(response.request().postDataJSON()).not.toHaveProperty('other_name');
     const record = await response.json() as { id: string }; const readback = await context.request.get(`${path}/${record.id}`, { headers }); expect(readback.status()).toBe(200); expect(await readback.json()).toMatchObject({ vendor_id: vendor.id, amount: { currency: 'USD', minor_units: exactMinor } });
-    await payout.getByLabel('Purpose').selectOption('Owner Expense'); await expect(payout.getByLabel('Permanent vendor')).toHaveCount(0); await expect(payout.getByLabel('Invoice number')).toHaveCount(0);
-    await payout.getByLabel('Amount', { exact: true }).fill('0'); await payout.getByRole('button', { name: 'Save Payout' }).click(); await expect(page.getByRole('alert').filter({ hasText: 'Enter a valid amount' })).toBeVisible();
-    await payout.getByLabel('Purpose').selectOption('Vendor'); await payout.getByLabel('Other vendor name').fill('Synthetic single payout vendor'); await payout.getByLabel('Invoice number').fill('INV-OTHER'); await payout.getByLabel('Amount', { exact: true }).fill('1.23'); await payout.getByLabel('Method').selectOption('Check'); await payout.getByLabel('Check number').fill('00017');
+    await openPayout(page); await choose(payout, 'Owner expense'); await expect(vendors_).toHaveCount(0); await expect(payout.getByLabel('Invoice number')).toHaveCount(0);
+    await payout.getByLabel('Amount', { exact: true }).fill('0'); await payout.getByRole('button', { name: 'Save payout' }).click(); await expect(page.getByRole('alert').filter({ hasText: 'Enter a valid amount' })).toBeVisible();
+    await choose(payout, 'Vendor'); await vendors_.selectOption('other'); await payout.getByLabel('Vendor name', { exact: true }).fill('Synthetic single payout vendor'); await payout.getByLabel('Invoice number').fill('INV-OTHER'); await payout.getByLabel('Amount', { exact: true }).fill('1.23'); await choose(payout, 'Check'); await payout.getByLabel('Check number').fill('00017');
     let submissions = 0; const countSubmissions = (request: { method(): string; url(): string }) => { if (request.method() === 'POST' && new URL(request.url()).pathname === path) submissions++; }; page.on('request', countSubmissions);
-    const otherSave = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === 'POST'); await payout.getByRole('button', { name: 'Save Payout' }).dblclick(); const other = await otherSave; expect(other.status()).toBe(201); expect(submissions).toBe(1); page.off('request', countSubmissions);
+    const otherSave = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === 'POST'); await payout.getByRole('button', { name: 'Save payout' }).dblclick(); const other = await otherSave; expect(other.status()).toBe(201); expect(submissions).toBe(1); page.off('request', countSubmissions);
     expect(other.request().postDataJSON()).toMatchObject({ method: 'Check', check_number: '00017', other_name: 'Synthetic single payout vendor', invoice_number: 'INV-OTHER' }); expect(other.request().postDataJSON()).not.toHaveProperty('vendor_id');
     const vendors = await context.request.get(`/api/v1/locations/${loc}/vendors`, { headers }); expect((await vendors.json()).items).toHaveLength(1);
     if (role === 'employee') {
-      await page.setViewportSize({ width: 390, height: 844 }); await payout.getByLabel('Amount', { exact: true }).focus();
+      await page.setViewportSize({ width: 390, height: 844 }); await openPayout(page); await payout.getByLabel('Amount', { exact: true }).focus();
       expect(await payout.getByLabel('Amount', { exact: true }).getAttribute('inputmode')).toBe('decimal');
       expect(await payout.getByLabel('Amount', { exact: true }).evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
-      await page.setViewportSize({ width: 390, height: 460 }); const save = payout.getByRole('button', { name: 'Save Payout' }); await save.scrollIntoViewIfNeeded(); await expect(save).toBeInViewport();
+      await page.setViewportSize({ width: 390, height: 460 }); const save = payout.getByRole('button', { name: 'Save payout' }); await save.scrollIntoViewIfNeeded(); await expect(save).toBeInViewport();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath('employee-short-viewport-form.png'), fullPage: true });
     }
@@ -188,10 +189,10 @@ test('FE02 private payout projection is locked and protected amounts never reach
   const context = await actorContext(browser, employee);
   try {
     const response = await context.request.get(`/api/v1/locations/${loc}/payouts?business_date=${new Date().toISOString().slice(0, 10)}`, { headers }); expect(response.status()).toBe(200); expect(await response.text()).not.toContain('987654321');
-    const page = await context.newPage(); await page.goto(`/operations?location=${loc}`); await expect(page.locator('.employee-private').first()).toContainText('****');
+    const page = await context.newPage(); await page.goto(`/operations?location=${loc}`); await page.getByRole('button', { name: 'Everyone today', exact: true }).click(); await expect(page.getByText('Employee payment · Private')).toBeVisible();
     expect(await page.content()).not.toContain('987654321');
-    const panel = page.locator('.record-panel').filter({ has: page.getByRole('heading', { name: 'Payouts', exact: true }) }); await panel.getByRole('button').first().click();
-    await expect(page.getByText('Employee payment details are Private for this account.')).toBeVisible(); await expect(page.getByRole('button', { name: 'Save Correction', exact: true })).toHaveCount(0);
+    await page.getByText('Employee payment · Private').click();
+    await expect(page.getByText('Only people who may see pay can see who was paid, how much and the note.')).toBeVisible(); await expect(page.getByRole('button', { name: 'Change details', exact: true })).toHaveCount(0);
     const read = await context.request.get(`/api/v1/locations/${loc}/payouts/${payroll.id}`, { headers }); expect(read.status()).toBe(200); expect(await read.text()).not.toContain('987654321');
   } finally { await context.close(); await pool.end(); }
 });
@@ -232,27 +233,25 @@ test('FE02 all Safe Drop destinations, own correction history and separately den
   await withTenantTransaction(pool, target.tenantId, client => client.query("INSERT INTO bm.pnc_machines(tenant_id,id,location_id,label,active_from) VALUES($1,$2,$3,'Synthetic FE02 single safe','2020-01-01')", [target.tenantId, randomUUID(), loc]));
   const context = await actorContext(browser, employee), page = await context.newPage();
   try {
-    await page.goto(`/operations?location=${loc}`); const cash = form(page, 'New Safe Drop');
-    await expect(cash.getByText(/1's and 5's is cash retained outside/u)).toBeVisible();
+    await page.goto(`/operations?location=${loc}`); const cash = await openSafeDrop(page);
     await expect(cash.locator('[name=pnc_machine_id]')).toHaveCount(0);
     let id = '';
-    for (const destination of ['Reg Safe', 'Liquid Cash', 'PNC Safe']) {
-      await cash.getByLabel('Category').selectOption(destination); await cash.getByLabel('Amount').fill('12.34');
+    for (const [destination, name] of [['Reg Safe', 'Weekend Safe Drop'], ['Liquid Cash', "1's and 5's"], ['PNC Safe', 'PNC Safe']] as const) {
+      await openSafeDrop(page); await choose(cash, name); await cash.getByLabel('Amount').fill('12.34');
       const saving = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/locations/${loc}/safe-drops`);
-      await cash.getByRole('button', { name: 'Save Safe Drop' }).click(); const response = await saving; expect(response.status()).toBe(201);
+      await cash.getByRole('button', { name: 'Save safe drop' }).click(); const response = await saving; expect(response.status()).toBe(201);
       const saved = await response.json() as { id: string }; if (!id) id = saved.id;
       expect(response.request().postDataJSON()).toMatchObject({ category: destination, pnc_machine_id: null, amount: { currency: 'USD', minor_units: '1234' } });
     }
-    const table = page.getByRole('table', { name: /Safe Drops for/u }); await expect(table.getByRole('button')).toHaveCount(3);
-    await table.getByRole('button', { name: /Weekend Safe Drop/u }).click();
-    const correct = form(page, 'Correct Safe Drop'); await expect(correct).toBeVisible();
+    const table = page.getByRole('table', { name: /Safe drops and payouts on/u }); await expect(table.getByRole('button')).toHaveCount(3);
+    const opened = await openEntry(page, 'Weekend Safe Drop'); await expect(opened.getByRole('button', { name: 'Cancel entry', exact: true })).toHaveCount(0);
+    await opened.getByRole('button', { name: 'Change details', exact: true }).click(); const correct = page.getByRole('dialog', { name: 'Change entry', exact: true });
     await correct.getByLabel('Amount').fill('99.99');
-    await page.route(url => url.pathname === `/api/v1/locations/${loc}/safe-drops`, intercepted => intercepted.fulfill({ status: 503, json: { message: 'Synthetic cash transport failure' } }), { times: 1 });
-    await page.getByRole('button', { name: 'Refresh', exact: true }).click(); await expect(page.locator('p[role=alert]').filter({ hasText: 'Synthetic cash transport failure' })).toBeVisible(); await expect(correct.getByLabel('Amount')).toHaveValue('99.99'); await page.unrouteAll({ behavior: 'wait' });
-    await expect(page.getByRole('button', { name: 'Cancel Safe Drop', exact: true })).toHaveCount(0);
+    await page.route(url => url.pathname === `/api/v1/locations/${loc}/transactions-day`, intercepted => intercepted.fulfill({ status: 503, json: { message: 'Synthetic cash transport failure' } }), { times: 1 });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(page.getByText(/didn’t load$/u).first()).toBeVisible(); await expect(correct.getByLabel('Amount')).toHaveValue('99.99'); await page.unrouteAll({ behavior: 'wait' });
     const before = await (await context.request.get(`/api/v1/locations/${loc}/safe-drops/${id}`, { headers })).json();
-    await correct.getByLabel('Amount').fill('13.45'); await correct.getByRole('button', { name: 'Save Correction', exact: true }).click();
-    await expect(page.getByText('Safe Drop correction saved and prior revisions retained.')).toBeVisible(); await expect(page.locator('.revision-item')).toHaveCount(2);
+    await correct.getByLabel('Amount').fill('13.45'); await correct.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(page.getByText('Changes saved.')).toBeVisible(); await expect(page.getByRole('region', { name: 'History' }).getByRole('listitem')).toHaveCount(2);
     const after = await (await context.request.get(`/api/v1/locations/${loc}/safe-drops/${id}`, { headers })).json(); expect(after.editable_until).toBe(before.editable_until); expect(after.created_at).toBe(before.created_at);
     await page.screenshot({ path: info.outputPath('safe-destinations-history.png'), fullPage: true });
     await page.goto('/my-entries'); await expect(page.getByRole('heading', { name: 'My Fuel contributions', exact: true })).toHaveCount(0); // older Fuel readings are hidden from the app (13 Nov 2026)

@@ -12,7 +12,7 @@ import { policyPool } from "../../lib/server-context";
 import { ebtSettingsFailure } from "../../lib/ebt-page";
 
 interface OperationsPageProps {
-  readonly searchParams: Promise<{ readonly date?: string; readonly module?: string; readonly section?: string; readonly location?: string | readonly string[] }>;
+  readonly searchParams: Promise<{ readonly date?: string; readonly module?: string; readonly day?: string; readonly section?: string; readonly location?: string | readonly string[] }>;
 }
 
 export default async function OperationsPage({ searchParams }: OperationsPageProps) {
@@ -33,7 +33,7 @@ export default async function OperationsPage({ searchParams }: OperationsPagePro
 }
 
 async function OperationsForLocation({ query, current, locationId, locationName }: {
-  readonly query: { readonly date?: string; readonly module?: string };
+  readonly query: { readonly date?: string; readonly module?: string; readonly day?: string };
   readonly current: BusinessShellState["current"];
   readonly locationId: string;
   readonly locationName: string;
@@ -74,7 +74,7 @@ async function OperationsForLocation({ query, current, locationId, locationName 
     ? await getMyShiftStatus(policyPool(), { sessionId: current.session.session.id, locationId }).catch(() => null) : null;
   if (shift?.locked === true) return <ShiftLocked status={shift} locationName={locationName} timezone={timezone} />;
   const reportDuties = employee && current.policy.supportGrantId === undefined ? await employeeReportDuties(current.session.session.id, [locationId]) : undefined;
-  return <>{shift?.shift_only === true && <ShiftWindowNotice status={shift} timezone={timezone} />}<DailyWorkspace key={locationId} initialDate={dailyDate(query.date, defaultDate)} initialModule={dailyModule(query.module)}
+  return <DailyWorkspace key={locationId} notice={shift?.shift_only === true && shift.current_shift !== null ? <ShiftWindowNotice status={shift} timezone={timezone} /> : undefined} initialPncDay={query.day ?? ""} initialDate={dailyDate(query.date, defaultDate)} initialModule={dailyModule(query.module)}
     restaurant={about?.location_type === "restaurant"} reportDuties={reportDuties}
     actorId={current.session.user.id} fuelLateCorrection={current.policy.membership?.role === "primary_owner" || current.policy.membership?.role === "partner" || current.policy.support?.mode === "FULL"}
     canApprove={baseAllows("approve")} fuelCreate={canCreate && (!employee || live?.allowed === true && live.authority === "published_assignment")}
@@ -84,5 +84,5 @@ async function OperationsForLocation({ query, current, locationId, locationName 
       ebtEnabled: "enabled" in ebt && ebt.enabled, locationId, locationName, defaultBusinessDate: defaultDate,
       canView, timezone, businessDayCutoff: about?.business_day_cutoff ?? "00:00:00",
       evaluatedAt: new Date().toISOString(), canCreate, canEdit, canCancel, canViewEvidence, canUploadEvidence: evidenceLocationActionAllowed(current.policy, locationId, "create"), canUsePayroll,
-      isEmployee: employee, membershipId: current.policy.membership?.membershipId ?? "", accessMessage }} /></>;
+      isEmployee: employee, membershipId: current.policy.membership?.membershipId ?? "", accessMessage }} />;
 }

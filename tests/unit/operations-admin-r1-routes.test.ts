@@ -24,7 +24,7 @@ describe("R1 production route wiring", () => {
   it("uses one atomic preset command and location-authoritative occurrence conversion", () => {
     const administration = read("apps/web/app/administration/administration-client.tsx");
     const presetRoute = read("apps/web/app/api/v1/locations/[locationId]/access-setup/operations-preset/route.ts");
-    const operations = read("apps/web/app/operations/operations-client.tsx");
+    const operations = read("apps/web/app/operations/transaction-forms.tsx");
     expect(administration).toContain("/access-setup/operations-preset");
     expect(administration).toContain("applied atomically");
     expect(administration).toContain("Restore Employee Defaults");

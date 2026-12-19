@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { businessDayText, dayTodos, dropTotals, entryDetail, filterEntries, moneyText, noFilters, payoutTotals, periodText, pncCard, showCount, type Entry } from "../../apps/web/lib/transactions-day";
+
+const labels = { pnc_safe: "PNC Safe", reg_safe: "Weekend Safe Drop", liquid_cash: "1's and 5's" }, day = { date: "2026-12-18", timezone: "America/New_York", cutoff: "22:00" };
+let id = 0;
+const entry = (values: Partial<Entry>): Entry => ({ id: String(++id), kind: "safe_drop", version: 1, status: "active", projection: "authorized", occurred_at: "2026-12-18T21:20:00Z", created_at: "2026-12-18T21:22:00Z",
+  category: null, purpose: null, method: null, amount: { currency: "USD", minor_units: "50000" }, notes: "", invoice_number: null, check_number: null, payee: null, pay_period: null, author_id: "m", author: "Mohamed", mine: false,
+  evidence_ids: ["e"], pnc_day: null, cancelled: null, can_correct: true, can_cancel: true, ...values });
+const private_ = entry({ kind: "payout", purpose: "Payroll", projection: "restricted", amount: null, occurred_at: null, author_id: null, author: null, evidence_ids: null, notes: null });
+const list = [entry({ category: "PNC Safe", pnc_day: "2026-12-19", occurred_at: "2026-12-19T03:25:00Z", amount: { currency: "USD", minor_units: "31000" } }),
+  entry({ category: "Reg Safe", evidence_ids: [] }), entry({ category: "Liquid Cash", amount: { currency: "USD", minor_units: "5800" }, status: "cancelled", evidence_ids: [], cancelled: { at: "", by: "Sara", reason: "typed twice" } }),
+  entry({ kind: "payout", purpose: "Vendor", method: "Check", check_number: "1043", invoice_number: "HB2207", payee: "Harbor Beverage", amount: { currency: "USD", minor_units: "41275" }, mine: true, author_id: "me" }),
+  entry({ kind: "payout", purpose: "Payroll", method: "Cash", payee: "Omar", notes: "Pay Dec 14 – Dec 20", pay_period: { from: "2026-12-14", through: "2026-12-20" }, amount: { currency: "USD", minor_units: "30000" } }), private_];
+const ebt = (clockDay = "2026-12-18") => ({ total_cents: 38320, business_date: "2026-12-18", today: clockDay, shifts: [{ label: "Morning", start: "07:00", total_cents: 21430, entries: [1] }, { label: "Evening", start: "15:00", total_cents: 16890, entries: [1] }, { label: "Night", start: "23:00", total_cents: 0, entries: [] }] });
+const pnc = { date: "2026-12-18", cutoff: "22:00", setup: true, owner: true, receipt_cents: 264000, drops_cents: 214000, difference_cents: 50000, reading: false, waiting_receipt_id: null, can_write: true, status: "difference" } as const;
+
+describe("Daily transactions", () => {
+  it("adds up active entries only, and says how many payments are private", () => {
+    expect(dropTotals(list)).toEqual({ count: 2, total: 81000n, pnc: 31000n, regular: 50000n, liquid: 0n });
+    expect(payoutTotals(list, 38320)).toEqual({ count: 3, recorded: 71275n, total: 109595n, cash: 30000n, check: 41275n, hidden: 1 });
+    expect(moneyText("27670116110564327421")).toBe("$276,701,161,105,643,274.21");
+    expect(moneyText(-5n)).toBe("−$0.05");
+  });
+  it("says what an entry is in one line", () => {
+    expect(list.map((item) => entryDetail(item, day))).toEqual(["After 10 PM, so it counts for Saturday", "", "Cancelled by Sara: “typed twice”", "Vendor · Check 1043 · Invoice HB2207", "Cash · Omar · Pay period Dec 14 – 20", "Only people who may see pay can open it"]);
+    expect(entryDetail(entry({ category: "PNC Safe", pnc_day: "2026-12-14" }), day)).toBe("Counts on the Mon, Dec 14 PNC report");
+    expect(periodText("2026-12-28", "2027-01-03")).toBe("Dec 28 – Jan 3");
+  });
+  it("filters by kind, missing photo, person and words, with cancelled entries on their own", () => {
+    expect((["all", "drops", "payouts", "photo", "cancelled"] as const).map((show) => showCount(list, show))).toEqual([5, 2, 3, 1, 1]);
+    const text = (item: Entry) => `${item.payee ?? ""} ${item.invoice_number ?? ""} ${item.amount === null ? "" : moneyText(item.amount.minor_units)}`;
+    const find = (value: Partial<typeof noFilters>) => filterEntries(list, { ...noFilters, ...value }, text);
+    expect(find({ text: "harbor hb22" })).toEqual([list[3]]);
+    expect(find({ text: "$412.75" })).toEqual([list[3]]);
+    expect(find({ text: "pepsi" })).toEqual([]);
+    expect(find({ who: "me" })).toEqual([list[3]]);
+    expect(find({ who: "m", show: "drops" })).toHaveLength(2);
+  });
+  it("lists what is left to do, and not a shift that has not started", () => {
+    expect(dayTodos({ entries: list, ebt: ebt(), pnc, labels, clock: "23:05" }).map((todo) => [todo.title, todo.note, todo.action])).toEqual([
+      ["1 entry has no photo", "Weekend Safe Drop $500.00", "Show"], ["Night shift EBT not entered", "Morning $214.30 · Evening $168.90", "Enter"], ["PNC is off by $500.00", "See what can fix it, or write a reason", "Fix"]]);
+    expect(dayTodos({ entries: [], ebt: ebt(), pnc: { ...pnc, status: "matched" }, labels, clock: "12:00" })).toEqual([]);
+    expect(dayTodos({ entries: [], ebt: ebt("2026-12-20"), pnc: { ...pnc, status: "no_receipt" }, labels, clock: "01:00" }).map((todo) => todo.kind)).toEqual(["ebt", "pnc-receipt"]);
+    expect(dayTodos({ entries: [], ebt: null, pnc: { ...pnc, setup: false }, labels, clock: "01:00" })).toEqual([]);
+  });
+  it("words the PNC card for each state", () => {
+    expect(pncCard(pnc)).toEqual({ tag: "Needs a reason", tone: "bad", figure: "+$500.00", note: "Receipt above drops" });
+    expect(pncCard({ ...pnc, difference_cents: -22000, status: "explained" })).toMatchObject({ tag: "Explained", figure: "−$220.00", note: "Receipt below drops" });
+    expect(pncCard({ ...pnc, status: "open" }).tag).toBe("Open until 10 PM");
+    expect(pncCard({ ...pnc, reading: true }).tag).toBe("Reading");
+    expect(businessDayText("00:00:00", "22:00")).toBe("Business day runs midnight to midnight. A PNC day runs 10 PM to 10 PM.");
+    expect(businessDayText("05:30:00", null)).toBe("Business day runs 5:30 AM to 5:30 AM.");
+  });
+});

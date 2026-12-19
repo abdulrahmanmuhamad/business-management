@@ -1,19 +1,24 @@
 "use client";
-import { useEffect, useState, type ComponentProps } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { dailyDate, dailyModule, type DailyModule } from "../../lib/daily-context";
-import { OperationsClient } from "./operations-client";
+import { dayLabel } from "../../lib/pnc-day";
+import { businessDayText } from "../../lib/transactions-day";
+import { OperationsClient, type OperationsProps, type TxPanel } from "./operations-client";
+import { TxIcon } from "./tx-parts";
 import { PosReports } from "../pos/pos-reports";
-import { PncDays } from "./pnc-days";
+import { PncDayPage, PncDays } from "./pnc-days";
 import { EbtShifts } from "./ebt-shifts";
 import { LotteryDays } from "./lottery-days";
 import { FuelLedger } from "./fuel-ledger";
 
-type Props = { readonly operations: ComponentProps<typeof OperationsClient>; readonly initialDate: string;
+type Props = { readonly operations: Omit<OperationsProps, "dailyBusinessDate" | "pncSafe">; readonly initialDate: string;
   readonly initialModule: DailyModule; readonly restaurant: boolean;
   /** Employees only: report pages their published shifts give them. Others see every module they may view. */
   readonly reportDuties?: { readonly pos: boolean; readonly pnc: boolean } | undefined;
   readonly canApprove: boolean; readonly fuelCreate: boolean; readonly fuelShift: string | null;
-  readonly actorId:string; readonly fuelLateCorrection:boolean; readonly ebtAvailable: boolean };
+  readonly actorId:string; readonly fuelLateCorrection:boolean; readonly ebtAvailable: boolean;
+  /** One PNC day opened as a page (module=pnc&day=). */ readonly initialPncDay?: string;
+  /** Employees on a shift-only location: until when they can enter. */ readonly notice?: ReactNode };
 
 /** The date one day before or after a YYYY-MM-DD business date. */
 function shiftDate(value: string, days: number): string {
@@ -23,65 +28,72 @@ function shiftDate(value: string, days: number): string {
   return parsed.toISOString().slice(0, 10);
 }
 
-/** Says when the business day starts, so entries after midnight are not missed. */
-export function businessDayNote(cutoff: string): string {
-  const [hours = 0, minutes = 0] = cutoff.split(":").map(Number);
-  const label = new Date(Date.UTC(2000, 0, 1, hours, minutes)).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
-  return hours === 0 && minutes === 0
-    ? "The business day runs midnight to midnight. Entries made after midnight show on the next day, even during a night shift."
-    : `The business day starts at ${label}. Entries made before ${label} count for the previous day.`;
+/** Previous day, the day as a button that opens the calendar, next day. */
+function DateBar({ date, today, onDate }: { readonly date: string; readonly today: string; readonly onDate: (date: string) => void }) {
+  const id = useId(), input = useRef<HTMLInputElement>(null);
+  const word = date === today ? "Today" : date === shiftDate(today, -1) ? "Yesterday" : date === shiftDate(today, 1) ? "Tomorrow" : "";
+  return <div className="tx-date">
+    <button type="button" className="tx-square" aria-label="Previous day" onClick={() => onDate(shiftDate(date, -1))}><TxIcon name="left" /></button>
+    <div className="tx-date__day"><TxIcon name="calendar" size={17} /><span aria-hidden="true">{word === "" ? "" : `${word} · `}{dayLabel(date)}{date.slice(0, 4) === today.slice(0, 4) ? "" : `, ${date.slice(0, 4)}`}</span>
+      <label className="visually-hidden" htmlFor={id}>Business date</label>
+      <input id={id} ref={input} type="date" value={date} onClick={() => { try { input.current?.showPicker(); } catch { /* the browser opens its own */ } }} onChange={(event) => { const next = dailyDate(event.target.value, ""); if (next) onDate(next); }} /></div>
+    <button type="button" className="tx-square" aria-label="Next day" onClick={() => onDate(shiftDate(date, 1))}><TxIcon name="right" /></button>
+  </div>;
 }
 
-export function DailyWorkspace({ operations, initialDate, initialModule, restaurant, reportDuties, ebtAvailable }: Props) {
-  const [date, setDate] = useState(initialDate), [module, setModule] = useState(initialModule);
+export function DailyWorkspace({ operations, initialDate, initialModule, restaurant, reportDuties, ebtAvailable, initialPncDay = "", notice }: Props) {
+  const [date, setDate] = useState(initialDate), [module, setModule] = useState(initialModule), [pncDay, setPncDay] = useState(dailyDate(initialPncDay, ""));
+  const [panel, setPanel] = useState<TxPanel>(""), [pncTag, setPncTag] = useState<ReactNode>(null), [allowed, setAllowed] = useState(true), [pncCutoff, setPncCutoff] = useState<string | null>(null);
+  const openPanel = useCallback((next: TxPanel) => setPanel(next), []), showTag = useCallback((tag: ReactNode) => setPncTag(tag), []), access = useCallback((value: boolean) => setAllowed(value), []), learnCutoff = useCallback((value: string) => setPncCutoff(value), []);
   const [lottery, setLottery] = useState({ enabled: operations.lotteryEnabled, version: operations.lotterySettingsVersion });
   const employee = operations.isEmployee;
   // Without the report duty (or POS till at the store) the POS and PNC tabs leave the employee's page; a page opened by its own address still works.
-  const modules: { id: DailyModule; label: string }[] = [{ id: "cash", label: "Safe Drops & Payouts" },
-    ...(!employee || reportDuties?.pos !== false || initialModule === "pos" ? [{ id: "pos" as const, label: "POS reports" }] : []),
+  const modules: { id: DailyModule; label: string }[] = [{ id: "cash", label: "Transactions" },
+    ...(!employee || reportDuties?.pos !== false || initialModule === "pos" ? [{ id: "pos" as const, label: "POS" }] : []),
     ...(!restaurant ? [{ id: "fuel" as const, label: "Fuel" }] : []),
     ...(ebtAvailable && operations.ebtEnabled ? [{ id: "ebt" as const, label: "EBT" }] : []),
     // Lottery shows only where it is switched on (Operational setup → Available modules). Someone who may switch it
     // still reaches the card by its own address (module=lottery) to switch it on or off; employees never can.
     ...(operations.lotteryAvailable && (lottery.enabled || operations.canLotterySettings && module === "lottery") ? [{ id: "lottery" as const, label: "Lottery" }] : []),
-    ...(!restaurant && (!employee || reportDuties?.pnc !== false || initialModule === "pnc") ? [{ id: "pnc" as const, label: employee ? "PNC report" : "PNC" }] : [])];
+    ...(!restaurant && (!employee || reportDuties?.pnc !== false || initialModule === "pnc") ? [{ id: "pnc" as const, label: "PNC" }] : [])];
   const selected = modules.some(item => item.id === module) ? module : "cash";
-  function navigate(nextDate: string, nextModule: DailyModule) {
+  function navigate(nextDate: string, nextModule: DailyModule, nextPncDay = "") {
     const url = new URL(window.location.href);
     url.searchParams.set("date", nextDate); url.searchParams.set("module", nextModule);
-    window.history.pushState(null, "", url); setDate(nextDate); setModule(nextModule);
+    for (const name of ["day", "open", "receipt"]) url.searchParams.delete(name);
+    if (nextPncDay !== "") url.searchParams.set("day", nextPncDay);
+    window.history.pushState(null, "", url); setDate(nextDate); setModule(nextModule); setPncDay(nextPncDay); setPanel("");
   }
   useEffect(() => {
-    const back = () => { const q = new URLSearchParams(window.location.search); setDate(dailyDate(q.get("date"), initialDate)); setModule(dailyModule(q.get("module"))); };
+    const back = () => { const q = new URLSearchParams(window.location.search); setDate(dailyDate(q.get("date"), initialDate)); setModule(dailyModule(q.get("module"))); setPncDay(dailyDate(q.get("day"), "")); setPanel(""); };
     window.addEventListener("popstate", back); return () => window.removeEventListener("popstate", back);
   }, [initialDate]);
-  return <div className="module-stack">
-    <section className="module-hero"><p className="module-eyebrow">Your day, simplified</p><h1>{employee ? "Transactions" : "Daily Operations"}</h1>
-      <p>{operations.locationName}{employee ? "" : " · Each module is reviewed separately."}</p>
-      <a className="text-link" href="/my-entries">My entries and corrections</a>{employee ? null : <>{" · "}<a className="text-link" href={`/workforce?location=${operations.locationId}`}>Weekly workforce</a></>}
-    </section>
-    <div className="business-date-control">
-      <label className="form-field">Business date<input type="date" value={date} onChange={event => { const next = dailyDate(event.target.value, ""); if (next) navigate(next, selected); }} /></label>
-      <div className="business-date-control__steps">
-        <button type="button" className="module-button module-button--secondary" onClick={() => navigate(shiftDate(date, -1), selected)}>← Previous day</button>
-        <button type="button" className="module-button module-button--secondary" onClick={() => navigate(shiftDate(date, 1), selected)}>Next day →</button>
-      </div>
-      <p className="field-note">{businessDayNote(operations.businessDayCutoff)}</p>
-    </div>
-    <nav className="daily-navigation" aria-label="Daily modules" data-keeps-forms="">{modules.map(item => <a key={item.id} className="module-button module-button--secondary"
-      aria-current={selected === item.id ? "page" : undefined} href={`?location=${operations.locationId}&date=${date}&module=${item.id}`}
-      onClick={event => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); navigate(date, item.id); } }}>{item.label}</a>)}</nav>
+  const cash = selected === "cash", pncPage = selected === "pnc" && pncDay !== "" && !employee;
+  const title = cash ? employee ? "Transactions" : "Daily transactions" : pncPage ? `PNC report · ${dayLabel(pncDay)}` : employee ? "Transactions" : "Daily operations";
+  return <div className="module-stack tx-workspace">
+    <header className="tx-head">
+      <div className={`tx-head__title${pncPage ? " tx-head__title--pnc" : ""}`}><h1>{title}</h1>{pncPage ? pncTag : null}{!employee && !pncPage && <p>{businessDayText(operations.businessDayCutoff, restaurant ? null : pncCutoff)}</p>}</div>
+      {selected !== "pnc" && <DateBar date={date} today={operations.defaultBusinessDate} onDate={(next) => navigate(next, selected)} />}
+      {cash && !employee && operations.canView && allowed && <button type="button" className="module-button module-button--secondary tx-head__settings" aria-label="Names and alerts" onClick={() => setPanel("settings")}><TxIcon name="settings" size={20} /><span>Names and alerts</span></button>}
+      <nav className="tx-tabs" aria-label="Daily modules" data-keeps-forms="">{modules.map(item => <a key={item.id}
+        aria-current={selected === item.id ? "page" : undefined} href={`?location=${operations.locationId}&date=${date}&module=${item.id}`}
+        onClick={event => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); navigate(date, item.id); } }}>{item.label}</a>)}</nav>
+      {cash && notice ? <div className="tx-head__notice">{notice}</div> : null}
+      {cash && operations.canView && operations.canCreate && allowed && <div className="tx-head__actions">
+        <button type="button" className="module-button" onClick={() => setPanel("safe-drop")}><TxIcon name="plus" />Safe drop</button>
+        <button type="button" className="module-button module-button--secondary" onClick={() => setPanel("payout")}><TxIcon name="plus" />Payout</button></div>}
+    </header>
     {!employee && !operations.ebtEnabled && ebtAvailable && <p className="field-note">EBT is disabled for this location.</p>}
-    
     {!ebtAvailable && <p role="alert">EBT configuration is unavailable. Reload to retry.</p>}
     {!operations.lotteryAvailable && <p role="alert">Lottery configuration is unavailable. Reload to retry.</p>}
     {!operations.canView ? <p role="alert">Daily Operations access is unavailable. Personal history remains a separate path.</p> : <div key={`${operations.locationId}:${selected}:${selected === "pnc" ? "periods" : date}`}>
-      {selected === "cash" && <OperationsClient {...operations} pncSafe={!restaurant} dailyBusinessDate={date} />}
+      {selected === "cash" && <OperationsClient {...operations} pncSafe={!restaurant} dailyBusinessDate={date} panel={panel} onPanel={openPanel} onOpenPnc={(day) => navigate(date, "pnc", day)} onAccess={access} onCutoff={learnCutoff} />}
       {selected === "pos" && <PosReports locationId={operations.locationId} locationName={operations.locationName} date={date} />}
       {selected === "fuel" && <FuelLedger locationId={operations.locationId} businessDate={date} onDate={(next) => navigate(next, "fuel")} />}
       {selected === "ebt" && <EbtShifts locationId={operations.locationId} businessDate={date} timezone={operations.timezone} />}
       {selected === "lottery" && <LotteryDays locationId={operations.locationId} businessDate={date} timezone={operations.timezone} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} onDate={(next) => navigate(next, "lottery")} />}
-      {selected === "pnc" && <PncDays locationId={operations.locationId} timezone={operations.timezone} />}
+      {pncPage && <PncDayPage key={pncDay} locationId={operations.locationId} date={pncDay} timezone={operations.timezone} onStatus={showTag} onAll={() => navigate(date, "pnc")} />}
+      {selected === "pnc" && !pncPage && <PncDays locationId={operations.locationId} timezone={operations.timezone} />}
     </div>}
   </div>;
 }

@@ -15,7 +15,7 @@ interface Settings {
 const dollars = (minor: string | null) => minor === null ? '' : (Number(minor) / 100).toFixed(2);
 
 /** Owner, partner or manager: when to be told about a large Safe Drop or Payout, and what this location calls its Safe Drop categories. */
-export function CashSettingsCard({ locationId, locationName }: { readonly locationId: string; readonly locationName: string }) {
+export function CashSettingsCard({ locationId, locationName, panel = false }: { readonly locationId: string; readonly locationName: string; /** Inside the "Names and alerts" panel of Daily transactions. */ readonly panel?: boolean }) {
   const [settings, setSettings] = useState<Settings | null>(null), [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     try { setSettings(await apiGet<Settings>(`/api/v1/locations/${locationId}/cash-settings`)); } catch { setSettings(null); }
@@ -43,19 +43,20 @@ export function CashSettingsCard({ locationId, locationName }: { readonly locati
     } catch (error) { setMessage(error instanceof Error ? error.message : 'The settings were not saved. Refresh and try again.'); }
     finally { setBusy(false); }
   }
-  if (settings === null || !settings.can_edit) return null;
+  if (settings === null || !settings.can_edit) return panel ? <p className="field-note" role="status">{settings === null ? 'Loading names and alerts…' : 'Only owners, partners and managers can change these.'}</p> : null;
   const named = (stored: string, fallback: string) => stored === fallback ? '' : stored;
-  return <KeptForm kind="setup.cash-settings" locationId={locationId} label="Cash settings" className="module-card module-form" onSubmit={event => void save(event)} key={settings.version} aria-labelledby={`cash-settings-${locationId}`}>
-    <h2 id={`cash-settings-${locationId}`}>Cash alerts and names · {locationName}</h2>
-    <p className="field-note">Owners and managers are told when someone else records a Safe Drop or Payout above this amount. The notice never shows the amount.</p>
-    <label className="toggle-field"><input type="checkbox" name="alert_enabled" defaultChecked={settings.alert_enabled === true} /> Tell me about large Safe Drops and Payouts</label>
-    <label className="form-field">Alert when above (USD)<input name="alert_over" data-request-field="alert_over_minor_units" inputMode="decimal" defaultValue={dollars(settings.alert_over_minor_units)} /></label>
-    <p className="field-note">Category names show on the Operations page, the employee home and reports. Leave a name empty to use the standard one.</p>
-    <label className="form-field">Name for PNC Safe<input name="pnc_safe" data-request-field="pnc_safe_label" maxLength={40} placeholder={defaultCashLabels.pnc_safe} defaultValue={named(settings.labels.pnc_safe, defaultCashLabels.pnc_safe)} /></label>
-    <label className="form-field">Name for the second safe category<input name="reg_safe" data-request-field="reg_safe_label" maxLength={40} placeholder={defaultCashLabels.reg_safe} defaultValue={named(settings.labels.reg_safe, defaultCashLabels.reg_safe)} /></label>
-    <label className="form-field">Name for cash kept outside the safes<input name="liquid_cash" data-request-field="liquid_cash_label" maxLength={40} placeholder={defaultCashLabels.liquid_cash} defaultValue={named(settings.labels.liquid_cash, defaultCashLabels.liquid_cash)} /></label>
-    <button className="module-button" disabled={busy}>Save</button>
+  return <KeptForm kind="setup.cash-settings" locationId={locationId} label="Cash settings" className={panel ? 'tx-form' : 'module-card module-form'} onSubmit={event => void save(event)} key={settings.version} aria-label={`Names and alerts for ${locationName}`}>
+    {panel ? null : <h2>Names and alerts · {locationName}</h2>}
+    <p className="field-note">Owners, partners and managers only. These apply to {locationName}.</p>
+    <label className="toggle-field"><input type="checkbox" name="alert_enabled" defaultChecked={settings.alert_enabled === true} /> Tell us about large safe drops and payouts</label>
+    <div className="form-field"><label htmlFor={`cash-alert-${locationId}`}>Tell us when it is more than</label><input id={`cash-alert-${locationId}`} aria-describedby={`cash-alert-note-${locationId}`} name="alert_over" data-request-field="alert_over_minor_units" inputMode="decimal" defaultValue={dollars(settings.alert_over_minor_units)} />
+      <small id={`cash-alert-note-${locationId}`} className="tx-hint">The notice goes to owners and managers when someone else records it. It never shows the amount.</small></div>
+    <label className="form-field">Name for {defaultCashLabels.pnc_safe}<input name="pnc_safe" data-request-field="pnc_safe_label" maxLength={40} placeholder={defaultCashLabels.pnc_safe} defaultValue={named(settings.labels.pnc_safe, defaultCashLabels.pnc_safe)} /></label>
+    <label className="form-field">Name for {defaultCashLabels.reg_safe}<input name="reg_safe" data-request-field="reg_safe_label" maxLength={40} placeholder={defaultCashLabels.reg_safe} defaultValue={named(settings.labels.reg_safe, defaultCashLabels.reg_safe)} /></label>
+    <label className="form-field">Name for {defaultCashLabels.liquid_cash}<input name="liquid_cash" data-request-field="liquid_cash_label" maxLength={40} placeholder={defaultCashLabels.liquid_cash} defaultValue={named(settings.labels.liquid_cash, defaultCashLabels.liquid_cash)} /></label>
+    <p className="field-note">Leave a name empty to use the standard one.</p>
     {message !== '' && <p role="status">{message}</p>}
     <LastChanged locationId={locationId} box="cash_settings" />
+    <div className={panel ? 'tx-foot' : undefined}><button className="module-button" disabled={busy}>Save</button></div>
   </KeptForm>;
 }

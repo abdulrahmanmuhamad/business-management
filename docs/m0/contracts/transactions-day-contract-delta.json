@@ -1,0 +1,20 @@
+{
+  "parent_blob": "876f2ae68eac34df5dbeaa9b407d2bedd99755f6:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "8b746d9a3b09a6c6af672248932a9e446637b9936fb2753b070d2b31c0f77c8b",
+  "new_operations": {
+    "get /locations/{locationId}/transactions-day": "d418f43b40af1fe581ffec2d3492245c99c3cd820bb0c7350c9a7e1941a6db8a"
+  },
+  "changed_operations": {},
+  "new_schemas": {
+    "CodeTransactionsDay": "7df4b631902fbe0e69e2e8f9246676248413bbc8eabe06a5e76da173aca6a124",
+    "CodeTransactionsDayEntry": "4119c973d9b977114bf89f3c245486f120af61b8cfdb09c9b822d27e887e4972",
+    "CodeTransactionsDayPnc": "8c2a5550fb0c2ac830ecddbefa4420cbe535a1da142ee261b6790af9d23d0798"
+  },
+  "changed_schemas": {},
+  "definitions": {
+    "parent_blob": "876f2ae68eac34df5dbeaa9b407d2bedd99755f6:docs/m0/contracts/schemas.json",
+    "before": "f49e401352f123df617d289c6eab06fcbf3e7dd6b29a16acba8f8a6fe6ca7112",
+    "after": "f49e401352f123df617d289c6eab06fcbf3e7dd6b29a16acba8f8a6fe6ca7112",
+    "changed": []
+  }
+}

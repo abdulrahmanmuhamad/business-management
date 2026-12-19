@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { actorContext, createHttpTenant, runtimePool } from './bm013-http-helpers';
+import { openSafeDrop } from './transactions-helpers';
 import { saveCashStart } from '../../packages/database/dist/index.js';
 
 // FX-02 / UX-07: a refused save names the person's own fields. The form marks them, moves focus to the first, keeps
@@ -13,9 +14,9 @@ test('a refused Safe Drop marks the named field, focuses it and keeps what was t
   const [a = ''] = target.locations;
   try {
     const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
-    await page.goto(`/operations?location=${a}&date=2026-12-03&module=cash`);
+    await page.goto(`/operations?location=${a}&date=2026-12-03&module=cash`); await openSafeDrop(page);
     await expect(page.getByText('Loading operations records...')).toHaveCount(0);
-    const amount = safeDrop(page).getByLabel('Amount', { exact: true }), notes = safeDrop(page).getByLabel('Notes');
+    const amount = safeDrop(page).getByLabel('Amount', { exact: true }), notes = safeDrop(page).getByLabel('Note', { exact: true });
     await amount.fill('45.10');
     // The form does not cap notes; the server does (4000). This is a refusal the form cannot catch first.
     await notes.fill('n'.repeat(4001));
@@ -51,13 +52,13 @@ test('a server mark never blocks trying again without editing', async ({ browser
   const [a = ''] = target.locations;
   try {
     const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
-    await page.goto(`/operations?location=${a}&date=2026-12-03&module=cash`);
+    await page.goto(`/operations?location=${a}&date=2026-12-03&module=cash`); await openSafeDrop(page);
     await safeDrop(page).getByLabel('Amount', { exact: true }).fill('45.10');
-    await safeDrop(page).getByLabel('Notes').fill('n'.repeat(4001));
+    await safeDrop(page).getByLabel('Note', { exact: true }).fill('n'.repeat(4001));
     let posts = 0;
     page.on('request', (request) => { if (request.url().endsWith('/safe-drops') && request.method() === 'POST') posts += 1; });
     await safeDrop(page).getByRole('button', { name: 'Save Safe Drop' }).click();
-    await expect(safeDrop(page).getByLabel('Notes')).toHaveAttribute('aria-invalid', 'true');
+    await expect(safeDrop(page).getByLabel('Note', { exact: true })).toHaveAttribute('aria-invalid', 'true');
     // Pressing Save again sends again (the server decides again); the browser does not swallow the attempt.
     await safeDrop(page).getByRole('button', { name: 'Save Safe Drop' }).click();
     await expect.poll(() => posts).toBe(2);

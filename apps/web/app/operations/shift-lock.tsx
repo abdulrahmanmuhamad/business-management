@@ -61,5 +61,6 @@ export function ShiftWindowNotice({ status, timezone }: { readonly status: MyShi
   const closes = status.current_shift?.closes_at ?? null;
   useCountdown(closes);
   if (closes === null) return null;
-  return <p className="shift-window-notice" role="status">Shift entry is open until {time(closes, timezone)}.</p>;
+  const until = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hour: 'numeric', minute: '2-digit' }).format(new Date(closes));
+  return <p className="tx-note tx-note--quiet" role="status">Your entries are open until <strong>{until}</strong>, {status.grace_minutes === 0 ? 'when your shift ends' : `${status.grace_minutes} minutes after your shift ends`}.</p>;
 }

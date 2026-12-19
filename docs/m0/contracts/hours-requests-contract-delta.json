@@ -1,0 +1,13 @@
+{
+  "parent_blob": "5d2ac477e938c55469ab49f68cfe7dac4fba16b1:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "b50a487ad96cc2878bbfc08fc728a2d354ca6981bff2cc454ab96bc93cfcad78",
+  "new_operations": {
+    "get /hours/requests": "a7acade192a48bdc9b602069f84795c9ad869efb0ec5a510c208567d03344d44"
+  },
+  "changed_operations": {},
+  "new_schemas": {
+    "CodeHoursRequestItem": "f54b08283f2fca34be1ebf3e3c15ca493fe435af46d0612c6438059da7ac7a6a",
+    "CodeHoursRequests": "ee3dc25727614a40c9659bf80f6e71bc3cb941d76b24596e1c78519539a25c58"
+  },
+  "changed_schemas": {}
+}

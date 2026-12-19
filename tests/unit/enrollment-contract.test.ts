@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("b50a487ad96cc2878bbfc08fc728a2d354ca6981bff2cc454ab96bc93cfcad78");
+      .toBe("8485d82101d859c3d6d5c49e8e476676ab6520d82a858b2dc2f02b51a27f4c71");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -243,6 +243,33 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(createHash('sha256').update(fillParentBytes).digest('hex')).toBe('7d619961dd8fd5a03e028e3bb0aba09de50628754d7c2c7ffbb66c7097d71d2e');
     expect(fillDelta.parent_file_sha256).toBe('7d619961dd8fd5a03e028e3bb0aba09de50628754d7c2c7ffbb66c7097d71d2e');
     const fillParent=JSON.parse(fillParentBytes.toString('utf8')) as CommercialDocument;
+    // Hours › Requests (owner, 18 Dec 2026; migration 273) layers on split shifts: one read with two schemas.
+    const requestsDeltaBytes=readFileSync('docs/m0/contracts/hours-requests-contract-delta.json');
+    expect(createHash('sha256').update(requestsDeltaBytes).digest('hex')).toBe('666b996c4e2dd5c104ba08ad5586cb18b07decee879570f3a1972185a8e71e61');
+    const requestsDelta=JSON.parse(requestsDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;
+      changed_operations:Record<string,{before:string;after:string}>;new_schemas:Record<string,string>;changed_schemas:Record<string,{before:string;after:string}>};
+    const requestsParentBytes=execFileSync('git',['show',requestsDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(requestsParentBytes).digest('hex')).toBe('b50a487ad96cc2878bbfc08fc728a2d354ca6981bff2cc454ab96bc93cfcad78');
+    expect(requestsDelta.parent_file_sha256).toBe('b50a487ad96cc2878bbfc08fc728a2d354ca6981bff2cc454ab96bc93cfcad78');
+    const requestsParent=JSON.parse(requestsParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreHoursRequestsBaseline(current:CommercialDocument):void{
+      expect(Object.keys(requestsDelta.new_operations).sort()).toEqual(["get /hours/requests"]);
+      for(const[key,hash]of Object.entries(requestsDelta.new_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(requestsParent.paths[path]?.[method],key).toBeUndefined();
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing requests operation');
+        expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(item,method);
+        if(Object.keys(item).length===0)Reflect.deleteProperty(current.paths,path);
+      }
+      expect(requestsDelta.changed_operations).toEqual({});
+      expect(Object.keys(requestsDelta.new_schemas).sort()).toEqual(["CodeHoursRequestItem","CodeHoursRequests"]);
+      for(const[name,hash]of Object.entries(requestsDelta.new_schemas)){
+        expect(requestsParent.components.schemas[name],name).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(requestsDelta.changed_schemas).toEqual({});
+      expect(current).toEqual(requestsParent);
+    }
     // Split a shift (owner, 18 Dec 2026; migration 271) layers on pay for dates: two operations (split and undo), four
     // schemas, and a calendar spot's published shift answering its split.
     const splitDeltaBytes=readFileSync('docs/m0/contracts/shift-split-contract-delta.json');
@@ -389,6 +416,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restoreHoursRequestsBaseline(current);
       restoreSplitBaseline(current);
       restorePayDatesBaseline(current);
       restoreTankFillBaseline(current);

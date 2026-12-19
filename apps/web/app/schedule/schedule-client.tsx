@@ -1,6 +1,5 @@
 "use client";
 import { KeptForm } from "../form-session";
-import { OutlineIcon } from '@bm/ui';
 import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -19,8 +18,9 @@ import {
   type ApiRecord, type ApiState, type PageResult
 } from "../module-client-utils";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
-import { TeamCalendar } from './team-calendar';
-import { OutsideCalendarShifts } from "./outside-calendar";
+import { CoverageTab } from './coverage-tab';
+import { SetupTab } from './setup-tab';
+import './schedule.css';
 import { ShiftCalendar } from './shift-calendar';
 import { localDate } from '../../lib/employee-presentation';
 import { authorityLost } from '../use-authorized-read';
@@ -30,6 +30,8 @@ import {
 
 interface ScheduleClientProps {
   readonly initialDate?: string;
+  /** Owner, 18 Dec 2026: which tab a manager's Schedule opens on. */
+  readonly initialTab?: 'calendar' | 'coverage' | 'setup';
   readonly managerPresentation?: boolean;
   /** Owner or partner (not support): sees and removes shifts outside the calendar. */
   readonly canCleanSchedule?: boolean;
@@ -138,13 +140,22 @@ function Notice({ state }: { readonly state: ApiState }) {
 }
 
 export function ScheduleClient({
-  initialDate = "", managerPresentation = false, showLegacyBuilder = false, canCleanSchedule = false,
+  initialDate = "", initialTab = "calendar", managerPresentation = false, showLegacyBuilder = false, canCleanSchedule = false,
   locationId, locationName, timezone, canViewLocation, canBuildSchedule, canPublishSchedule,
   canOverrideAssignment, canGrantCoverage, canViewCoverage, canRevokeCoverage
 }: ScheduleClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [denied, setDenied] = useState(false);
-  const [panel, setPanel] = useState<'calendar' | 'coverage' | 'change'>('calendar');
+  const [panel, setPanel] = useState<'calendar' | 'coverage' | 'setup' | 'change'>(initialTab);
+  // Owner, 18 Dec 2026: Calendar, Coverage and Setup tabs; the tab is kept in the address so a refresh stays on it.
+  function openTab(next: 'calendar' | 'coverage' | 'setup' | 'change') {
+    setPanel(next);
+    if (next !== 'change' && typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (next === 'calendar') url.searchParams.delete('tab'); else url.searchParams.set('tab', next);
+      window.history.replaceState(window.history.state, '', url);
+    }
+  }
   const [detailUnavailable, setDetailUnavailable] = useState(false);
   const loadEpoch = useRef(0);
   const [calendarKey, setCalendarKey] = useState(0);
@@ -680,7 +691,7 @@ export function ScheduleClient({
       await load();
       setOverrideTarget(null);
       setOverrideReviewed(false);
-      setPanel('calendar');
+      openTab('calendar');
       setStatus({ tone: "success", message: "This shift was changed by someone else, so the schedule was reloaded." });
     } catch (error) {
       if (authorityLost(error)) { setDenied(true); loadEpoch.current++; }
@@ -780,41 +791,78 @@ export function ScheduleClient({
 
   if (denied) return <section className="module-card"><h1>Team schedule</h1><p role="alert">Schedule access denied or revoked. Protected assignments and actions have been cleared.</p><a href={`/schedule?location=${locationId}`}>Reload current schedule access</a></section>;
   if (managerPresentation && !canViewLocation) return <section className="module-card"><h1>Team schedule</h1><p>Team schedule view is not authorized at this location.</p><a className="text-link" href="/workspace?view=schedule">Open my personal schedule →</a></section>;
-  const coverageScreen = managerPresentation && panel === 'coverage';
   const changeScreen = managerPresentation && panel === 'change';
-  const subScreen = coverageScreen || changeScreen;
+  /** The older list blocks stay for employees, and for managers who open the legacy builder (?builder=legacy). */
+  const legacyBlocks = !managerPresentation || (showLegacyBuilder && panel === 'calendar');
   return (
-    <div className="module-stack">
-      <section className="module-hero" aria-labelledby="schedule-heading">
-        <p className="module-eyebrow">{managerPresentation ? 'People & their work' : locationName}</p>
-        <h1 id="schedule-heading">{changeScreen ? 'Change one shift' : 'Schedule'}</h1>
-        {changeScreen ? <p suppressHydrationWarning>{new Intl.DateTimeFormat('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: timezone }).format(new Date())} · {locationName}</p>
-          : <p>{locationName} · Published shifts open each person’s access for their shift. They don’t record who was physically there.</p>}
-      </section>
-      {subScreen ? <p><button type="button" className="module-button module-button--quiet" onClick={() => { setPanel('calendar'); setOverrideTarget(null); setOverrideRecoveryDate(null); setOverrideReviewed(false); }}>← Back to the shift calendar</button></p> : null}
+    <div className={managerPresentation ? "module-stack sched-page" : "module-stack"}>
+      {managerPresentation ? <header className="sched-head">
+        <div><h1 id="schedule-heading">{changeScreen ? 'Change one shift' : 'Schedule'}</h1>
+          {changeScreen ? <p suppressHydrationWarning>{new Intl.DateTimeFormat('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: timezone }).format(new Date())} · {locationName}</p>
+            : <p>{locationName} · {timezone.replace(/_/gu, ' ')} · a published shift opens the person&apos;s access for that time</p>}</div>
+        {!changeScreen ? <nav className="sched-tabs" aria-label="Schedule sections">
+          {([['calendar', 'Calendar'], ['coverage', 'Coverage'], ['setup', 'Setup']] as const).map(([id, name]) => <a key={id} href={`/schedule?location=${locationId}${id === 'calendar' ? '' : `&tab=${id}`}`}
+            aria-current={panel === id ? 'page' : undefined} onClick={(event) => { event.preventDefault(); openTab(id); }}>{name}</a>)}
+        </nav> : null}
+      </header> : <section className="module-hero" aria-labelledby="schedule-heading">
+        <p className="module-eyebrow">{locationName}</p>
+        <h1 id="schedule-heading">Schedule</h1>
+        <p>{locationName} · Published shifts open each person’s access for their shift. They don’t record who was physically there.</p>
+      </section>}
+      {changeScreen ? <p><button type="button" className="module-button module-button--quiet" onClick={() => { openTab('calendar'); setOverrideTarget(null); setOverrideRecoveryDate(null); setOverrideReviewed(false); }}>← Back to the shift calendar</button></p> : null}
       <Notice state={status} />
-      {managerPresentation && canViewLocation && !subScreen && <ShiftCalendar key={calendarKey} locationId={locationId} timezone={timezone} initialDate={initialDate || localDate(new Date(), timezone)} locationName={locationName}
+      {managerPresentation && canViewLocation && panel === 'calendar' && <ShiftCalendar key={calendarKey} locationId={locationId} timezone={timezone} initialDate={initialDate || localDate(new Date(), timezone)} locationName={locationName}
         {...(canGrantCoverage ? { onCoverShift: (interval: { readonly start: string; readonly end: string }) => {
-          setCoverageStart(interval.start); setCoverageEnd(interval.end); setCoverageReviewed(false); setPanel('coverage');
+          setCoverageStart(interval.start); setCoverageEnd(interval.end); setCoverageReviewed(false); openTab('coverage');
+        } } : {})}
+        {...(canOverrideAssignment && !detailUnavailable ? { onChangeShift: (assignmentId: string) => {
+          const item = assignments.find((entry) => String(entry.id) === assignmentId);
+          openTab('change'); if (item) beginOverride(item);
         } } : {})} />}
-      {managerPresentation && canCleanSchedule && canViewLocation && !subScreen && <OutsideCalendarShifts locationId={locationId} onChanged={async () => { await load(); setCalendarKey(value => value + 1); }} />}
-      {managerPresentation && canViewLocation && !subScreen && <TeamCalendar initialDate={initialDate} assignments={assignments} employees={employees} timezone={timezone} locationName={locationName} locationId={locationId} canRemove={canPublishSchedule} onRemoved={async () => { await load(); setCalendarKey(value => value + 1); }} />}
+      {managerPresentation && canViewLocation && panel === 'coverage' ? <CoverageTab locationId={locationId} timezone={timezone}
+        coverage={coverage} filter={coverageFilter} onFilter={setCoverageFilter} canRevoke={canRevokeCoverage} onRevoke={(item) => { setRevokeTarget(item); setRevokeReason(''); }}
+        employeeLabel={(item) => employeeDisplayLabel(item)} display={(value) => displayInTimezone(value, timezone)} onChanged={async () => { await load(); setCalendarKey(value => value + 1); }}
+        revoke={revokeTarget === null ? null : <section className="sched-card" aria-label="Confirm coverage revocation">
+          <h2>Remove extra help</h2>
+          <p className="sched-muted">This removes only this person&apos;s extra time. Their own shifts stay.</p>
+          <label className="sched-field"><span>Reason</span><textarea value={revokeReason} maxLength={4000} onChange={(event) => setRevokeReason(event.target.value)} required /></label>
+          <div className="sched-wrap"><button className="sched-button" type="button" disabled={busy || revokeReason.trim() === ""} onClick={() => void revokeCoverage()}>Confirm Revocation</button>
+            <button className="sched-button sched-button--secondary" type="button" disabled={busy} onClick={() => setRevokeTarget(null)}>Cancel</button></div>
+        </section>}
+        form={canGrantCoverage ? <aside className="sched-card" id="temporary-coverage" aria-label="Grant temporary coverage">
+          <h2>Add extra help</h2>
+          <p className="sched-muted">One more person for a set time. Nobody on the schedule is replaced; to take over part of someone&apos;s shift, use Split.</p>
+          <DiscoveryControls controller={employeeDiscovery} label="Search authorized employees" />
+          <label className="sched-field"><span>Who</span><select value={coverageEmployee} onChange={(event) => { setCoverageEmployee(event.target.value); setCoverageReviewed(false); }}>
+            <option value="">Choose someone…</option>
+            {employees.map((item) => <option key={String(item.membership_id)} value={String(item.membership_id)}>{employeeDisplayLabel(item)}</option>)}
+          </select></label>
+          <div className="sched-two">
+            <label className="sched-field"><span>Starts</span><input type="datetime-local" value={coverageStart} onChange={(event) => { setCoverageStart(event.target.value); setCoverageReviewed(false); }} required /></label>
+            <label className="sched-field"><span>Ends</span><input type="datetime-local" value={coverageEnd} onChange={(event) => { setCoverageEnd(event.target.value); setCoverageReviewed(false); }} required /></label>
+          </div>
+          <label className="sched-field"><span>What they can do</span><select value={coveragePreset} onChange={(event) => { setCoveragePreset(event.target.value); setCoverageReviewed(false); }}>
+            {Object.entries(coveragePresets).map(([value, preset]) => <option key={value} value={value}>{preset.label}</option>)}
+          </select></label>
+          <label className="sched-field"><span>Why</span><textarea value={coveragePurpose} maxLength={4000} onChange={(event) => { setCoveragePurpose(event.target.value); setCoverageReviewed(false); }} required /></label>
+          {coverageReviewed ? <div className="sched-callout" aria-label="Temporary coverage confirmation">
+            <strong>Check before saving</strong><br />{employeeDisplayLabel(employees.find((item) => String(item.membership_id) === coverageEmployee) ?? {})} · {locationName} · {coverageStart.replace("T", " ")} – {coverageEnd.replace("T", " ")} · {coveragePresets[coveragePreset as keyof typeof coveragePresets]?.label}
+          </div> : null}
+          {coverageReviewed
+            ? <button className="sched-button" type="button" disabled={busy} onClick={() => void saveCoverage()}>Add extra help</button>
+            : <button className="sched-button sched-button--secondary" type="button" disabled={busy || coverageEmployee === "" || coverageStart === "" || coverageEnd === "" || coveragePurpose.trim() === ""} onClick={() => {
+              try { localInterval(coverageStart, coverageEnd); setCoverageReviewed(true); setStatus(idleState); }
+              catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Coverage interval is invalid." }); }
+            }}>Check before saving</button>}
+        </aside> : null} /> : null}
+      {managerPresentation && canViewLocation && panel === 'setup' ? <SetupTab locationId={locationId} canClean={canCleanSchedule} timezone={timezone}
+        initialDate={initialDate || localDate(new Date(), timezone)} onChanged={async () => { await load(); setCalendarKey(value => value + 1); }} /> : null}
       {!canBuildSchedule && !canOverrideAssignment && !canGrantCoverage
         ? <p className="module-message module-message--idle">Schedule management permission is not active. Your published shifts and temporary coverage remain available below.</p>
         : null}
 
-      {managerPresentation && canViewLocation && !subScreen && (canOverrideAssignment || canGrantCoverage) ? <section className="module-card schedule-note" aria-label="About drafts">
-        <span className="schedule-note__icon" aria-hidden="true"><OutlineIcon name="setup" /></span>
-        <div><h2>Drafts don’t change employee access</h2><p>Publishing applies the schedule and keeps existing assignment references intact. Conflicts need an explicit review. For a shift that has already started, use Change a shift or Temporary coverage.</p>
-          <div className="button-cluster">
-            {canOverrideAssignment ? <button type="button" className="module-button module-button--secondary" disabled={detailUnavailable} onClick={() => setPanel('change')}>Change a shift</button> : null}
-            {canGrantCoverage ? <button type="button" className="module-button module-button--secondary" onClick={() => setPanel('coverage')}>Temporary coverage</button> : null}
-          </div></div>
-      </section> : null}
-
-      {detailUnavailable && <p className="module-message" role="status">Published assignments remain readable. Builder details are unavailable for this older publication, so replacement and shift editing are disabled. Separately authorized temporary coverage remains available.</p>}
-      {canBuildSchedule && !showLegacyBuilder && managerPresentation ? <p className="field-note">Shifts are planned on the calendar above.</p> : null}
-      {canBuildSchedule && showLegacyBuilder ? <div className="module-grid module-grid--two">
+      {detailUnavailable && (!managerPresentation || showLegacyBuilder) && <p className="module-message" role="status">Published assignments remain readable. Builder details are unavailable for this older publication, so replacement and shift editing are disabled. Separately authorized temporary coverage remains available.</p>}
+      {canBuildSchedule && showLegacyBuilder && panel !== 'change' ? <div className="module-grid module-grid--two">
         <KeptForm kind="schedule.template" locationId={locationId} label="Shift template" className="module-card module-form" onSubmit={(event) => void createTemplate(event)}>
           <h2>Shift Template</h2>
           <Field label="Name"><input name="name" placeholder="Opening" required /></Field>
@@ -934,7 +982,7 @@ export function ScheduleClient({
         </section> : null}
         <div className="form-actions">
           <button className="module-button" type="button" disabled={busy || overrideTarget === null || overrideEmployee === "" || overrideNote.trim() === ""} onClick={() => setOverrideReviewed(true)}>Review shift change</button>
-          <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => { setPanel('calendar'); setOverrideTarget(null); setOverrideRecoveryDate(null); setOverrideReviewed(false); }}>Cancel</button>
+          <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => { openTab('calendar'); setOverrideTarget(null); setOverrideRecoveryDate(null); setOverrideReviewed(false); }}>Cancel</button>
           {overrideTarget !== null ? <button className="module-button module-button--quiet" type="button" disabled={busy} onClick={() => void refreshOverrideBaseline()}>Refresh current schedule</button> : null}
           <small className="field-note">The shift’s times stay as published; only the person changes.</small>
         </div>
@@ -975,7 +1023,7 @@ export function ScheduleClient({
         <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setOverrideRecoveryDate(null)}>Cancel Recovery</button>
       </section> : null}
 
-      {canGrantCoverage && (!managerPresentation || coverageScreen) ? <section id="temporary-coverage" className="module-card module-form" aria-label="Grant temporary coverage">
+      {canGrantCoverage && !managerPresentation ? <section id="temporary-coverage" className="module-card module-form" aria-label="Grant temporary coverage">
         <h2>Temporary Coverage</h2>
         <p className="field-note">Coverage is one separate, time-bounded authority record. Overlapping grants do not combine into broader permission, and responsibilities remain descriptive.</p>
         <DiscoveryControls controller={employeeDiscovery} label="Search authorized employees" />
@@ -1019,12 +1067,12 @@ export function ScheduleClient({
       </section> : null}
 
       <div className="module-grid module-grid--two">
-        {!managerPresentation && <section className="record-panel">
+        {legacyBlocks && <section className="record-panel">
           <h3>Own Schedule</h3>
           {personal.filter((item) => item.state === "published").length === 0 ? <p className="empty-inline">No effective published assignments.</p> : personal.filter((item) => item.state === "published").map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.location_label ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))}</small></span><span>published</span></div>)}
           {personal.some((item) => item.state !== "published") ? <p className="field-note">Superseded and revoked shifts remain in the authorized history API but are not shown as upcoming effective work.</p> : null}
         </section>}
-        {!subScreen && <section id="location-assignments" className="record-panel">
+        {legacyBlocks && <section id="location-assignments" className="record-panel">
           <h3>Location Assignments</h3>
           {assignments.length === 0 ? <p className="empty-inline">No published assignments.</p> : assignments.map((item) => {
             const eligibleRecoveryTarget = overrideRecoveryDate === null || String(item.local_date ?? "") === overrideRecoveryDate;
@@ -1034,17 +1082,17 @@ export function ScheduleClient({
       </div>
 
       <div className="module-grid module-grid--two">
-        {!managerPresentation && <section className="record-panel">
+        {legacyBlocks && <section className="record-panel">
           <h3>My Temporary Coverage</h3>
           {personalCoverage.length === 0 ? <p className="empty-inline">No temporary coverage records.</p> : personalCoverage.map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.location_label ?? "Coverage")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))} · {Array.isArray(item.actions) ? item.actions.join(", ") : ""}</small></span><span>{String(item.status ?? "")}</span></div>)}
         </section>}
-        {canViewCoverage && (!managerPresentation || coverageScreen) ? <section className="record-panel">
+        {canViewCoverage && legacyBlocks ? <section className="record-panel">
           <div className="section-heading-row"><div><h3>Coverage Management</h3></div><label className="form-field"><span>Status</span><select value={coverageFilter} onChange={(event) => setCoverageFilter(event.target.value)}><option value="all">All</option><option value="scheduled">Scheduled</option><option value="active">Active</option><option value="expired">Expired</option><option value="revoked">Revoked</option></select></label></div>
           {coverage.length === 0 ? <p className="empty-inline">No coverage grants match this filter.</p> : coverage.map((item) => <div className="record-row" key={String(item.id)}><span><strong>{String(item.employee_label ?? "Employee")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))} · {Array.isArray(item.actions) ? item.actions.join(", ") : ""} · {Array.isArray(item.fields) ? item.fields.join(", ") : ""}</small></span>{canRevokeCoverage && item.can_revoke === true ? <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => { setRevokeTarget(item); setRevokeReason(""); }}>Revoke</button> : <span>{String(item.status ?? "")}</span>}</div>)}
         </section> : null}
       </div>
 
-      {revokeTarget !== null && (!managerPresentation || coverageScreen) ? <section className="module-card module-form" aria-label="Confirm coverage revocation">
+      {revokeTarget !== null && !managerPresentation ? <section className="module-card module-form" aria-label="Confirm coverage revocation">
         <h2>Revoke Temporary Coverage</h2>
         <p>This revokes only this grant. Another assignment or grant may still provide authority.</p>
         <Field label="Reason"><textarea value={revokeReason} maxLength={4000} onChange={(event) => setRevokeReason(event.target.value)} required /></Field>

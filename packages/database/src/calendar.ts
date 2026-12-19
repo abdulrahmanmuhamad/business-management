@@ -101,6 +101,34 @@ export interface CalendarSpotPublished {
   readonly overlap_approved: boolean;
   /** The person's name, also when this work record has ended. */
   readonly person?: string | null;
+  /** The published shift's version, for Split and Remove (migration 271). */
+  readonly version?: number;
+  /** Set when the shift is split between two people (migration 271). */
+  readonly split?: ShiftSplit | null;
+}
+
+/** Migration 271: one part of a split shift. */
+export interface ShiftSplitPart {
+  readonly assignment_id: string;
+  readonly part: number;
+  readonly role: "main" | "cover";
+  readonly employee_location_assignment_id: string;
+  readonly person: string | null;
+  /** "YYYY-MM-DDTHH:MM", location time. */
+  readonly local_start: string;
+  readonly local_end: string;
+  readonly state: string;
+}
+
+/** A shift split between the main person and someone who covers its start, middle or end. */
+export interface ShiftSplit {
+  readonly split_id: string;
+  readonly version: number;
+  readonly kind: "start" | "middle" | "end";
+  readonly reason: string;
+  readonly cover_start: string;
+  readonly cover_end: string;
+  readonly parts: readonly ShiftSplitPart[];
 }
 
 export interface CalendarSpotDraft {
@@ -128,6 +156,8 @@ export interface CalendarUnmanagedAssignment {
   readonly local_start: string;
   readonly local_end: string;
   readonly person?: string | null;
+  /** Published version, for removing the shift. */
+  readonly version?: number;
 }
 
 export interface CalendarListDay {
@@ -304,4 +334,28 @@ export async function runCalendarAutocopy(pool: DatabasePool, asOf?: string): Pr
     const row = (await client.query<{ result: number }>("SELECT bm.calendar_autocopy($1::timestamptz) AS result", [asOf ?? null])).rows[0];
     return row?.result ?? 0;
   });
+}
+
+export interface SplitShiftResult { readonly status: "split"; readonly split: ShiftSplit }
+export interface UndoShiftSplitResult { readonly status: "undone"; readonly split_id: string; readonly assignment_id: string }
+
+/**
+ * Migration 271: someone covers the start, middle or end of a published shift that has not started. Cover times are
+ * location time ("YYYY-MM-DDTHH:MM"); the parts always add up to the original shift.
+ */
+export function splitShift(pool: DatabasePool, input: {
+  sessionId: string; locationId: string; assignmentId: string; expectedVersion: number; coverEmployeeLocationId: string;
+  coverStart: string; coverEnd: string; reason: string; idempotencyKey: string;
+}) {
+  return call<SplitShiftResult>(pool, "SELECT bm.split_shift($1,$2,$3,$4,$5,$6::timestamp,$7::timestamp,$8,$9) AS result",
+    [input.sessionId, input.locationId, input.assignmentId, input.expectedVersion, input.coverEmployeeLocationId,
+      input.coverStart, input.coverEnd, input.reason, input.idempotencyKey]);
+}
+
+/** Puts a split shift back as one shift for the main person while no part has started or has anything recorded. */
+export function undoShiftSplit(pool: DatabasePool, input: {
+  sessionId: string; locationId: string; splitId: string; expectedVersion: number; idempotencyKey: string;
+}) {
+  return call<UndoShiftSplitResult>(pool, "SELECT bm.undo_shift_split($1,$2,$3,$4,$5) AS result",
+    [input.sessionId, input.locationId, input.splitId, input.expectedVersion, input.idempotencyKey]);
 }

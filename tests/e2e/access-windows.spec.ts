@@ -371,22 +371,23 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
     await expect(ownerPage.getByRole("heading", { name: "Location Assignments", exact: true })).toBeVisible();
     await expect(ownerPage.getByRole("heading", { name: "Schedule Draft", exact: true })).toHaveCount(0);
     await expect(ownerPage.getByRole('heading', { name: 'Shift Template', exact: true })).toBeVisible();
-    await ownerPage.getByRole("button", { name: "Temporary coverage", exact: true }).click();
-    const coverageForm = ownerPage.getByRole("region", { name: "Grant temporary coverage" });
-    await expect(coverageForm.getByRole("heading", { name: "Temporary Coverage" })).toBeVisible();
-    await coverageForm.getByRole("combobox", { name: "Employee", exact: true })
+    // Owner, 18 Dec 2026: extra help (temporary coverage) is added on the schedule's Coverage tab.
+    await ownerPage.getByRole("navigation", { name: "Schedule sections" }).getByRole("link", { name: "Coverage" }).click();
+    const coverageForm = ownerPage.getByRole("complementary", { name: "Grant temporary coverage" });
+    await expect(coverageForm.getByRole("heading", { name: "Add extra help" })).toBeVisible();
+    await coverageForm.getByRole("combobox", { name: "Who", exact: true })
       .selectOption({ label: "Synthetic BM-010 browser employee" });
     const uiCoverageStart = new Date(Date.now() - 2 * 60_000).toISOString().slice(0, 16);
     const uiCoverageEnd = new Date(Date.now() + 45 * 60_000).toISOString().slice(0, 16);
-    await coverageForm.getByLabel(/Local start/u).fill(uiCoverageStart);
-    await coverageForm.getByLabel(/Local end/u).fill(uiCoverageEnd);
-    await coverageForm.getByLabel("Purpose").fill("Rendered desktop-to-mobile coverage journey");
-    await coverageForm.getByRole("button", { name: "Review Coverage" }).click();
-    await expect(ownerPage.getByRole("heading", { name: "Confirm Temporary Coverage" })).toBeVisible();
-    await ownerPage.getByRole("button", { name: "Confirm Coverage Grant" }).click();
+    await coverageForm.getByLabel("Starts", { exact: true }).fill(uiCoverageStart);
+    await coverageForm.getByLabel("Ends", { exact: true }).fill(uiCoverageEnd);
+    await coverageForm.getByLabel("Why").fill("Rendered desktop-to-mobile coverage journey");
+    await coverageForm.getByRole("button", { name: "Check before saving" }).click();
+    await expect(coverageForm.getByLabel("Temporary coverage confirmation")).toContainText("Synthetic BM-010 browser employee");
+    await coverageForm.getByRole("button", { name: "Add extra help" }).click();
     await expect(ownerPage.getByText("Temporary coverage was granted and persisted.")).toBeVisible();
-    const activeCoverageRow = ownerPage.getByRole("button", { name: "Revoke" }).locator("..");
-    await expect(activeCoverageRow.getByText("Synthetic BM-010 browser employee")).toBeVisible();
+    const activeCoverageRow = ownerPage.getByRole("region", { name: "Coverage" }).getByRole("row").filter({ hasText: "Synthetic BM-010 browser employee" }).filter({ has: ownerPage.getByRole("button", { name: "Revoke" }) });
+    await expect(activeCoverageRow).toHaveCount(1);
 
     await employeePage.setViewportSize({ width: 390, height: 844 });
     await employeePage.goto(`/schedule?location=${locationId}`);

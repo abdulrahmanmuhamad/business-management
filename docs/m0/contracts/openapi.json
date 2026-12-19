@@ -99445,6 +99445,587 @@
           }
         }
       }
+    },
+    "/locations/{locationId}/shift-split": {
+      "post": {
+        "operationId": "postLocationsLocationIdShiftSplit",
+        "summary": "POST splits one published shift between its person and someone who covers the start, middle or end: { assignment_id, expected_version, cover_employee_location_id, cover_start, cover_end, reason } (location time).",
+        "description": "POST splits one published shift between its person and someone who covers the start, middle or end: { assignment_id, expected_version, cover_employee_location_id, cover_start, cover_end, reason } (location time).\n\nNeeds a signed-in session. The request must come from the app's own origin. Counts toward the business change rate limit.\n\nServed by `apps/web/app/api/v1/locations/[locationId]/shift-split/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/locations/[locationId]/shift-split/route.ts",
+        "x-bm-authority": [
+          "rate-limit",
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Unique per signed-in person and change; a repeat with the same key and body gets the first answer."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "assignment_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "cover_employee_location_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "cover_end": {
+                    "type": "string"
+                  },
+                  "cover_start": {
+                    "type": "string"
+                  },
+                  "expected_version": {
+                    "type": "number"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "assignment_id",
+                  "cover_employee_location_id",
+                  "cover_end",
+                  "cover_start",
+                  "expected_version",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSplitShiftResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "MONTH_CLOSED"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/locations/{locationId}/shift-split-undo": {
+      "post": {
+        "operationId": "postLocationsLocationIdShiftSplitUndo",
+        "summary": "POST puts a split shift back together for its main person: { split_id, expected_version }.",
+        "description": "POST puts a split shift back together for its main person: { split_id, expected_version }.\n\nNeeds a signed-in session. The request must come from the app's own origin. Counts toward the business change rate limit.\n\nServed by `apps/web/app/api/v1/locations/[locationId]/shift-split-undo/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/locations/[locationId]/shift-split-undo/route.ts",
+        "x-bm-authority": [
+          "rate-limit",
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Unique per signed-in person and change; a repeat with the same key and body gets the first answer."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expected_version": {
+                    "type": "number"
+                  },
+                  "split_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "expected_version",
+                  "split_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeUndoShiftSplitResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "MONTH_CLOSED"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -101871,6 +102452,21 @@
               "null"
             ],
             "description": "The person's name, also when this work record has ended."
+          },
+          "version": {
+            "type": "number",
+            "description": "The published shift's version, for Split and Remove (migration 271)."
+          },
+          "split": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CodeShiftSplit"
+              }
+            ],
+            "description": "Set when the shift is split between two people (migration 271)."
           }
         },
         "required": [
@@ -101900,6 +102496,10 @@
               "string",
               "null"
             ]
+          },
+          "version": {
+            "type": "number",
+            "description": "Published version, for removing the shift."
           }
         },
         "required": [
@@ -113104,6 +113704,98 @@
         ],
         "x-bm-from-code": "packages/database/src/calendar.ts#ShiftOutsideCalendar"
       },
+      "CodeShiftSplit": {
+        "type": "object",
+        "properties": {
+          "split_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "end",
+              "middle",
+              "start"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "cover_start": {
+            "type": "string"
+          },
+          "cover_end": {
+            "type": "string"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeShiftSplitPart"
+            }
+          }
+        },
+        "required": [
+          "split_id",
+          "version",
+          "kind",
+          "reason",
+          "cover_start",
+          "cover_end",
+          "parts"
+        ],
+        "x-bm-from-code": "packages/database/src/calendar.ts#ShiftSplit"
+      },
+      "CodeShiftSplitPart": {
+        "type": "object",
+        "properties": {
+          "assignment_id": {
+            "type": "string"
+          },
+          "part": {
+            "type": "number"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "cover",
+              "main"
+            ]
+          },
+          "employee_location_assignment_id": {
+            "type": "string"
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "local_start": {
+            "type": "string",
+            "description": "\"YYYY-MM-DDTHH:MM\", location time."
+          },
+          "local_end": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "assignment_id",
+          "part",
+          "role",
+          "employee_location_assignment_id",
+          "person",
+          "local_start",
+          "local_end",
+          "state"
+        ],
+        "x-bm-from-code": "packages/database/src/calendar.ts#ShiftSplitPart"
+      },
       "CodeShiftWindow": {
         "type": "object",
         "properties": {
@@ -113131,6 +113823,23 @@
           "closes_at"
         ],
         "x-bm-from-code": "packages/database/src/shift-access.ts#ShiftWindow"
+      },
+      "CodeSplitShiftResult": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "split"
+          },
+          "split": {
+            "$ref": "#/components/schemas/CodeShiftSplit"
+          }
+        },
+        "required": [
+          "status",
+          "split"
+        ],
+        "x-bm-from-code": "packages/database/src/calendar.ts#SplitShiftResult"
       },
       "CodeStoredDraft": {
         "type": "object",
@@ -114188,6 +114897,27 @@
           "protectedPrimary"
         ],
         "x-bm-from-code": "packages/database/src/access.ts#TenantMembershipSummary"
+      },
+      "CodeUndoShiftSplitResult": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "undone"
+          },
+          "split_id": {
+            "type": "string"
+          },
+          "assignment_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "split_id",
+          "assignment_id"
+        ],
+        "x-bm-from-code": "packages/database/src/calendar.ts#UndoShiftSplitResult"
       },
       "CodeVendorDirectory": {
         "type": "object",

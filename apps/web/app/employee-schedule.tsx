@@ -4,6 +4,7 @@ import { apiGet, type PageResult } from './module-client-utils';
 import { authorityLost, useAuthorizedRead } from './use-authorized-read';
 import { useRefreshSignal } from './refresh-signal';
 import { calendarBoundaries, calendarTimeLabel, calendarLabel, daySegments, localDate, locationColor, monday, moveDate, shiftsOnDate, shiftTime, type PersonalShift } from '../lib/employee-presentation';
+import './my-schedule.css';
 
 export function usePersonalSchedule() {
   const [items, setItems] = useState<readonly PersonalShift[]>([]);
@@ -71,11 +72,43 @@ export function EmployeeSchedule({ timezone, now, preferredLocationId, initialDa
   const currentWeek = monday(localDate(clock, calendarTimezone));
   const [picked, setPicked] = useState<string | null>(/^\d{4}-\d{2}-\d{2}$/u.test(initialDate) ? monday(initialDate) : null), [view, setView] = useState<'auto' | 'week' | 'agenda'>('auto');
   const week = picked ?? currentWeek;
+  // Owner, 18 Dec 2026 (canvas): Agenda on a phone, Week on a wider screen, until the person picks one.
+  useEffect(() => { if (view !== 'auto') return; const first = window.setTimeout(() => setView(window.matchMedia('(max-width: 47.99rem)').matches ? 'agenda' : 'week'), 0); return () => window.clearTimeout(first); }, [view]);
   const days = Array.from({ length: 7 }, (_, index) => ({ date: moveDate(week, index), segments: daySegments(schedule.items, moveDate(week, index)) }));
   const boundaries = calendarBoundaries(days);
-  return <div className="employee-workspace module-stack"><header className="employee-page-heading"><h1>My Schedule</h1><p>Your published shifts across locations. Each shift shows its location timezone.</p></header>
-    <div className="employee-calendar-toolbar"><div className="button-cluster"><button className="module-button module-button--secondary" aria-label="Previous week" onClick={() => setPicked(moveDate(week, -7))}>←</button><strong aria-live="polite">{calendarLabel(week)} – {calendarLabel(moveDate(week, 6))}, {week.slice(0, 4)}</strong><button className="module-button module-button--secondary" aria-label="Next week" onClick={() => setPicked(moveDate(week, 7))}>→</button><button className="module-button module-button--secondary" onClick={() => setPicked(null)}>Today</button></div>
-      <div className="button-cluster" role="group" aria-label="Schedule presentation"><button className="module-button module-button--secondary" aria-pressed={view === 'week'} onClick={() => setView('week')}>Week</button><button className="module-button module-button--secondary" aria-pressed={view === 'agenda'} onClick={() => setView('agenda')}>Agenda</button><button className="module-button module-button--secondary" disabled={schedule.loading} onClick={() => void schedule.refresh()}>Refresh schedule</button></div></div>
+  const todayLocal = localDate(clock, calendarTimezone);
+  const todays = shiftsOnDate(schedule.items, todayLocal);
+  const [firstToday, secondToday] = todays;
+  const next = schedule.items.filter(item => item.state === 'published' && item.starts_at > clock).sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0];
+  const clockText = (value: string, zone: string) => new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(new Date(value));
+  const span = (shift: PersonalShift) => `${clockText(shift.starts_at, shift.timezone)} – ${clockText(shift.ends_at, shift.timezone)}`;
+  const minutes = todays.reduce((total, shift) => total + Math.round((Date.parse(shift.ends_at) - Date.parse(shift.starts_at)) / 60_000), 0);
+  const covering = (coverage.data?.items ?? []).filter(item => ['scheduled', 'active'].includes(String(item.status ?? '')));
+  const changes = schedule.items.filter(item => item.state !== 'published').slice(0, 3);
+  return <div className="employee-workspace module-stack my-sched"><header className="employee-page-heading my-sched__head"><h1>My schedule</h1><p>Your published shifts. Times are each location&apos;s time.</p></header>
+    <div className="employee-calendar-toolbar my-sched__toolbar">
+      <div className="my-sched__segment" role="group" aria-label="Schedule presentation"><button type="button" aria-pressed={view !== 'week'} onClick={() => setView('agenda')}>Agenda</button><button type="button" aria-pressed={view === 'week'} onClick={() => setView('week')}>Week</button></div>
+      <div className="my-sched__nav"><button type="button" className="my-sched__square" aria-label="Previous week" onClick={() => setPicked(moveDate(week, -7))}>‹</button><strong aria-live="polite">{calendarLabel(week)} – {calendarLabel(moveDate(week, 6))}, {week.slice(0, 4)}</strong><button type="button" className="my-sched__square" aria-label="Next week" onClick={() => setPicked(moveDate(week, 7))}>›</button><button type="button" className="my-sched__chip" onClick={() => setPicked(null)}>Today</button><button type="button" className="my-sched__chip" disabled={schedule.loading} onClick={() => void schedule.refresh()}>Refresh schedule</button></div>
+    </div>
+    <div className="my-sched__top">
+      <section className="my-sched__today" aria-label="Today">
+        <span className="my-sched__eyebrow">TODAY · {calendarLabel(todayLocal, true).toUpperCase()}</span>
+        {todays.length > 0 ? <>
+          <strong className="my-sched__big">{todays.map(span).join(' and ')}</strong>
+          <span>{firstToday && secondToday ? `Your shift has ${todays.length} parts today. Clock out at ${clockText(firstToday.ends_at, firstToday.timezone)} and back in at ${clockText(secondToday.starts_at, secondToday.timezone)}. ` : ''}{firstToday?.location_label} · {Math.floor(minutes / 60)}h{minutes % 60 ? ` ${minutes % 60}m` : ''}</span>
+        </> : <>
+          <strong className="my-sched__big">No shift today</strong>
+          <span>{next ? `Next: ${calendarLabel(localDate(next.starts_at, next.timezone), true)} · ${span(next)} · ${next.location_label}` : 'No upcoming published shifts.'}</span>
+        </>}
+        <a className="my-sched__hours" href={`/workforce${preferredLocationId ? `?location=${preferredLocationId}` : ''}`}>Open my hours</a>
+      </section>
+      <section className="my-sched__side" aria-label="Covering and changes">
+        <h2>Covering at other times</h2>
+        {covering.length === 0 ? <p className="my-sched__muted">No extra help or covering coming up.</p> : covering.map(item => <div key={String(item.id)} className="my-sched__row"><span>{calendarLabel(localDate(String(item.starts_at), calendarTimezone), true)} · {clockText(String(item.starts_at), calendarTimezone)} – {clockText(String(item.ends_at), calendarTimezone)}</span><span className="my-sched__muted">{String(item.location_label ?? 'Extra help')}</span></div>)}
+        <h2>Recent changes</h2>
+        {changes.length === 0 ? <p className="my-sched__muted">No changes to your shifts.</p> : changes.map(item => <p key={item.id} className="my-sched__muted">{calendarLabel(localDate(item.starts_at, item.timezone), true)} · {span(item)} · {item.state === 'superseded' ? 'changed' : 'removed'}</p>)}
+      </section>
+    </div>
     {schedule.loading && <p role="status">Loading published schedule…</p>}{schedule.error && <p role="alert">{schedule.error}</p>}
     <div className={`employee-calendar employee-calendar--${view}`} aria-busy={schedule.loading}><div className="employee-calendar-agenda"><ScheduleWeek shifts={schedule.items} week={week} /></div>
       <div className="employee-calendar-week"><p className="field-note" id="calendar-scale">Local time boundaries align across the week. Rows expand for readable shift details; card height is not a duration scale. Adjacent shifts share a boundary; overlapping shifts appear side by side.</p>
@@ -84,8 +117,8 @@ export function EmployeeSchedule({ timezone, now, preferredLocationId, initialDa
         return <section className="employee-time-day" key={date} aria-label={calendarLabel(date, true)} style={{ gridRow: `1 / ${boundaries.length + 1}` }}><h3>{calendarLabel(date, true)}</h3><div className="employee-time-track" style={{ gridRow: `2 / ${boundaries.length + 1}`, gridTemplateColumns: `repeat(${Math.max(1, ...segments.map(segment => segment.lanes))}, minmax(0, 1fr))` }}>{segments.map(({ shift, start, end, lane, repeated }) => <CalendarShift key={shift.id} shift={shift} repeated={repeated} row={`${boundaries.indexOf(start) + 1} / ${boundaries.indexOf(end) + 1}`} lane={lane} />)}</div></section>;
       })}</div></div></div></div>
     <div className="employee-location-legend">{[...new Map(schedule.items.filter(item => item.state === 'published').map(item => [item.location_id, item])).values()].map(item => <span key={item.location_id} className={`employee-location--${locationColor(item.location_id)}`}>{item.location_label} · {item.timezone}</span>)}</div>
-    <details className="module-card"><summary>Publication and change history</summary><p>Superseded and revoked assignments remain historical context and do not authorize work.</p>{schedule.items.filter(item => item.state !== 'published').map(item => <p key={item.id}>{item.location_label} · {shiftTime(item)} · {item.state} · revision {item.version}</p>)}</details>
-    <details className="module-card"><summary>My temporary coverage</summary>{coverage.error && <p role="alert">{coverage.error}</p>}{coverage.data?.items?.map(item => <p key={String(item.id)}>{String(item.location_label ?? 'Authorized location')} · {String(item.starts_at)} – {String(item.ends_at)} · {String(item.status)}</p>)}{coverage.data?.items?.length === 0 && <p>No temporary coverage records.</p>}<div className="button-cluster"><button className="module-button module-button--secondary" disabled={coverage.loading} onClick={() => void coverage.refresh()}>Refresh coverage context</button>{coverageCursor && <button className="module-button module-button--secondary" onClick={() => setCoverageCursor('')}>First coverage records</button>}{coverage.data?.next_cursor && <button className="module-button module-button--secondary" onClick={() => setCoverageCursor(coverage.data?.next_cursor ?? '')}>Next coverage records</button>}</div></details>
+    <details className="module-card my-sched__details"><summary>Publication and change history</summary><p>Superseded and revoked assignments remain historical context and do not authorize work.</p>{schedule.items.filter(item => item.state !== 'published').map(item => <p key={item.id}>{item.location_label} · {shiftTime(item)} · {item.state} · revision {item.version}</p>)}</details>
+    <details className="module-card my-sched__details"><summary>My temporary coverage</summary>{coverage.error && <p role="alert">{coverage.error}</p>}{coverage.data?.items?.map(item => <p key={String(item.id)}>{String(item.location_label ?? 'Authorized location')} · {String(item.starts_at)} – {String(item.ends_at)} · {String(item.status)}</p>)}{coverage.data?.items?.length === 0 && <p>No temporary coverage records.</p>}<div className="button-cluster"><button className="module-button module-button--secondary" disabled={coverage.loading} onClick={() => void coverage.refresh()}>Refresh coverage context</button>{coverageCursor && <button className="module-button module-button--secondary" onClick={() => setCoverageCursor('')}>First coverage records</button>}{coverage.data?.next_cursor && <button className="module-button module-button--secondary" onClick={() => setCoverageCursor(coverage.data?.next_cursor ?? '')}>Next coverage records</button>}</div></details>
   </div>;
 }
 

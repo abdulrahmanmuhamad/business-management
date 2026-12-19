@@ -191,7 +191,7 @@ test('FE04 overview matches authorized source checks and retained drill-through,
 test('FE04 owner reuses team workspaces and retains reports and personal destinations',async({browser})=>{
   const pool=runtimePool(),target=await createHttpTenant(pool,'Synthetic FE04 reuse');await createTenantActor(pool,target,'employee',[target.locations[0]],'Synthetic reusable team');const context=await actorContext(browser,target.owner),page=await context.newPage();
   try{
-    await page.goto(`/schedule?location=${target.locations[0]}`);await expect(page.locator('.team-calendar')).toHaveCount(1);await expect(page.getByRole('navigation',{name:'Team',exact:true})).toBeVisible();
+    await page.goto(`/schedule?location=${target.locations[0]}`);await expect(page.getByRole('navigation',{name:'Schedule sections',exact:true})).toHaveCount(1);await expect(page.getByRole('heading',{name:'Schedule',level:1,exact:true})).toBeVisible();await expect(page.getByRole('navigation',{name:'Team',exact:true})).toBeVisible();
     await page.goto(`/workforce?location=${target.locations[0]}`);await expect(page.locator('main h1').first()).toBeVisible();await expect(page.getByRole('heading',{name:'Own Time Logs',exact:true})).toHaveCount(0);await expect(page.getByRole('heading',{name:'Own Unscheduled Work',exact:true})).toHaveCount(0);
     for(const route of ['/pay','/reports','/workspace']){await page.goto(`${route}?location=${target.locations[0]}`);await expect(page.locator('main h1').first()).toBeVisible();}
     await expect(page.getByRole('navigation',{name:'Primary navigation',exact:true}).getByRole('link',{name:'My workspace',exact:true})).toHaveCount(1);

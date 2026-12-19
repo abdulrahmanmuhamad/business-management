@@ -37,10 +37,11 @@ for (const width of [390, 440, 768, 1280, 1440]) test(`FE03 manager location aut
       await page.goto(`${route}?location=${a}`); await expect(page.locator('main h1').first()).toBeVisible();
       await page.waitForLoadState('networkidle');
       if (route === '/schedule') {
-        expect(await page.locator('.team-calendar-shift').count()).toBeGreaterThanOrEqual(5);
-        const firstDay = page.locator('.team-calendar-row > section').filter({ has: page.locator('.team-calendar-shift') }).first();
-        for (const [index, time] of ['8:00 AM', '8:15 AM', '9:00 AM', '3:00 PM', '11:00 PM'].entries()) await expect(firstDay.locator('.team-calendar-shift summary').nth(index)).toContainText(time);
-        await expect(page.locator('.team-calendar-shift summary').filter({ hasText: 'Overnight' })).toHaveCount(1);
+        // Owner, 18 Dec 2026: shifts the calendar did not create are listed in time order, the overnight one marked.
+        const items = page.locator('.sched-outside-item');
+        await expect(items).toHaveCount(5);
+        for (const [index, time] of ['8:00 AM', '8:15 AM', '9:00 AM', '3:00 PM', '11:00 PM'].entries()) await expect(items.nth(index)).toContainText(time);
+        await expect(items.filter({ hasText: 'Overnight' })).toHaveCount(1);
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
       await page.screenshot({ path: info.outputPath(`manager-${index}-${width}.png`), fullPage: true });
@@ -140,7 +141,8 @@ test('FE03 legacy builder gap preserves authorized assignments and rechecks revo
   try {
     await page.goto(`/schedule?location=${location}&builder=legacy`);
     await expect(page.getByText('Builder details are unavailable for this older publication', { exact: false })).toBeVisible();
-    await expect(page.locator('.team-calendar-shift')).toHaveCount(1);
+    // Owner, 18 Dec 2026: Team week is now the calendar's By person view; an older publication's shift is listed as outside the calendar.
+    await expect(page.locator('.sched-outside-item')).toHaveCount(1);
     await expect(page.getByRole('heading', { name: 'Schedule Draft', exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Shift Template', exact: true })).toBeVisible();
     await page.route(`**/api/v1/locations/${location}/schedules/${draft.scheduleVersionId}`, async route => {
@@ -149,7 +151,7 @@ test('FE03 legacy builder gap preserves authorized assignments and rechecks revo
     });
     await page.reload();
     await expect(page.getByRole('alert').filter({ hasText: 'Schedule access denied or revoked' })).toBeVisible();
-    await expect(page.locator('.team-calendar-shift')).toHaveCount(0);
+    await expect(page.locator('.sched-outside-item')).toHaveCount(0);
     expect((await context.request.get(`/api/v1/locations/${location}/assignments?limit=1`, { headers: { origin: 'http://localhost:3100' } })).status()).toBe(404);
   } finally { await context.close(); await pool.end(); }
 });

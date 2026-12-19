@@ -1,0 +1,25 @@
+{
+  "parent_blob": "34daa53d:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "a87c91e5908cadd8c5676c70fd77acae9f85feda8faafa1011247e83609d4af4",
+  "new_operations": {
+    "post /locations/{locationId}/shift-split": "7e4b5ef59fd3109e0edfcd04403d6dab392cb655307f50cc1b6e2f9dc5504e54",
+    "post /locations/{locationId}/shift-split-undo": "3411573da1a0eb3814101e3e68ec78fde08d82af14bafc1e7cef89e3af4bf138"
+  },
+  "changed_operations": {},
+  "new_schemas": {
+    "CodeShiftSplit": "98c69d433ba1ff5be44ef7c4bd95ee2d61bb67fe903340bfd4d47a1225b3c845",
+    "CodeShiftSplitPart": "5dc77aa573417f0bfe5e6be9d6cf40be0287d7f15f3d9c10eabf4e1c64585276",
+    "CodeSplitShiftResult": "f2658bc69c4d9634af73cb3bcbac547267743fab44bebddfa1f254d60d80ded1",
+    "CodeUndoShiftSplitResult": "3b2d46287077e72b7bd3197659805166b92f9808b93561ffd206fc0640c42d93"
+  },
+  "changed_schemas": {
+    "CodeCalendarSpotPublished": {
+      "before": "bea9b0a05ea8c710c863ceb0731bbf796526a502130e17117b333e0db1228b8d",
+      "after": "2b699b551cfbc4a3a8e5b1c6bb6adc4235b14cb456a1105c786d1ca2362e6b8b"
+    },
+    "CodeCalendarUnmanagedAssignment": {
+      "before": "c8b5994c6a6ad8771bf694f78652313ba18181d60c99232fe71faf6802aed8b0",
+      "after": "5bb6f05803ec52a3a93dcc955ac4e9f10ee6949ba1745f9d581a9ff3925bae2e"
+    }
+  }
+}

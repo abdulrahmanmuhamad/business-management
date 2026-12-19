@@ -403,7 +403,8 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
 
     expect(await workerPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
     const ownerCancelled=await ownerPage.evaluate(async({location,record})=>{const [detailResponse,historyResponse]=await Promise.all([fetch(`/api/v1/locations/${location}/payouts/${record}`),fetch(`/api/v1/locations/${location}/payouts/${record}/revisions?limit=50`)]);return{detailStatus:detailResponse.status,historyStatus:historyResponse.status,detail:await detailResponse.json() as {status:string},history:await historyResponse.json() as {items:unknown[]}};},{location:locationId,record:employeePayoutId});expect(ownerCancelled).toMatchObject({detailStatus:200,historyStatus:200,detail:{status:"cancelled"},history:{items:[{},{},{}]}});
-    await managerPage.goto(`/schedule?location=${locationId}`);
+    // Owner, 18 Dec 2026: the published-assignment list is part of the legacy builder view for managers.
+    await managerPage.goto(`/schedule?location=${locationId}&builder=legacy`);
     const assignments = managerPage.locator("section.record-panel").filter({
       has: managerPage.getByRole("heading", { name: "Location Assignments", exact: true })
     });

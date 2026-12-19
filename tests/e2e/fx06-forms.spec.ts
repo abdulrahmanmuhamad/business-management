@@ -614,25 +614,25 @@ test('Schedule spot panel: the chosen spot, person and people-needed change are 
   try {
     const page = await context.newPage(); const sent = mutations(page);
     await page.goto(`/schedule?location=${a}`);
-    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await page.getByRole('button', { name: 'Next week', exact: true }).click();
     const week = page.getByRole('region', { name: 'Weekly shift calendar' });
     await expect(week.locator('.shift-day--today')).toHaveCount(0);
     const panel = page.getByRole('complementary', { name: 'Selected spot' });
     await week.locator('.shift-spot').first().click();
     const heading = await panel.getByRole('heading').first().textContent();
-    await panel.getByRole('combobox', { name: 'Employee', exact: true }).selectOption({ label: 'calendar-worker employee' });
+    await panel.getByRole('combobox', { name: 'Who works this spot', exact: true }).selectOption({ label: 'calendar-worker employee' });
     await panel.getByLabel('People needed', { exact: true }).fill('3');
     await panel.getByLabel('Reason (optional)').fill('Inventory day');
     await awayAndBack(page, b, a);
     // Back on next week, the same spot, with everything typed.
     await expect(panel.getByRole('heading').first()).toHaveText(heading ?? '');
-    await expect(panel.getByRole('combobox', { name: 'Employee', exact: true })).not.toHaveValue('');
+    await expect(panel.getByRole('combobox', { name: 'Who works this spot', exact: true })).not.toHaveValue('');
     await expect(panel.getByLabel('People needed', { exact: true })).toHaveValue('3');
     await expect(panel.getByLabel('Reason (optional)')).toHaveValue('Inventory day');
     await expectLeaveAsks(page, true, 'Schedule spot', 'Hours');
     await panel.getByRole('button', { name: 'Discard it' }).click();
     await expect(panel.getByLabel('People needed', { exact: true })).toHaveValue('1');
-    await expect(panel.getByRole('combobox', { name: 'Employee', exact: true })).toHaveValue('');
+    await expect(panel.getByRole('combobox', { name: 'Who works this spot', exact: true })).toHaveValue('');
     expect(sent).toEqual([]);
     // A saved need clears what was kept.
     await panel.getByLabel('People needed', { exact: true }).fill('2');

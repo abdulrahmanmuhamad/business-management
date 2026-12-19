@@ -27,19 +27,20 @@ const until = (value: string) => new Intl.DateTimeFormat('en-US', { timeZone: 'U
 export function OutsideCalendarShifts({ locationId, onChanged }: { readonly locationId: string; readonly onChanged: () => void | Promise<void> }) {
   const [items, setItems] = useState<readonly OutsideShift[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<readonly string[]>([]);
   const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const load = useCallback(async () => {
-    try { setItems((await apiGet<{ items: OutsideShift[] }>(`/api/v1/locations/${locationId}/outside-calendar`)).items); }
+    try { const next = (await apiGet<{ items: OutsideShift[] }>(`/api/v1/locations/${locationId}/outside-calendar`)).items; setItems(next); setPicked(next.filter(item => item.removable).map(item => item.assignment_id)); }
     catch { setItems(null); }
   }, [locationId]);
   useEffect(() => { const first = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(first); }, [load]);
-  if (items === null || (items.length === 0 && message === null)) return null;
-  const removable = items.filter(item => item.removable);
+  if (items === null) return null;
+  const chosen = items.filter(item => item.removable && picked.includes(item.assignment_id));
   async function remove() {
     setBusy(true); setMessage(null);
     try {
       const result = await apiSend<ApiRecord>(`/api/v1/locations/${locationId}/outside-calendar`, 'POST',
-        { assignment_ids: removable.map(item => item.assignment_id) }, idempotencyKey('outside-calendar'));
+        { assignment_ids: chosen.map(item => item.assignment_id) }, idempotencyKey('outside-calendar'));
       const kept = Number(result.kept_shifts ?? 0);
       setMessage({ tone: 'success', text: `${Number(result.removed_shifts ?? 0)} shift${Number(result.removed_shifts ?? 0) === 1 ? '' : 's'} removed.${kept > 0 ? ` ${kept} kept because ${kept === 1 ? 'it has' : 'they have'} started or saved work.` : ''}` });
       await load(); await onChanged();
@@ -47,21 +48,23 @@ export function OutsideCalendarShifts({ locationId, onChanged }: { readonly loca
       setMessage({ tone: 'error', text: error instanceof Error ? error.message : 'The shifts could not be removed. Try again.' });
     } finally { setBusy(false); }
   }
-  return <section className="module-card outside-calendar" aria-labelledby="outside-calendar-heading">
+  return <section className="sched-card outside-calendar" aria-labelledby="outside-calendar-heading">
     <h2 id="outside-calendar-heading">Shifts outside the calendar</h2>
-    {items.length > 0 ? <>
-      <p className="field-note">These shifts are live but not in any calendar spot, so the calendar cannot show or change them. They still count when you publish, which is why a spot can look empty and still say &quot;Double-booking found&quot;. Plan shifts on the calendar only.</p>
-      <ul className="outside-calendar__list">
-        {items.map(item => <li key={item.assignment_id}>
-          <strong>{item.person ?? 'Unknown person'}</strong> · {when(item.local_start)} – {until(item.local_end)}
-          {!item.record_active ? <span className="field-note"> · ended work record</span> : null}
-          {item.started ? <span className="field-note"> · started, kept</span> : item.has_records ? <span className="field-note"> · saved work, kept</span> : null}
-        </li>)}
+    <p className="sched-muted">Older shifts that don&apos;t match the pattern. They still count when you publish, which is why a spot can look empty and still say &quot;Double-booking found&quot;. Remove the ones nobody worked; worked ones stay as history.</p>
+    {items.length === 0 ? <p className="sched-muted">None. Every shift is on the calendar.</p> : <>
+      <ul className="sched-outside">
+        {items.map(item => <li key={item.assignment_id}><label>
+          <input type="checkbox" disabled={!item.removable || busy} checked={item.removable && picked.includes(item.assignment_id)}
+            onChange={(event) => setPicked(event.target.checked ? [...picked, item.assignment_id] : picked.filter(id => id !== item.assignment_id))} />
+          <span><strong>{item.person ?? 'Unknown person'}</strong> · {when(item.local_start)} – {until(item.local_end)}
+            {!item.record_active ? <span className="sched-muted"> · ended work record</span> : null}
+            {item.started ? <span className="sched-muted"> · started, kept</span> : item.has_records ? <span className="sched-muted"> · worked, kept</span> : null}</span>
+        </label></li>)}
       </ul>
-      {removable.length > 0
-        ? <button type="button" className="module-button" disabled={busy} onClick={() => void remove()}>Remove {removable.length} shift{removable.length === 1 ? '' : 's'}</button>
-        : <p className="field-note">Nothing here can be removed now.</p>}
-    </> : null}
+      {items.some(item => item.removable)
+        ? <button type="button" className="sched-button sched-button--danger" style={{ alignSelf: 'flex-start' }} disabled={busy || chosen.length === 0} onClick={() => void remove()}>Remove selected ({chosen.length})</button>
+        : <p className="sched-muted">Nothing here can be removed now.</p>}
+    </>}
     {message !== null && <p className={`module-message module-message--${message.tone}`} role={message.tone === 'error' ? 'alert' : 'status'}>{message.text}</p>}
   </section>;
 }

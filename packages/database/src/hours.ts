@@ -73,6 +73,35 @@ export interface HoursWeek {
   readonly people: readonly HoursPerson[];
 }
 
+/** One extra-time request for Hours › Requests (migration 273). */
+export interface HoursRequestItem {
+  readonly id: string;
+  readonly version: number;
+  readonly state: "pending" | "approved" | "rejected";
+  readonly employee_location_id: string;
+  readonly person_id: string;
+  readonly name: string;
+  readonly location_id: string;
+  readonly location_name: string;
+  readonly timezone: string;
+  readonly starts_at: string;
+  readonly ends_at: string;
+  readonly seconds: string;
+  readonly reason: string;
+  readonly created_at: string;
+  readonly reviewed_at: string | null;
+  readonly reviewed_by_name: string | null;
+  readonly reviewed_by_me: boolean;
+  readonly can_decide: boolean;
+  /** The person's time records that overlap the asked range: the part already clocked. */
+  readonly recorded: readonly { readonly starts_at: string; readonly ends_at: string }[];
+}
+export interface HoursRequests {
+  readonly as_of: string;
+  readonly locations: readonly { readonly id: string; readonly name: string; readonly timezone: string }[];
+  readonly requests: readonly HoursRequestItem[];
+}
+
 async function one<T>(pool: DatabasePool, sql: string, values: readonly unknown[]): Promise<T> {
   return withApplicationTransaction(pool, async (client) => {
     const result = await client.query<{ result: T | null }>(sql, [...values]);
@@ -84,6 +113,10 @@ async function one<T>(pool: DatabasePool, sql: string, values: readonly unknown[
 
 export function readTeamHours(pool: DatabasePool, input: { readonly sessionId: string; readonly locationId: string | null; readonly weekStart: string }): Promise<HoursWeek> {
   return one(pool, "SELECT bm.hours_team_week($1,$2,$3::date) AS result", [input.sessionId, input.locationId, input.weekStart]);
+}
+
+export function readHoursRequests(pool: DatabasePool, input: { readonly sessionId: string; readonly locationId: string | null; readonly decidedSince: string }): Promise<HoursRequests> {
+  return one(pool, "SELECT bm.hours_requests($1,$2,$3::date) AS result", [input.sessionId, input.locationId, input.decidedSince]);
 }
 
 export function readMyHours(pool: DatabasePool, input: { readonly sessionId: string; readonly weekStart: string }): Promise<HoursWeek> {

@@ -103,7 +103,7 @@ test('Design PR105: Team pay lists every employee with the pay totals; employees
     await page.goto(`/pay?location=${location}`);
     // Pay redesign (owner, 14 Nov 2026): totals and one row per employee; without a pay schedule the row says so.
     const totals = page.getByLabel('Pay totals');
-    for (const label of ['Paid hours', 'Earned', 'Paid', 'Still due']) await expect(totals.getByText(label, { exact: true })).toBeVisible();
+    for (const label of ['Still due', 'Earned', 'Paid', 'Advances to take back']) await expect(totals.getByText(label, { exact: true })).toBeVisible();
     await page.getByLabel('Period').selectOption('current');
     const row = page.locator('.pay-table tbody tr').filter({ hasText: 'Paid employee' });
     await expect(row).toContainText('Needs pay schedule');
@@ -159,7 +159,7 @@ test('Hours: the team week totals and one Add a record button that opens the ent
     await page.goto(`/workforce?location=${location}`);
     const cards = page.getByLabel('Week totals');
     await expect(cards).toBeVisible();
-    for (const label of ['Planned', 'Recorded', 'Paid time', 'Late arrivals', 'To review']) await expect(cards.getByText(label, { exact: true })).toBeVisible();
+    for (const label of ['Paid so far', 'Late arrivals', 'Shifts with no time', 'Requests waiting']) await expect(cards.getByText(label, { exact: true })).toBeVisible();
     // The manager entry form is behind the one button, in a pop-up.
     await expect(page.getByRole('heading', { name: 'Manager Time Entry' })).toHaveCount(0);
     await page.getByRole('button', { name: '+ Add a record' }).click();

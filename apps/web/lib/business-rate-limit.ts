@@ -89,6 +89,7 @@ export type BusinessReadOperation =
   | "operations.pos.read"
   | "operations.vendors.read"
   | "workforce.hours.read"
+  | "workforce.hours.requests.read"
   | "payroll.pay.read"
   | "operations.fuel.read"
   | "operations.payout.revisions.read"

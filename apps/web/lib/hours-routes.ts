@@ -1,4 +1,4 @@
-import { databaseErrorCode, readMyHours, readTeamHours, saveHoursSettings } from "@bm/database";
+import { databaseErrorCode, readHoursRequests, readMyHours, readTeamHours, saveHoursSettings } from "@bm/database";
 import { randomUUID } from "node:crypto";
 import { requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from "./business-rate-limit";
@@ -23,7 +23,7 @@ function refused(value: unknown): Response {
   return error("UNAVAILABLE", 503);
 }
 
-async function context(request: Request, mutation: boolean) {
+async function context(request: Request, mutation: boolean, bucket: "workforce.hours.read" | "workforce.hours.requests.read" = "workforce.hours.read") {
   if (!(mutation ? requireSameOrigin(request) : requireSameOriginRead(request))) return error("FORBIDDEN", 403);
   const value = await authenticatedContext().catch(() => undefined);
   if (value === undefined) return error("UNAVAILABLE", 503);
@@ -32,7 +32,7 @@ async function context(request: Request, mutation: boolean) {
   const limited = mutation
     ? consumeBusinessMutationRateLimit({ actorUserId: value.session.user.id, tenantId: value.policy.tenantId, operation: "workforce.hours.settings" })
     : consumeBusinessReadRateLimit({ actorUserId: value.session.user.id, tenantId: value.policy.tenantId, sessionId: value.session.session.id,
-        supportGrantId: null, locationId: "00000000-0000-0000-0000-000000000000", operation: "workforce.hours.read" });
+        supportGrantId: null, locationId: "00000000-0000-0000-0000-000000000000", operation: bucket });
   if (!limited.allowed) return error("RATE_LIMITED", 429);
   return { sessionId: value.session.session.id };
 }
@@ -44,6 +44,18 @@ export async function teamHoursGET(request: Request) {
   const location = raw === null || raw === "" ? null : uuidString(raw);
   if (!isMonday(week) || (raw !== null && raw !== "" && location === null) || [...query.keys()].some((key) => !["week", "location"].includes(key))) return invalid();
   try { return success(await readTeamHours(policyPool(), { sessionId: ctx.sessionId, locationId: location, weekStart: week })); }
+  catch (e) { return refused(e); }
+}
+
+/** GET /api/v1/hours/requests?since=YYYY-MM-DD[&location=uuid]: waiting extra-time requests and those decided since the date,
+ * with names, what is already clocked and who decided (owner, 18 Dec 2026; migration 273). Its own read allowance. */
+export async function hoursRequestsGET(request: Request) {
+  const ctx = await context(request, false, "workforce.hours.requests.read"); if (ctx instanceof Response) return ctx;
+  const query = new URL(request.url).searchParams, since = query.get("since"), raw = query.get("location");
+  const location = raw === null || raw === "" ? null : uuidString(raw);
+  const validDate = typeof since === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(since) && !Number.isNaN(Date.parse(`${since}T00:00:00Z`));
+  if (!validDate || (raw !== null && raw !== "" && location === null) || [...query.keys()].some((key) => !["since", "location"].includes(key))) return invalid();
+  try { return success(await readHoursRequests(policyPool(), { sessionId: ctx.sessionId, locationId: location, decidedSince: since })); }
   catch (e) { return refused(e); }
 }
 

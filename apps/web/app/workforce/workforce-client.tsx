@@ -441,6 +441,11 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   );
 
   const teamWeek = teamOnly && tab === 'hours' && capabilities.canViewWeeklyManagement;
+  // Hours redesign: on the week the older tools are a quiet row under it; elsewhere they are the tabs.
+  const hoursNav = <nav className={`daily-navigation hours-tabs${teamWeek ? " hours-tabs--quiet" : ""}`} aria-label="Hours sections">{teamWeek && <span className="hp-muted">More tools:</span>}
+        {([['hours', 'Weekly hours', true], ['exact', 'Exact times', teamOnly && capabilities.canViewWeeklyManagement], ['requests', 'Work requests', capabilities.canReviewUnscheduled || !teamOnly], ['rates', 'Work locations', capabilities.canManageEmployeeLocations]] as const)
+          .filter(([, , visible]) => visible).map(([id, label]) => <button key={id} type="button" className="module-button module-button--secondary" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>{label}</button>)}
+</nav>;
   if (denied) return <section className="module-card"><h1>{personal ? 'My Hours' : 'Hours'}</h1><p role="alert">Access denied or revoked. Protected hours information and submission controls have been cleared.</p><a className="text-link" href="/workforce">Reload current hours access</a></section>;
   return (
     <div className="module-stack">
@@ -449,16 +454,15 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         <h1 id="workforce-heading">{personal ? 'My hours' : 'Hours'}</h1>
         <p>{personal ? `Your shifts, the time you recorded and your extra-time requests. Times are in ${timezone}.` : 'Use published assignments and employee-location records to submit time, unscheduled work, rates and payday configuration. These records are not physical attendance claims.'}</p>
       </section>}
-      {tabbed ? <nav className="daily-navigation hours-tabs" aria-label="Hours sections">
-        {([['hours', 'Weekly hours', true], ['exact', 'Exact times', teamOnly && capabilities.canViewWeeklyManagement], ['requests', 'Work requests', capabilities.canReviewUnscheduled || !teamOnly], ['rates', 'Work locations', capabilities.canManageEmployeeLocations]] as const)
-          .filter(([, , visible]) => visible).map(([id, label]) => <button key={id} type="button" className="module-button module-button--secondary" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>{label}</button>)}
-      </nav> : null}
+      {tabbed && !teamWeek ? hoursNav : null}
       {teamWeek || personal ? null : <div className="module-toolbar">
         <button className="module-button module-button--secondary" type="button" onClick={() => void load(true)}>Refresh</button>
       </div>}
       <Notice state={status} />{personal || teamWeek ? null : <p className="field-note">New work and rate times use the selected work location’s timezone ({timezone} for this location). Ambiguous or nonexistent local times are not accepted.</p>}{teamOnly && !teamWeek && <p className="field-note">Review team work at {locationName}. <a href="/workspace?view=hours">Open my personal hours and unscheduled-work requests →</a></p>}
       {teamWeek && <TeamHours initialLocationId={locationId} initialWeek={initialDate} {...(capabilities.canCreateManagerTime ? { addRecord: managerTimeForm } : {})}
-        onFix={(where, record) => { if (where === locationId) { setTab('exact'); void openWeeklyRecord({ kind: 'manager-log', record: { id: record.id } }); } else router.push(`/workforce?location=${where}`); }} />}
+        onFix={(where, record) => { if (where === locationId) { setTab('exact'); void openWeeklyRecord({ kind: 'manager-log', record: { id: record.id } }); } else router.push(`/workforce?location=${where}`); }}
+        {...(capabilities.canManageEmployeeLocations ? { onPeople: () => setTab('rates') } : {})} />}
+      {tabbed && teamWeek ? hoursNav : null}
       {(personal ? exactOpen : teamOnly ? tab === 'exact' : on('hours')) && (!teamOnly || capabilities.canViewWeeklyManagement) && <WeeklyWorkforceComparison initialDate={initialDate} locationId={locationId} timezone={timezone}
         managementScope={!personal && capabilities.canViewWeeklyManagement}
         headerAction={!personal && capabilities.canViewWeeklyManagement && capabilities.canCreateManagerTime

@@ -3,10 +3,11 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
 /** A modal pop-up (native <dialog>), closed with its ✕ button or Escape. */
-export function ModalDialog({ title, sub, onClose, children, wide = false }: { readonly title: string; readonly sub?: string; readonly onClose: () => void; readonly children: ReactNode; readonly wide?: boolean }) {
+/** `panel`: a side panel on a computer, a bottom sheet on a phone (Hours and Pay, owner 19 Dec 2026). */
+export function ModalDialog({ title, sub, onClose, children, wide = false, panel = false }: { readonly title: string; readonly sub?: string; readonly onClose: () => void; readonly children: ReactNode; readonly wide?: boolean; readonly panel?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null), heading = useId();
   useEffect(() => { const dialog = ref.current; if (dialog && !dialog.open) dialog.showModal(); }, []);
-  return <dialog ref={ref} className={`fuel-ledger__dialog pnc-dialog${wide ? " fuel-ledger__dialog--wide" : ""}`} aria-labelledby={heading} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+  return <dialog ref={ref} className={`fuel-ledger__dialog pnc-dialog${wide ? " fuel-ledger__dialog--wide" : ""}${panel ? " hp-drawer" : ""}`} aria-labelledby={heading} onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <div className="fuel-ledger__dialog-head">
       <div><h2 id={heading}>{title}</h2>{sub && <p className="field-note">{sub}</p>}</div>
       <button type="button" className="module-button module-button--secondary fuel-ledger__close" aria-label="Close" onClick={onClose}>

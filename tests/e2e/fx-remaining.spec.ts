@@ -92,7 +92,7 @@ test('FX-06: unsent location settings are kept across a location switch and leav
   } finally { await pool.end(); }
 });
 
-test('FX-06: Hours settings typing comes back after closing the dialog, and leaving asks first', async ({ browser }) => {
+test('FX-06: Hours clock-rule typing comes back after leaving the Setup tab, and leaving the page asks first', async ({ browser }) => {
   test.setTimeout(90_000);
   const pool = runtimePool(), target = await createHttpTenant(pool, 'FX-06 hours');
   const [a = ''] = target.locations;
@@ -100,14 +100,14 @@ test('FX-06: Hours settings typing comes back after closing the dialog, and leav
     const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/workforce?location=${a}`);
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    const settings = page.getByRole('dialog', { name: 'Hours settings' });
+    const views = page.getByRole('navigation', { name: 'Hours views' });
+    await views.getByRole('button', { name: 'Setup', exact: true }).click();
+    const settings = page.getByRole('region', { name: 'Clock rules' });
     await settings.getByLabel('Counts as on time within (minutes)').fill('12');
-    await page.keyboard.press('Escape');
+    await views.getByRole('button', { name: 'Week', exact: true }).click();
     await expect(settings).toHaveCount(0);
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await views.getByRole('button', { name: 'Setup', exact: true }).click();
     await expect(settings.getByLabel('Counts as on time within (minutes)')).toHaveValue('12');
-    await settings.getByRole('button', { name: 'Close' }).click();
     await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Schedule' }).click();
     const leave = page.getByRole('dialog', { name: 'You have an unsent entry' });
     await expect(leave).toContainText('Hours settings');

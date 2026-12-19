@@ -8,8 +8,9 @@ import { apiGet, apiSend, intentAt, idempotencyKey } from "../module-client-util
 import { EntryPhotoField, EntryPhotoGallery, useEntryPhoto } from "../operations/entry-photo-field";
 import { useToast } from "../toast";
 import { addDays, dollars, hoursText, localToday, mondayOfDate, periodText, plainAmount, rateText, scheduleText, shortDate, splitEarliestFirst, statusText, statusTone, toMinor, todayIn, weekdays } from "./pay-format";
-import { personChoices, personLabels } from '../people-picker';
+import { personLabels } from '../people-picker';
 import { csvText } from "../../lib/csv-text";
+import "../hours-pay.css";
 
 type Period = "payday" | "current" | "last" | "month" | "custom";
 const keyOf = (row: PayRow) => `${row.employee_location_id}:${row.period_end}`;
@@ -77,7 +78,7 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
     } catch (error) { setProblem(problemText(error, "The payment was not saved.")); }
     finally { setBusy(false); }
   };
-  return <ModalDialog title={`Pay ${row.name}`} sub={`${row.location_name} · ${periodText(row.period_start, row.period_end)} · pay day ${shortDate(row.period_end, true)}`} onClose={onClose}>
+  return <ModalDialog panel title={`Pay ${row.name}`} sub={`${row.location_name} · ${periodText(row.period_start, row.period_end)} · pay day ${shortDate(row.period_end, true)}`} onClose={onClose}>
     <form ref={formRef} className="module-stack" onSubmit={(event) => void send(event)}>
       <KeptNotice session={kept.session} discardable={false} />
       <div className="pay-sum"><span>{hoursText(row.paid_seconds)} × {rateText(row.rate)}{Number(row.overtime_seconds) > 0 ? ` + overtime` : ""}</span><span>{dollars(row.earned_minor)}</span>
@@ -95,6 +96,7 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
         {method === "Check" && <label className="form-field"><span>Check number</span><input name="check_number" value={check} maxLength={40} onChange={(event) => setCheck(event.target.value)} /></label>}
       </div>
       <EntryPhotoField label="Photo of the signed slip or check" required photo={photo.photo} onChoose={(file) => void photo.choose(file)} onClear={photo.clear} />
+      {total !== null && total > 0n && !over && <p className="hp-summary">{row.name} gets <strong>{dollars(cash ?? "0")}{cash !== "0" ? ` ${method.toLowerCase()}` : ""}</strong>{takeBack && back !== null && back !== "0" ? ` · ${dollars(back)} goes to the advance` : ""} · {dollars((BigInt(row.due_minor) - total).toString())} still due after this.</p>}
       {after !== null && !over && <p className="pay-after">After this: <strong>{dollars(after.toString())} paid of {dollars(row.earned_minor)}</strong>, {dollars((BigInt(row.earned_minor) - after).toString())} still due · <strong>{after >= BigInt(row.earned_minor) ? "Paid" : "Part paid"}</strong></p>}
       {problem && <p role="alert" className="module-message module-message--error">{problem}</p>}
       <button type="button" className="module-button module-button--secondary" onClick={() => { kept.cancel(); onClose(); }}>Cancel</button>
@@ -151,7 +153,7 @@ function RangePayDialog({ row, onClose, onDone }: { readonly row: PayRow; readon
     finally { setBusy(false); }
   };
   const crosses = (quote?.parts.length ?? 0) > 1;
-  return <ModalDialog title={`Pay ${row.name} for chosen dates`} sub={`${row.location_name} · ${scheduleText(row.schedule)}`} onClose={onClose}>
+  return <ModalDialog panel title={`Pay ${row.name} for chosen dates`} sub={`${row.location_name} · ${scheduleText(row.schedule)}`} onClose={onClose}>
     <form ref={formRef} className="module-stack" onSubmit={(event) => void send(event)}>
       <KeptNotice session={kept.session} discardable={false} />
       <div className="pay-two">
@@ -267,11 +269,11 @@ function PersonDialog({ row, onClose, onPay, onPayDates, onChanged }: { readonly
   const current = detail?.row ?? row;
   const scheduleNow = detail?.schedule_now !== undefined ? detail.schedule_now : current.schedule;
   const change = detail?.schedule_change ?? null;
-  return <ModalDialog title={`${row.name} · ${row.location_name}`} sub={`${scheduleText(scheduleNow)}${current.rate ? ` · ${rateText(current.rate)} an hour` : ""}`} onClose={onClose}>
+  return <ModalDialog panel title={`${row.name} · ${row.location_name}`} sub={`${scheduleText(scheduleNow)}${current.rate ? ` · ${rateText(current.rate)} an hour` : ""}`} onClose={onClose}>
     {error && <p role="alert">{error}</p>}
     <p className="field-note">{current.is_period ? `${periodText(current.period_start, current.period_end)} · pay day ${shortDate(current.period_end, true)}` : `${shortDate(current.period_start)} – ${shortDate(current.period_end)}`}</p>
-    <div className="pnc-trio"><div><span>Earned</span><strong>{dollars(current.earned_minor)}</strong></div><div><span>Paid</span><strong>{dollars(current.paid_minor)}</strong></div>
-      <div className="pay-due-box"><span>Still due</span><strong>{dollars(current.due_minor)}</strong></div></div>
+    <div className="pnc-trio"><div className="pay-due-box"><span>Still due</span><strong>{dollars(current.due_minor)}</strong></div><div><span>Earned</span><strong>{dollars(current.earned_minor)}</strong></div>
+      <div><span>Paid</span><strong>{dollars(current.paid_minor)}</strong></div></div>
     {detail && <section className="pnc-section" aria-label="Hours"><h3>Hours</h3>
       {detail.days.length === 0 ? <p className="field-note">No hours in this period.</p> : <ul className="my-pay__days">{detail.days.map((day) =>
         <li key={day.date}><span>{shortDate(day.date, true)}</span><span>{hoursText(day.paid_seconds)}</span><strong>{dollars(day.earned_minor)}</strong></li>)}</ul>}
@@ -298,7 +300,7 @@ function PersonDialog({ row, onClose, onPay, onPayDates, onChanged }: { readonly
 }
 
 /** Location selection never renders an editor using another location's reply. */
-function SettingsPanel({ locations, rows, initial, onChanged }: { readonly locations: readonly PayLocation[]; readonly rows: readonly PayRow[]; readonly initial: string; readonly onChanged: () => void }) {
+function SettingsPanel({ locations, rows, initial, onChanged, onOpen }: { readonly locations: readonly PayLocation[]; readonly rows: readonly PayRow[]; readonly initial: string; readonly onChanged: () => void; readonly onOpen: (row: PayRow) => void }) {
   const usable = locations.filter((item) => item.can_settings || item.can_rate);
   const [location, setLocation] = useState(usable.some((item) => item.id === initial) ? initial : usable[0]?.id ?? "");
   const [loaded, setLoaded] = useState<{ location: string; settings: PaySettings } | null>(null), [problem, setProblem] = useState<string | null>(null);
@@ -316,8 +318,23 @@ function SettingsPanel({ locations, rows, initial, onChanged }: { readonly locat
   return <section className="module-stack pay-settings" aria-label="Pay setup">
     {usable.length > 1 && <label className="form-field"><span>Location</span><select value={location} onChange={(event) => setLocation(event.target.value)}>{usable.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
     {problem && <p role="alert" className="module-message module-message--error">{problem}</p>}
-    {loaded?.location === location && place ? <SettingsEditor key={`${location}:${loaded.settings.version}`} location={location} place={place} people={people} settings={loaded.settings}
-      onSaved={() => { setReload((value) => value + 1); onChanged(); }} /> : !problem && <p role="status">Loading pay settings…</p>}
+    <div className="hp-grid-2">
+      <div className="hp-card"><h2>Pay at {place?.name ?? "this location"}</h2>
+        {loaded?.location === location && place ? <SettingsEditor key={`${location}:${loaded.settings.version}`} location={location} place={place} people={people} settings={loaded.settings}
+          onSaved={() => { setReload((value) => value + 1); onChanged(); }} /> : !problem && <p role="status">Loading pay settings…</p>}
+      </div>
+      <section className="hp-card" aria-label="Rates"><div className="hp-card__head"><h2>Rates</h2><span className="hp-muted">{people.length} {people.length === 1 ? "person" : "people"}</span></div>
+        {people.length === 0 ? <p className="field-note">Nobody works here yet.</p> : <table className="hp-table">
+          <thead><tr><th scope="col">Person</th><th scope="col" className="hp-num">Rate</th><th scope="col">Pay schedule</th><th scope="col"><span className="visually-hidden">Action</span></th></tr></thead>
+          <tbody>{people.map((row) => <tr key={row.employee_location_id}>
+            <th scope="row"><span className="hp-person"><span className="hp-avatar" aria-hidden="true">{initials(row.name)}</span><span><strong>{row.name}</strong></span></span></th>
+            <td className="hp-num">{row.rate ? rateText(row.rate) : row.has_rate ? "Set by owner" : <span className="hp-chip hp-chip--warn">No rate</span>}</td>
+            <td>{row.schedule ? scheduleText(row.schedule) : <span className="hp-chip hp-chip--warn">No schedule</span>}</td>
+            <td>{place?.can_rate && <button type="button" className="hp-link" onClick={() => onOpen(row)}>Edit<span className="visually-hidden"> {row.name}</span></button>}</td>
+          </tr>)}</tbody></table>}
+        <p className="hp-muted">To change several people at once, tick them in “Use these settings for” and save.</p>
+      </section>
+    </div>
   </section>;
 }
 
@@ -449,23 +466,26 @@ function AdvancesPanel({ onChanged }: { readonly onChanged: () => void }) {
     {error && <p role="alert">{error}</p>}
     {data === null && error === null && <p role="status">Loading advances…</p>}
     {data && <>
-      <section className="pnc-section" aria-label="Waiting for you"><h2>Waiting for you</h2>
-        {data.waiting.length === 0 ? <p className="field-note">No advance requests are waiting.</p> : data.waiting.map((advance) => <div key={advance.id} className="pay-advance">
+      <div className="hp-grid-3">
+      <section className="hp-col" aria-label="Waiting for you"><h2>Waiting for you{data.waiting.length > 0 ? ` · ${data.waiting.length}` : ""}</h2>
+        {data.waiting.length === 0 ? <p className="field-note">No advance requests are waiting.</p> : data.waiting.map((advance) => <div key={advance.id} className="pay-advance hp-card">
           <div className="pay-total-line"><strong>{line(advance)}</strong><strong>{dollars(advance.requested_minor)}</strong></div>
           <p className="field-note">Asked {shortDate(advance.requested_date, true)}{advance.reason ? ` · “${advance.reason}”` : ""}</p>
           <div className="module-toolbar"><button type="button" className="module-button" disabled={busy} onClick={() => void decide(advance, true)}>Approve</button>
             <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void decide(advance, false)}>Decline</button></div></div>)}
       </section>
-      <section className="pnc-section" aria-label="Not paid back yet"><h2>Not paid back yet</h2>
-        {data.open.length === 0 ? <p className="field-note">Every advance is paid back.</p> : data.open.map((advance) => <div key={advance.id} className="pay-advance">
+      <section className="hp-col" aria-label="Not paid back yet"><h2>Not paid back yet{data.open.length > 0 ? ` · ${data.open.length}` : ""}</h2>
+        {data.open.length === 0 ? <p className="field-note">Every advance is paid back.</p> : data.open.map((advance) => <div key={advance.id} className="pay-advance hp-card">
           <div className="pay-total-line"><strong>{line(advance)}</strong><strong>{dollars(advance.left_minor)} left</strong></div>
+          <div className="hp-progress" aria-hidden="true"><span style={{ width: `${advance.given_minor === "0" ? 0 : Math.min(100, Number(BigInt(advance.repaid_minor) * 100n / BigInt(advance.given_minor)))}%` }} /></div>
           <p className="field-note">{dollars(advance.given_minor)} given {advance.decided_at ? shortDate(advance.decided_at.slice(0, 10), true) : ""}{advance.repaid_minor !== "0" ? ` · ${dollars(advance.repaid_minor)} paid back` : ""}</p>
           {advance.repayments.length > 0 && <ul className="vendors-payouts">{advance.repayments.map((item) => <li key={item.id}><span>{shortDate(item.date.slice(0, 10), true)} · {item.how === "pay" ? "taken out of pay" : "handed back"}{item.note ? ` · ${item.note}` : ""}</span><span>{dollars(item.amount_minor)}</span></li>)}</ul>}
           <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void openRepayment(advance.id)}>Record money paid back</button></div>)}
       </section>
-      {data.closed.length > 0 && <section className="pnc-section" aria-label="Paid back"><h2>Paid back</h2>{data.closed.map((advance) => <p key={advance.id} className="pay-total-line"><span>{line(advance)} · {dollars(advance.given_minor)}</span><span>Paid back</span></p>)}</section>}
+      <section className="hp-col" aria-label="Paid back"><h2>Paid back</h2>{data.closed.length === 0 ? <p className="field-note">Nothing paid back yet.</p> : data.closed.map((advance) => <div key={advance.id} className="hp-card"><p className="pay-total-line"><span>{line(advance)} · {dollars(advance.given_minor)}</span><span className="hp-chip hp-chip--ok">Paid back</span></p></div>)}</section>
+      </div>
     </>}
-    {back && <ModalDialog title={`Money paid back · ${back.name}`} sub={`Advance ${dollars(back.given_minor)} · ${dollars(back.left_minor)} left`} onClose={() => setBack(null)}>
+    {back && <ModalDialog panel title={`Money paid back · ${back.name}`} sub={`Advance ${dollars(back.given_minor)} · ${dollars(back.left_minor)} left`} onClose={() => setBack(null)}>
       <form ref={repaymentForm} className="module-stack" onSubmit={(event) => void saveBack(event)}>
         <KeptNotice session={keptRepayment.session} />
         <div className="pay-two"><label className="form-field"><span>Amount</span><input name="amount" data-request-field="amount_minor" inputMode="decimal" defaultValue={plainAmount(back.left_minor)} required /></label>
@@ -482,100 +502,131 @@ function AdvancesPanel({ onChanged }: { readonly onChanged: () => void }) {
   </section>;
 }
 
-/** Pay for owners and managers (owner, 14 Nov 2026): every person's pay period across their locations. */
+const initials = (name: string) => { const parts = name.trim().split(/\s+/u).filter(Boolean); const first = parts[0] ?? "", last = parts[parts.length - 1] ?? ""; return (parts.length > 1 ? `${first.slice(0, 1)}${last.slice(0, 1)}` : first.slice(0, 2)).toUpperCase() || "?"; };
+
+/** Pay for owners and managers (owner, 14 Nov 2026; redesigned 19 Dec 2026): Pay day · Advances · Setup, like Schedule. */
 export function TeamPay({ initialLocationId }: { readonly initialLocationId: string }) {
   const [today] = useState(() => localToday());
   const [tab, setTab] = useState<"team" | "advances" | "setup">("team");
   const [period, setPeriod] = useState<Period>("payday");
+  const [weekShift, setWeekShift] = useState(0);
   const [custom, setCustom] = useState(() => ({ from: today.slice(0, 8) + "01", through: today }));
   const [location, setLocation] = useState(initialLocationId);
-  const [person, setPerson] = useState(""), [status, setStatus] = useState("");
+  const [show, setShow] = useState<"all" | "due" | "setup">("all");
   const [data, setData] = useState<PayTeam | null>(null), [error, setError] = useState<string | null>(null), [reload, setReload] = useState(0);
+  const [advanceCount, setAdvanceCount] = useState(0);
   const [open, setOpen] = useState<PayRow | null>(null), [paying, setPaying] = useState<PayRow | null>(null), [payingDates, setPayingDates] = useState<PayRow | null>(null);
   const refresh = useCallback(() => setReload((value) => value + 1), []);
   const query = useMemo(() => {
-    if (period === "payday") { const from = mondayOfDate(today); return { mode: "payday", from, through: addDays(from, 6) }; }
+    if (period === "payday") { const from = addDays(mondayOfDate(today), 7 * weekShift); return { mode: "payday", from, through: addDays(from, 6) }; }
     if (period === "current" || period === "last") return { mode: period, from: today, through: today };
     if (period === "month") return { mode: "range", from: today.slice(0, 8) + "01", through: today };
     return { mode: "range", from: custom.from, through: custom.through };
-  }, [period, today, custom]);
+  }, [period, today, custom, weekShift]);
   useEffect(() => {
     let live = true;
     apiGet<PayTeam>(`/api/v1/pay/team?mode=${query.mode}&from=${query.from}&through=${query.through}`).then((value) => { if (live) { setData(value); setError(null); } })
       .catch((problem: unknown) => { if (live) setError(problemText(problem, "Team pay could not be loaded.")); });
     return () => { live = false; };
   }, [query, reload]);
+  useEffect(() => {
+    if (!data?.owner) return;
+    let live = true;
+    apiGet<PayAdvances>("/api/v1/pay/advances").then((value) => { if (live) setAdvanceCount(value.waiting.length); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [data?.owner, reload]);
   const locations = useMemo(() => data?.locations ?? [], [data]);
   const scoped = (data?.rows ?? []).filter((row) => location === "" || !locations.some((item) => item.id === location) || row.location_id === location);
   // FIN-06: people are chosen by id; two people with the same name are two choices.
-  const labels = personLabels(data?.rows ?? []), inScope = new Set(scoped.map((row) => row.person_id));
-  const names = personChoices(data?.rows ?? []).filter((item) => inScope.has(item.id));
-  const rows = scoped.filter((row) => (person === "" || row.person_id === person) && (status === "" || (status === "due" ? row.due_minor !== "0" : row.status === status)));
+  const labels = personLabels(data?.rows ?? []);
+  const needsSetup = (row: PayRow) => row.status === "needs_rate" || row.status === "needs_schedule";
+  const rows = scoped.filter((row) => show === "all" || (show === "due" ? row.due_minor !== "0" : needsSetup(row)));
   const can = (row: PayRow) => locations.find((item) => item.id === row.location_id);
+  const setupRows = scoped.filter((row) => needsSetup(row) && Number(row.paid_seconds) > 0);
   const range = data && (data.mode === "range" || data.mode === "payday") ? `${shortDate(data.from)} – ${shortDate(data.through)}` : "";
   const caption = period === "payday" ? `Pay day this week · ${range}` : period === "current" ? "Current pay period" : period === "last" ? "Last pay period" : `Hours and pay, ${range}`;
+  const advanceLeft = scoped.reduce((total, row) => total + BigInt(row.advance_left_minor ?? "0"), 0n).toString();
   const download = () => {
     const blob = new Blob([csv(rows)], { type: "text/csv" }), link = document.createElement("a");
     link.href = URL.createObjectURL(blob); link.download = `team-pay-${query.from}-${query.through}.csv`; link.click(); URL.revokeObjectURL(link.href);
   };
-  return <section className="team-pay module-stack" aria-labelledby="team-pay-h">
-    <div className="pnc-days__head">
-      <div><h1 id="team-pay-h">Pay</h1><p className="field-note">Hours × rate for each person&apos;s pay period, what was paid, and what is still due.</p></div>
-      <nav className="team-hours__actions" aria-label="Pay sections">
-        {([["team", "Team pay"], ...(data?.owner ? [["advances", "Advances"]] : []), ...(locations.some((item) => item.can_settings || item.can_rate) ? [["setup", "Pay setup"]] : [])] as [typeof tab, string][]).map(([id, label]) =>
-          <button key={id} type="button" className={`module-button${tab === id ? "" : " module-button--secondary"}`} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>{label}</button>)}
-      </nav>
+  const tabs = ([["team", "Pay day"], ...(data?.owner ? [["advances", advanceCount > 0 ? `Advances · ${advanceCount}` : "Advances"]] : []), ...(locations.some((item) => item.can_settings || item.can_rate) ? [["setup", "Setup"]] : [])] as [typeof tab, string][]);
+  const action = (row: PayRow) => {
+    const place = can(row);
+    if (place?.can_pay && row.is_period && row.due_minor !== "0" && row.status !== "needs_rate")
+      return <button type="button" className="hp-button hp-button--small" onClick={() => setPaying(row)}>Pay<span className="visually-hidden"> {row.name}</span></button>;
+    if (place?.can_pay && !row.is_period && row.schedule !== null && Number(row.paid_seconds) > 0 && row.status !== "needs_rate")
+      return <button type="button" className="hp-button hp-button--small" onClick={() => setPayingDates(row)}>Pay dates<span className="visually-hidden"> for {row.name}</span></button>;
+    if (place?.can_rate && needsSetup(row)) return <button type="button" className="hp-button hp-button--small hp-button--secondary" onClick={() => setOpen(row)}>Set up<span className="visually-hidden"> {row.name}</span></button>;
+    return null;
+  };
+  return <section className="team-pay hp-page" aria-labelledby="team-pay-h">
+    <div className="hp-head">
+      <div><h1 id="team-pay-h">Pay</h1><p>Hours × rate for each pay period, what was paid and what is still due.</p></div>
+      {tab === "team" && <div className="hp-head__actions hp-desk-only"><button type="button" className="hp-button hp-button--secondary" onClick={download}>Download CSV</button></div>}
     </div>
+    <nav className="hp-tabs" aria-label="Pay sections">{tabs.map(([id, label]) =>
+      <button key={id} type="button" aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>{label}</button>)}</nav>
     {error && <p role="alert" className="module-message module-message--error">{error}</p>}
     {tab === "advances" && data?.owner && <AdvancesPanel onChanged={refresh} />}
-    {tab === "setup" && data && <SettingsPanel locations={locations} rows={data.rows} initial={location} onChanged={refresh} />}
+    {tab === "setup" && data && <SettingsPanel locations={locations} rows={data.rows} initial={location} onChanged={refresh} onOpen={setOpen} />}
     {tab === "team" && <>
+      <div className="hp-bar">
+        {period === "payday" ? <div className="hp-nav">
+          <button type="button" className="hp-square" aria-label="Previous week" onClick={() => setWeekShift((value) => value - 1)}>‹</button>
+          <strong>Pay days {shortDate(query.from)} – {shortDate(query.through)}<span className="hp-nav__sub">{weekShift === 0 ? "This week" : weekShift < 0 ? `${-weekShift} week${weekShift === -1 ? "" : "s"} ago` : "Coming up"}</span></strong>
+          <button type="button" className="hp-square" aria-label="Next week" onClick={() => setWeekShift((value) => value + 1)}>›</button>
+          {weekShift !== 0 && <button type="button" className="hp-link" onClick={() => setWeekShift(0)}>This week</button>}
+        </div> : <strong>{caption}</strong>}
+        <div className="hp-pills" role="group" aria-label="Show">
+          <button type="button" className="hp-pill" aria-pressed={show === "all"} onClick={() => setShow("all")}>Everyone</button>
+          <button type="button" className="hp-pill" aria-pressed={show === "due"} onClick={() => setShow("due")}>Still due · {scoped.filter((row) => row.due_minor !== "0").length}</button>
+          {scoped.some(needsSetup) && <button type="button" className="hp-pill" aria-pressed={show === "setup"} onClick={() => setShow("setup")}>Needs setup · {scoped.filter(needsSetup).length}</button>}
+        </div>
+      </div>
       <div className="vendors-filters hours-filters">
-        <label className="form-field"><span>Location</span><select value={locations.some((item) => item.id === location) ? location : ""} onChange={(event) => { setLocation(event.target.value); setPerson(""); }}>
+        <label className="form-field"><span>Location</span><select value={locations.some((item) => item.id === location) ? location : ""} onChange={(event) => setLocation(event.target.value)}>
           <option value="">All my locations</option>{locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label className="form-field"><span>Period</span><select value={period} onChange={(event) => setPeriod(event.target.value as Period)}>
+        <label className="form-field"><span>Period</span><select value={period} onChange={(event) => { setPeriod(event.target.value as Period); setWeekShift(0); }}>
           <option value="payday">Pay day this week</option><option value="current">Current pay period</option><option value="last">Last pay period</option><option value="month">This month</option><option value="custom">Custom dates…</option></select></label>
         {period === "custom" && <><label className="form-field"><span>From</span><input type="date" value={custom.from} max={custom.through} onChange={(event) => event.target.value && setCustom({ ...custom, from: event.target.value })} /></label>
           <label className="form-field"><span>To</span><input type="date" value={custom.through} min={custom.from} onChange={(event) => event.target.value && setCustom({ ...custom, through: event.target.value })} /></label></>}
-        <label className="form-field"><span>Employee</span><select value={person} onChange={(event) => setPerson(event.target.value)}><option value="">Everyone</option>{names.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-        <label className="form-field"><span>Status</span><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All</option><option value="due">Still due</option><option value="paid">Paid</option><option value="needs_rate">Needs rate</option><option value="needs_schedule">Needs pay schedule</option></select></label>
       </div>
       {data === null && error === null && <p role="status">Loading team pay…</p>}
-      {data && <div className="pnc-stats" aria-label="Pay totals">
-        <div><span>Paid hours</span><strong>{hoursText(rows.reduce((total, row) => total + Number(row.paid_seconds), 0))}</strong></div>
-        <div><span>Earned</span><strong>{dollars(sumMinor(rows, (row) => row.earned_minor))}</strong></div>
-        <div><span>Paid</span><strong>{dollars(sumMinor(rows, (row) => row.paid_minor))}</strong></div>
-        <div className="pay-due-box"><span>Still due</span><strong>{dollars(sumMinor(rows, (row) => row.due_minor))}</strong></div>
+      {data && <div className="hp-tiles" aria-label="Pay totals">
+        <div className="hp-tile hp-tile--accent"><span>Still due</span><strong>{dollars(sumMinor(rows, (row) => row.due_minor))}</strong><small>{rows.filter((row) => row.due_minor !== "0").length} people</small></div>
+        <div className="hp-tile"><span>Earned</span><strong>{dollars(sumMinor(rows, (row) => row.earned_minor))}</strong><small>{hoursText(rows.reduce((total, row) => total + Number(row.paid_seconds), 0))}</small></div>
+        <div className="hp-tile"><span>Paid</span><strong>{dollars(sumMinor(rows, (row) => row.paid_minor))}</strong><small>so far</small></div>
+        <div className="hp-tile hp-tile--warn"><span>Advances to take back</span><strong>{dollars(advanceLeft)}</strong><small>{data.owner ? "owner only" : ""}</small></div>
       </div>}
-      {data && (rows.length === 0 ? <p className="field-note">{scoped.length === 0 ? "Nobody has a pay day in this period." : "Nobody matches these filters."}</p> : <div className="pnc-table-wrap">
-        <table className="pnc-table pay-table">
+      {setupRows.slice(0, 1).map((row) => <div key={keyOf(row)} className="hp-banner"><span><strong>{row.name}</strong> worked {hoursText(row.paid_seconds)} but {row.status === "needs_rate" ? "has no rate yet" : "has no pay schedule yet"}.</span>
+        {can(row)?.can_rate && <button type="button" className="hp-button hp-button--small hp-button--secondary" onClick={() => setOpen(row)}>{row.status === "needs_rate" ? "Set rate" : "Set schedule"}</button>}</div>)}
+      {data && (rows.length === 0 ? <p className="field-note">{scoped.length === 0 ? "Nobody has a pay day in this period." : "Nobody matches these filters."}</p> : <div className="hp-table-wrap">
+        <table className="hp-table hp-table--pay pay-table">
           <caption className="visually-hidden">{caption}</caption>
-          <thead><tr><th scope="col">Person</th><th scope="col">Location</th><th scope="col">Pay period</th><th scope="col" className="pnc-num">Rate</th><th scope="col" className="pnc-num">Hours</th>
-            <th scope="col" className="pnc-num">Earned</th><th scope="col" className="pnc-num">Paid</th><th scope="col" className="pnc-num">Still due</th><th scope="col">Status</th><th scope="col"><span className="visually-hidden">Action</span></th></tr></thead>
-          <tbody>{rows.map((row) => { const place = can(row); return <tr key={keyOf(row)}>
-            <th scope="row"><button type="button" className="pnc-row__open" onClick={() => setOpen(row)} aria-label={`${labels.get(row.person_id) ?? row.name} at ${row.location_name}: pay`}>{labels.get(row.person_id) ?? row.name}</button>
-              <small className="hours-row__phone">{row.is_period ? `${periodText(row.period_start, row.period_end)} · ` : ""}{hoursText(row.paid_seconds)} · earned {dollars(row.earned_minor)}</small></th>
-            <td data-label="Location">{row.location_name}</td>
-            <td data-label="Pay period">{row.is_period ? <>{periodText(row.period_start, row.period_end)}<small className="field-note"> · payday {shortDate(row.period_end, true)}</small></> : scheduleText(row.schedule)}</td>
-            <td data-label="Rate" className="pnc-num">{row.rate ? rateText(row.rate) : row.has_rate ? "Set by owner" : "—"}</td>
-            <td data-label="Hours" className="pnc-num">{hoursText(row.paid_seconds)}</td>
-            <td data-label="Earned" className="pnc-num">{dollars(row.earned_minor)}</td>
-            <td data-label="Paid" className="pnc-num">{dollars(row.paid_minor)}</td>
-            <td data-label="Still due" className="pnc-num"><strong>{dollars(row.due_minor)}</strong></td>
+          <thead><tr><th scope="col" style={{ width: "26%" }}>Person</th><th scope="col" className="hp-num">Hours</th><th scope="col" className="hp-num">Rate</th>
+            <th scope="col" className="hp-num">Earned</th><th scope="col" className="hp-num">Paid</th><th scope="col" className="hp-num">Still due</th><th scope="col">Status</th><th scope="col"><span className="visually-hidden">Action</span></th></tr></thead>
+          <tbody>{rows.map((row) => <tr key={keyOf(row)}>
+            <th scope="row"><button type="button" className="hp-person" onClick={() => setOpen(row)} aria-label={`${labels.get(row.person_id) ?? row.name} at ${row.location_name}: pay`}>
+              <span className="hp-avatar" aria-hidden="true">{initials(row.name)}</span>
+              <span><strong>{labels.get(row.person_id) ?? row.name}</strong>
+                <small className="hp-desk-only">{locations.length > 1 ? `${row.location_name} · ` : ""}{row.is_period ? `${periodText(row.period_start, row.period_end)} · pay day ${shortDate(row.period_end, true)}` : scheduleText(row.schedule)}</small>
+                <small className="hp-phone-only">{hoursText(row.paid_seconds)}{row.rate ? ` × ${rateText(row.rate)}` : ""} = {dollars(row.earned_minor)}{row.paid_minor !== "0" ? ` · paid ${dollars(row.paid_minor)}` : ""}</small></span>
+            </button></th>
+            <td data-label="Hours" className="hp-num hp-desk-only">{hoursText(row.paid_seconds)}</td>
+            <td data-label="Rate" className="hp-num hp-desk-only">{row.rate ? rateText(row.rate) : row.has_rate ? "Set by owner" : "—"}</td>
+            <td data-label="Earned" className="hp-num hp-desk-only">{dollars(row.earned_minor)}</td>
+            <td data-label="Paid" className="hp-num hp-desk-only">{dollars(row.paid_minor)}</td>
+            <td data-label="Still due" className="hp-num hp-desk-only"><strong>{dollars(row.due_minor)}</strong></td>
             <td data-label="Status"><Status row={row} /></td>
-            <td className="pay-row__action">{place?.can_pay && row.is_period && row.due_minor !== "0" && row.status !== "needs_rate"
-              ? <button type="button" className="module-button" onClick={() => setPaying(row)}>Pay<span className="visually-hidden"> {row.name}</span></button>
-              : place?.can_pay && !row.is_period && row.schedule !== null && Number(row.paid_seconds) > 0 && row.status !== "needs_rate"
-              ? <button type="button" className="module-button" onClick={() => setPayingDates(row)}>Pay dates<span className="visually-hidden"> for {row.name}</span></button>
-              : place?.can_rate && (row.status === "needs_rate" || row.status === "needs_schedule") ? <button type="button" className="module-button module-button--secondary" onClick={() => setOpen(row)}>Set up<span className="visually-hidden"> {row.name}</span></button> : null}</td>
-          </tr>; })}</tbody>
-          <tfoot><tr><th scope="row" colSpan={4}>Total · {rows.length} {rows.length === 1 ? "row" : "rows"}</th><td className="pnc-num">{hoursText(rows.reduce((total, row) => total + Number(row.paid_seconds), 0))}</td>
-            <td className="pnc-num">{dollars(sumMinor(rows, (row) => row.earned_minor))}</td><td className="pnc-num">{dollars(sumMinor(rows, (row) => row.paid_minor))}</td>
-            <td className="pnc-num">{dollars(sumMinor(rows, (row) => row.due_minor))}</td><td /><td /></tr></tfoot>
+            <td className="hp-pay-action pay-row__action">{action(row)}</td>
+          </tr>)}</tbody>
+          <tfoot><tr><th scope="row">Total · {rows.length} {rows.length === 1 ? "row" : "rows"}</th><td className="hp-num">{hoursText(rows.reduce((total, row) => total + Number(row.paid_seconds), 0))}</td><td><br /></td>
+            <td className="hp-num">{dollars(sumMinor(rows, (row) => row.earned_minor))}</td><td className="hp-num">{dollars(sumMinor(rows, (row) => row.paid_minor))}</td>
+            <td className="hp-num">{dollars(sumMinor(rows, (row) => row.due_minor))}</td><td /><td /></tr></tfoot>
         </table>
       </div>)}
-      {data && <p className="field-note">Someone who works at two locations gets a row for each (the rate can differ). Hours use the scheduled time within each location&apos;s on-time minutes. Overtime is added only where a location turns it on.
-        {" "}<button type="button" className="text-link pnc-days__csv" onClick={download}>Download CSV</button></p>}
+      {data && <p className="hp-muted">Hours come from Hours with the on-time rule applied. Someone who works at two locations gets a row for each (the rate can differ). Overtime is added only where a location turns it on. Click a name for days, payments and advances.</p>}
     </>}
     {open && <PersonDialog key={keyOf(open)} row={open} onClose={() => setOpen(null)} onPay={(row) => { setOpen(null); setPaying(row); }} onPayDates={(row) => { setOpen(null); setPayingDates(row); }} onChanged={refresh} />}
     {payingDates && <RangePayDialog key={`${keyOf(payingDates)}:dates`} row={payingDates} onClose={() => setPayingDates(null)} onDone={() => { setPayingDates(null); refresh(); }} />}

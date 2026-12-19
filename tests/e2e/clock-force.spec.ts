@@ -36,7 +36,7 @@ test('Clock: an owner force-clocks someone out; a forgotten clock is closed by t
     await owner.goto(`/workforce?location=${location}`);
     const now = owner.getByRole('region', { name: 'Clocked in now' });
     await expect(now).toContainText('Live employee');
-    await now.getByRole('button', { name: 'Force clock out' }).click();
+    await now.getByRole('button', { name: /^Clock out / }).click();
     const dialog = owner.getByRole('dialog');
     await expect(dialog.getByText('no later than the end of the shift')).toBeVisible();
     await owner.screenshot({ path: info.outputPath('force-clock.png') });

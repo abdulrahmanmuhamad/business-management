@@ -47,13 +47,15 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
     // Capture the chip's choice now: Escape can unmount the form before its deferred click capture runs.
     if (formRef.current !== null) writeFields(formRef.current, { amount: value });
   };
+  // The row follows the team list (see TeamPay), so an advance approved just before opening appears once the list refreshes.
+  const { employee_location_id: person, period_start: from, period_end: through, advance_left_minor: advanceLeft } = row;
   useEffect(() => {
-    if (!owner || row.advance_left_minor === null || row.advance_left_minor === "0") return;
+    if (!owner || advanceLeft === null || advanceLeft === "0") return;
     let live = true;
-    apiGet<PayPerson>(`/api/v1/pay/person?employee_location=${row.employee_location_id}&from=${row.period_start}&through=${row.period_end}`)
+    apiGet<PayPerson>(`/api/v1/pay/person?employee_location=${person}&from=${from}&through=${through}`)
       .then((detail) => { if (live) setAdvances((detail.advances ?? []).filter((item) => item.state === "approved" && item.left_minor !== "0")); }).catch(() => undefined);
     return () => { live = false; };
-  }, [owner, row]);
+  }, [owner, person, from, through, advanceLeft]);
   const cash = toMinor(amount), back = takeBack ? toMinor(takeBack.amount) : "0";
   const total = cash !== null && back !== null ? BigInt(cash) + BigInt(back) : null;
   const after = total === null ? null : BigInt(row.paid_minor) + total;
@@ -577,6 +579,6 @@ export function TeamPay({ initialLocationId }: { readonly initialLocationId: str
     </>}
     {open && <PersonDialog key={keyOf(open)} row={open} onClose={() => setOpen(null)} onPay={(row) => { setOpen(null); setPaying(row); }} onPayDates={(row) => { setOpen(null); setPayingDates(row); }} onChanged={refresh} />}
     {payingDates && <RangePayDialog key={`${keyOf(payingDates)}:dates`} row={payingDates} onClose={() => setPayingDates(null)} onDone={() => { setPayingDates(null); refresh(); }} />}
-    {paying && <PayDialog key={keyOf(paying)} row={paying} owner={data?.owner ?? false} onClose={() => setPaying(null)} onDone={() => { setPaying(null); refresh(); }} />}
+    {paying && <PayDialog key={keyOf(paying)} row={data?.rows.find((item) => keyOf(item) === keyOf(paying)) ?? paying} owner={data?.owner ?? false} onClose={() => setPaying(null)} onDone={() => { setPaying(null); refresh(); }} />}
   </section>;
 }

@@ -56,7 +56,13 @@ function refused(value: unknown): Response {
   return error("UNAVAILABLE", 503);
 }
 
-async function context(request: Request, mutation: boolean) {
+/** Owner, 18 Dec 2026: each Pay screen reads from its own 30-a-minute allowance (team list, one person, settings, advances),
+ * keyed by location where the request names one, as other modules do. One shared Pay allowance ran out on a busy pay day
+ * ("Pay is unavailable right now. Too many requests at once."). Payments and changes keep their single 30-a-minute limit. */
+type PayReadBucket = "payroll.pay.read" | "payroll.pay.team.read" | "payroll.pay.person.read" | "payroll.pay.settings.read" | "payroll.pay.advances.read";
+const NO_LOCATION = "00000000-0000-0000-0000-000000000000";
+
+async function context(request: Request, mutation: boolean, bucket: PayReadBucket = "payroll.pay.read", locationId: string = NO_LOCATION) {
   if (!(mutation ? requireSameOrigin(request) : requireSameOriginRead(request))) return error("FORBIDDEN", 403);
   const value = await authenticatedContext().catch(() => undefined);
   if (value === undefined) return error("UNAVAILABLE", 503);
@@ -65,7 +71,7 @@ async function context(request: Request, mutation: boolean) {
   const limited = mutation
     ? consumeBusinessMutationRateLimit({ actorUserId: value.session.user.id, tenantId: value.policy.tenantId, operation: "payroll.pay.mutate" })
     : consumeBusinessReadRateLimit({ actorUserId: value.session.user.id, tenantId: value.policy.tenantId, sessionId: value.session.session.id,
-        supportGrantId: null, locationId: "00000000-0000-0000-0000-000000000000", operation: "payroll.pay.read" });
+        supportGrantId: null, locationId, operation: bucket });
   if (!limited.allowed) return error("RATE_LIMITED", 429);
   return { sessionId: value.session.session.id };
 }
@@ -78,7 +84,7 @@ const only = (query: URLSearchParams, allowed: readonly string[]) => [...query.k
 
 /** GET /api/v1/pay/team?mode=payday|current|last|range&from=&through=[&location=] */
 export async function teamPayGET(request: Request) {
-  const ctx = await context(request, false); if (ctx instanceof Response) return ctx;
+  const ctx = await context(request, false, "payroll.pay.team.read"); if (ctx instanceof Response) return ctx;
   const query = new URL(request.url).searchParams, mode = query.get("mode"), from = query.get("from"), through = query.get("through"), raw = query.get("location");
   const location = raw === null || raw === "" ? null : uuidString(raw);
   if (!["payday", "current", "last", "range"].includes(mode ?? "") || !isDate(from) || !isDate(through) || from > through ||
@@ -89,7 +95,7 @@ export async function teamPayGET(request: Request) {
 
 /** GET /api/v1/pay/person?employee_location=&from=&through= */
 export async function payPersonGET(request: Request) {
-  const ctx = await context(request, false); if (ctx instanceof Response) return ctx;
+  const ctx = await context(request, false, "payroll.pay.person.read"); if (ctx instanceof Response) return ctx;
   const query = new URL(request.url).searchParams, rel = query.get("employee_location"), from = query.get("from"), through = query.get("through");
   if (!isId(rel) || !isDate(from) || !isDate(through) || from > through || !only(query, ["employee_location", "from", "through"])) return invalid();
   try { return success(await readPayPerson(policyPool(), { sessionId: ctx.sessionId, employeeLocationId: rel, from, through })); }
@@ -115,7 +121,7 @@ export async function payRecordPOST(request: Request) {
 
 /** GET /api/v1/pay/range?employee_location=&from=&through= — what is due for chosen dates, by pay period (migration 267). */
 export async function payRangeGET(request: Request) {
-  const ctx = await context(request, false); if (ctx instanceof Response) return ctx;
+  const ctx = await context(request, false, "payroll.pay.person.read"); if (ctx instanceof Response) return ctx;
   const query = new URL(request.url).searchParams, rel = query.get("employee_location"), from = query.get("from"), through = query.get("through");
   if (!isId(rel) || !isDate(from) || !isDate(through) || from > through || !only(query, ["employee_location", "from", "through"])) return invalid();
   try { return success(await readPayRangeQuote(policyPool(), { sessionId: ctx.sessionId, employeeLocationId: rel, from, through })); }
@@ -174,7 +180,7 @@ export async function paySettingsRoute(request: Request, route: { params: Promis
   const { locationId } = await route.params;
   if (uuidString(locationId) === null) return error("NOT_FOUND", 404);
   const mutation = request.method === "POST";
-  const ctx = await context(request, mutation); if (ctx instanceof Response) return ctx;
+  const ctx = await context(request, mutation, "payroll.pay.settings.read", locationId); if (ctx instanceof Response) return ctx;
   if (!mutation) {
     try { return success(await readPaySettings(policyPool(), { sessionId: ctx.sessionId, locationId })); } catch (e) { return refused(e); }
   }
@@ -198,7 +204,7 @@ export async function paySettingsRoute(request: Request, route: { params: Promis
 
 /** GET /api/v1/pay/advances (owner only) */
 export async function payAdvancesGET(request: Request) {
-  const ctx = await context(request, false); if (ctx instanceof Response) return ctx;
+  const ctx = await context(request, false, "payroll.pay.advances.read"); if (ctx instanceof Response) return ctx;
   if (new URL(request.url).searchParams.size !== 0) return invalid();
   try { return success(await readPayAdvances(policyPool(), { sessionId: ctx.sessionId })); } catch (e) { return refused(e); }
 }
@@ -238,7 +244,7 @@ export async function myPayPeriodsGET(request: Request) {
 
 /** GET /api/v1/locations/:id/pay-employee?employee_location= — the person's last few pay periods (dates only). Migration 195. */
 export async function payEmployeePeriodsGET(request: Request, locationId: string) {
-  const ctx = await context(request, false); if (ctx instanceof Response) return ctx;
+  const ctx = await context(request, false, "payroll.pay.read", isId(locationId) ? locationId : NO_LOCATION); if (ctx instanceof Response) return ctx;
   const query = new URL(request.url).searchParams, rel = query.get("employee_location");
   if (!isId(locationId) || !isId(rel) || !only(query, ["employee_location"])) return invalid();
   try { return success(await readPayPeriodsForOperations(policyPool(), { sessionId: ctx.sessionId, locationId, employeeLocationId: rel })); }

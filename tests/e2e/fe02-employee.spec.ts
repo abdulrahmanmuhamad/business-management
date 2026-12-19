@@ -247,8 +247,8 @@ test('FE02 all Safe Drop destinations, own correction history and separately den
     const opened = await openEntry(page, 'Weekend Safe Drop'); await expect(opened.getByRole('button', { name: 'Cancel entry', exact: true })).toHaveCount(0);
     await opened.getByRole('button', { name: 'Change details', exact: true }).click(); const correct = page.getByRole('dialog', { name: 'Change entry', exact: true });
     await correct.getByLabel('Amount').fill('99.99');
-    await page.route(url => url.pathname === `/api/v1/locations/${loc}/transactions-day`, intercepted => intercepted.fulfill({ status: 503, json: { message: 'Synthetic cash transport failure' } }), { times: 1 });
-    await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(page.getByText(/didn’t load$/u).first()).toBeVisible(); await expect(correct.getByLabel('Amount')).toHaveValue('99.99'); await page.unrouteAll({ behavior: 'wait' });
+    await page.route(url => url.pathname === `/api/v1/locations/${loc}/transactions-day`, intercepted => intercepted.fulfill({ status: 503, json: { message: 'Synthetic cash transport failure' } }));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(page.getByText(/didn’t load$/u).first()).toBeVisible(); await expect(page.getByText('What you see is from the last time it loaded.')).toBeVisible(); await expect(correct.getByLabel('Amount')).toHaveValue('99.99'); await page.unrouteAll({ behavior: 'wait' });
     const before = await (await context.request.get(`/api/v1/locations/${loc}/safe-drops/${id}`, { headers })).json();
     await correct.getByLabel('Amount').fill('13.45'); await correct.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(page.getByText('Changes saved.')).toBeVisible(); await expect(page.getByRole('region', { name: 'History' }).getByRole('listitem')).toHaveCount(2);

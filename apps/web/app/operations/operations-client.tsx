@@ -121,6 +121,8 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
   const own = entries.filter((entry) => entry.mine), bare = entries.filter(missesPhoto);
   const todos = both ? dayTodos({ entries, ebt: ebt.data, pnc: pncDay, labels, clock: new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: timezone }) }) : [];
   const missing = [...(drops.error ? ["safe drops"] : []), ...(payouts.error ? ["payouts"] : []), ...(pnc.error ? ["the PNC report"] : []), ...(ebt.error ? ["EBT"] : [])];
+  // Every part that failed still shows what it read before (a refresh that failed), so nothing on the page is blank.
+  const stale = [drops, payouts, pnc, ebt].every((part: Part<unknown>) => part.error === "" || part.data !== null);
   const chips = (text: Readonly<Record<Show, string>>) => shows.map((show) => <button key={show} type="button" className="tx-chip" aria-pressed={filters.show === show} onClick={() => change({ show })}>{text[show]} {showCount(entries, show)}</button>);
   const chipNames = { all: "All", drops: "Safe drops", payouts: "Payouts", photo: "No photo", cancelled: "Cancelled" } as const;
   const who = (id: string) => <select id={id} value={filters.who} onChange={(event) => change({ who: event.target.value })}><option value="">Everyone</option><option value="me">Only mine</option>{authors.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>;
@@ -137,7 +139,7 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
     {notice !== "" && <p className="module-message module-message--success" role="status">{notice}</p>}
     {accessMessage !== "" && <p className="module-message module-message--idle">{accessMessage}</p>}
     {missing.length > 0 && <section className="tx-card tx-state" role="alert"><span><TxPill tone="bad">Couldn’t load</TxPill></span><strong>{`${missing.join(" and ").replace(/^./u, (first) => first.toUpperCase())} didn’t load`}</strong>
-      <p>{drops.error && payouts.error ? "Nothing can be shown for this day until it loads." : "Everything else is shown. Its total is left blank, not $0.00, until it loads."}</p><button type="button" className="module-button module-button--secondary" onClick={() => void load()}>Try again</button></section>}
+      <p>{stale ? "What you see is from the last time it loaded." : drops.error && payouts.error ? "Nothing can be shown for this day until it loads." : "Everything else is shown. Its total is left blank, not $0.00, until it loads."}</p><button type="button" className="module-button module-button--secondary" onClick={() => void load()}>Try again</button></section>}
 
     {isEmployee ? <div className="tx-cards tx-cards--two" aria-label="My totals">
       <section className="tx-card" aria-label="My safe drops"><span className="tx-small">My safe drops</span>{failed("Safe drops", drops) ?? <><strong className="tx-figure">{drops.data === null ? "…" : moneyText(dropTotals(own).total)}</strong><span className="tx-small">{count(dropTotals(own).count, "entry", "entries")}</span></>}</section>

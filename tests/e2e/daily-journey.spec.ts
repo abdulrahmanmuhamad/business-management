@@ -184,7 +184,7 @@ test("BM-024B assignment-only reads, exact manager delegation and revoked Fuel r
   const [a, m, owner] = contexts; if (!a || !m || !owner) throw Error("Missing fixture contexts");
   try {
     const employeePage = await a.newPage(); await employeePage.goto(`/operations?location=${location}`);
-    await expect(employeePage.getByRole("region", { name: "My safe drops" })).toBeVisible();
+    await expect(employeePage.getByRole("region", { name: "Safe drops", exact: true })).toBeVisible();
     await expect(employeePage.getByRole("link", { name: "My entries", exact: true }).first()).toBeVisible();
     const ownerHeaders = { origin: "http://localhost:3100", "sec-fetch-site": "same-origin" }, ledger = `/api/v1/locations/${location}/fuel-ledger`;
     const today = (await (await owner.request.get(`${ledger}?through=2026-01-01`, { headers: ownerHeaders })).json() as { today: string }).today;

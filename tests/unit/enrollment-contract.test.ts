@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("9a91f1a942cc08dafa268f1e53d41dd236d648db4837b1e823e4a851114ca562");
+      .toBe("b3bf1851abeeae0e55a72587f0f57ae282b60dcb8ef795722dcc6b9c539f47ed");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -286,6 +286,32 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(createHash('sha256').update(dayParentBytes).digest('hex')).toBe('8b746d9a3b09a6c6af672248932a9e446637b9936fb2753b070d2b31c0f77c8b');
     expect(dayDelta.parent_file_sha256).toBe('8b746d9a3b09a6c6af672248932a9e446637b9936fb2753b070d2b31c0f77c8b');
     const dayParent=JSON.parse(dayParentBytes.toString('utf8')) as CommercialDocument;
+    // "Didn't use PNC" (owner, 20 Dec 2026; migration 276) layers on that: two operations, and a receipt that says it was
+    // marked not used and then has no photo.
+    const unusedDeltaBytes=readFileSync('docs/m0/contracts/pnc-not-used-contract-delta.json');
+    expect(createHash('sha256').update(unusedDeltaBytes).digest('hex')).toBe('59e9ac4efc1cc6cbdd083e43c9b90715090659873badc7653336a23fe0263249');
+    const unusedDelta=JSON.parse(unusedDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;
+      changed_operations:Record<string,unknown>;new_schemas:Record<string,string>;changed_schemas:Record<string,{before:string;after:string}>};
+    const unusedParentBytes=execFileSync('git',['show',unusedDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(unusedParentBytes).digest('hex')).toBe('9a91f1a942cc08dafa268f1e53d41dd236d648db4837b1e823e4a851114ca562');
+    expect(unusedDelta.parent_file_sha256).toBe('9a91f1a942cc08dafa268f1e53d41dd236d648db4837b1e823e4a851114ca562');
+    const unusedParent=JSON.parse(unusedParentBytes.toString('utf8')) as CommercialDocument;
+    function restorePncNotUsedBaseline(current:CommercialDocument):void{
+      expect(Object.keys(unusedDelta.new_operations)).toEqual(["post /locations/{locationId}/pnc-days/{date}/not-used","post /locations/{locationId}/pnc-receipts/{receiptId}/undo-not-used"]);
+      for(const[key,hash]of Object.entries(unusedDelta.new_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(unusedParent.paths[path],key).toBeUndefined();
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing PNC not used operation');
+        expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(current.paths,path);
+      }
+      expect(unusedDelta.changed_operations).toEqual({});expect(unusedDelta.new_schemas).toEqual({});
+      expect(Object.keys(unusedDelta.changed_schemas).sort()).toEqual(["CodePncDay","CodePncReceipt","CodePncReceiptDetail","CodeTransactionsDayPnc"]);
+      for(const[name,patch]of Object.entries(unusedDelta.changed_schemas)){
+        expect(operationHash(unusedParent.components.schemas[name]),name).toBe(patch.before);expect(operationHash(current.components.schemas[name]),name).toBe(patch.after);
+        current.components.schemas[name]=structuredClone(unusedParent.components.schemas[name]);
+      }
+      expect(current).toEqual(unusedParent);
+    }
     function restoreTransactionsDayBaseline(current:CommercialDocument):void{
       expect(Object.keys(dayDelta.new_operations)).toEqual(["get /locations/{locationId}/transactions-day"]);
       for(const[key,hash]of Object.entries(dayDelta.new_operations)){
@@ -499,6 +525,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restorePncNotUsedBaseline(current);
       restoreTransactionsDayBaseline(current);
       restorePncDayBaseline(current);
       restoreHoursRequestsBaseline(current);

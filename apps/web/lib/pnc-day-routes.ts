@@ -1,6 +1,6 @@
 import {
-  correctPncReceiptTotal, databaseErrorCode, databaseErrorConstraint, readPncDay, readPncMonth, readPncReceipt, readPncSetup, savePncReason, savePncSetup,
-  sendPncReceipt, submitPncReceipt, typePncReceipt
+  correctPncReceiptTotal, databaseErrorCode, databaseErrorConstraint, markPncDayNotUsed, readPncDay, readPncMonth, readPncReceipt, readPncSetup, savePncReason, savePncSetup,
+  sendPncReceipt, submitPncReceipt, typePncReceipt, undoPncDayNotUsed
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
 import { idempotencyKey, requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
@@ -33,6 +33,11 @@ function refused(value: unknown): Response {
     pnc_receipt_same_total: [422, "That is the total already saved."],
     pnc_receipt_version: [409, "Someone changed this receipt. Reload and try again."],
     pnc_receipt_typeable: [409, "This receipt was already saved. Reload to see it."],
+    pnc_not_used_day: [422, "Pick today or a day that is over, within the last year."],
+    pnc_not_used_day_own: [422, "You can mark today or yesterday. Ask a manager for an earlier day."],
+    pnc_not_used_undo_over: [422, "You can undo this only during your shift. Ask a manager."],
+    pnc_day_has_receipt: [409, "This day already has a receipt. Reload to see it."],
+    pnc_day_receipt_waiting: [409, "A receipt photo for this day is being read or waits for a manager to type its total."],
     pnc_reason: [422, "Write the reason in 1,000 characters or less."],
     pnc_reason_version: [409, "Someone changed the reason. Reload and try again."],
     pnc_difference_changed: [409, "The difference changed since you opened this day. Check the new difference and save again."],
@@ -118,6 +123,24 @@ export async function pncReceiptsPOST(request: Request, { params }: Params) {
     || dated && !isDate(input.receipt_date)) return invalid();
   try { return success(await submitPncReceipt(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, evidenceId: String(input.evidence_id),
     evidenceVersion: Number(input.evidence_version), key, receiptDate: dated ? String(input.receipt_date) : null }), 201); }
+  catch (e) { return refused(e); }
+}
+
+/** POST {}: the PNC machine was not used that day. Saves a $0.00 receipt without a photo and compares it as usual. */
+export async function pncNotUsedPOST(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request);
+  if (ctx.date === undefined || input === null || Object.keys(input).length !== 0) return invalid();
+  try { return success(await markPncDayNotUsed(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, date: ctx.date })); }
+  catch (e) { return refused(e); }
+}
+
+/** POST { expected_version }: takes "not used" back. */
+export async function pncNotUsedUndoPOST(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request);
+  if (ctx.receiptId === undefined || input === null || !keys(input, "expected_version") || !Number.isSafeInteger(input.expected_version)) return invalid();
+  try { return success(await undoPncDayNotUsed(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, receiptId: ctx.receiptId, expectedVersion: Number(input.expected_version) })); }
   catch (e) { return refused(e); }
 }
 

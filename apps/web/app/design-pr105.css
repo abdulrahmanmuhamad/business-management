@@ -726,7 +726,8 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .pnc-days__head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); flex-wrap: wrap; }
 .pnc-days__head h2 { margin: 0; }
 .pnc-days__head .field-note { margin: 4px 0 0; }
-.pnc-days__add { min-height: 48px; }
+.pnc-days__add { display: flex; gap: 10px; flex-wrap: wrap; }
+.pnc-days__add .module-button { min-height: 48px; flex: 1 1 auto; }
 .pnc-days__month { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); max-width: 420px; }
 .pnc-days__month .module-button { min-width: 44px; min-height: 44px; }
 .pnc-days__csv { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }

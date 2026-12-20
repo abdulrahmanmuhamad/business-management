@@ -23,7 +23,10 @@ export interface PncReceipt {
   readonly period_ended: string | null;
   /** Saved receipts: whether the day's PNC Safe drops equal the Day Totals total. */
   readonly matches: boolean | null;
-  readonly evidence_id: string;
+  /** The day was marked "Didn't use PNC" (migration 276): a $0.00 receipt without a photo. */
+  readonly not_used: boolean;
+  /** Null only for a day marked not used. */
+  readonly evidence_id: string | null;
   readonly submitted_by: string;
   readonly submitted_at: string;
   readonly typed_by: string | null;
@@ -48,7 +51,7 @@ export interface PncDay {
   readonly date: string;
   readonly drops_cents: number;
   readonly drop_count: number;
-  readonly receipt: { readonly id: string; readonly total_cents: number; readonly report_number: string | null; readonly typed: boolean } | null;
+  readonly receipt: { readonly id: string; readonly total_cents: number; readonly report_number: string | null; readonly typed: boolean; readonly not_used: boolean } | null;
   readonly difference_cents: number | null;
   readonly reason: { readonly text: string; readonly by: string; readonly version: number } | null;
   readonly status: PncDayStatus;
@@ -140,6 +143,14 @@ export const typePncReceipt = (pool: DatabasePool, input: {
   sessionId: string; locationId: string; receiptId: string; expectedVersion: number; date: string; cents: number;
 }) => call<PncReceipt>(pool, "SELECT bm.pnc_receipt_type($1,$2,$3,$4,$5::date,$6::bigint) AS result",
   [input.sessionId, input.locationId, input.receiptId, input.expectedVersion, input.date, input.cents]);
+
+/** The PNC machine was not used that day: saves a $0.00 receipt, no photo and no reader (migration 276). */
+export const markPncDayNotUsed = (pool: DatabasePool, input: { sessionId: string; locationId: string; date: string }) =>
+  call<PncReceipt>(pool, "SELECT bm.pnc_day_not_used($1,$2,$3::date) AS result", [input.sessionId, input.locationId, input.date]);
+
+/** Takes "not used" back; the day has no receipt again. */
+export const undoPncDayNotUsed = (pool: DatabasePool, input: { sessionId: string; locationId: string; receiptId: string; expectedVersion: number }) =>
+  call<PncReceipt>(pool, "SELECT bm.pnc_day_not_used_undo($1,$2,$3,$4) AS result", [input.sessionId, input.locationId, input.receiptId, input.expectedVersion]);
 
 /** Corrects the total of a saved receipt that was read wrong (migration 274). */
 export const correctPncReceiptTotal = (pool: DatabasePool, input: { sessionId: string; locationId: string; receiptId: string; expectedVersion: number; cents: number }) =>

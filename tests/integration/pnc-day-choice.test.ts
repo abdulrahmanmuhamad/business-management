@@ -108,8 +108,10 @@ describe("choosing the PNC day", () => {
     await expect(change(entry, "PNC Safe", shift(today, -400))).rejects.toEqual(refused("pnc_day_range"));
     await expect(change(entry, "Reg Safe", today)).rejects.toEqual(refused("pnc_day_range"));
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay(), saturday = shift(today, -((weekday + 1) % 7) - 7);
+    // On a Sunday this Saturday already has a drop from the test above.
+    const before = (await day(saturday)).drops_cents;
     expect((await change(entry, "PNC Safe", saturday)).safeDrop.pncDay).toBe(saturday);
-    expect((await day(saturday)).drops_cents).toBe(300);
+    expect((await day(saturday)).drops_cents).toBe(before + 300);
     expect((await change(entry, "PNC Safe", today, { version: 2 })).safeDrop.pncDay).toBe(today);
   });
 

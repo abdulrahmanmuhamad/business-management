@@ -71,6 +71,7 @@ dialog.tx-panel .module-stack { background: none; }
 .tx-date, .tx-tabs, .tx-head__notice, .tx-head__actions { grid-column: 1 / -1; min-width: 0; }
 .tx-date { display: flex; align-items: center; gap: 8px; }
 .tx-square { flex: 0 0 44px; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--control-border); border-radius: 10px; background: var(--surface); color: var(--text); cursor: pointer; }
+.tx-square:disabled { opacity: 0.45; cursor: not-allowed; }
 .tx-date__day { position: relative; flex: 1 1 auto; height: 44px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; border: 1px solid var(--control-border); border-radius: 10px; background: var(--surface); font-size: 15px; font-weight: 700; white-space: nowrap; }
 .tx-date__day svg { color: var(--accent); }
 .tx-date__day input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }

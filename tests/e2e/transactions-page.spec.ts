@@ -219,7 +219,12 @@ for (const width of [1440, 390]) test(`an employee sees their own entries first,
   try {
     await page.goto(`/operations?location=${d.f.location}&date=${day}&module=cash`);
     await expect(page.getByRole("heading", { level: 1, name: "Transactions" })).toBeVisible();
-    await expect(card(page, "My safe drops")).toContainText("$85.00"); await expect(card(page, "My payouts")).toContainText("$0.00"); await expect(entries(page)).toHaveCount(1);
+    // The day's total for everyone, with the employee's own share under it; the private payment adds no amount.
+    await expect(card(page, "Safe drops")).toContainText("Safe drops today"); await expect(card(page, "Safe drops")).toContainText("$685.00");
+    await expect(card(page, "Safe drops")).toContainText("2 entries"); await expect(card(page, "Safe drops")).toContainText("Mine$85.00");
+    await expect(card(page, "Payouts")).toContainText("$0.00"); await expect(card(page, "Payouts")).toContainText("Mine$0.00");
+    await expect(card(page, "Payouts")).toContainText("1 entry, 1 private"); await expect(card(page, "Payouts")).not.toContainText("$300.00");
+    await expect(entries(page)).toHaveCount(1);
     await expect(card(page, "Still to do")).toHaveCount(0); await expect(page.getByRole("button", { name: "Names and alerts" })).toHaveCount(0); await shot(page, `mine-${width}`, true);
     await page.getByRole("button", { name: "Everyone today" }).click(); await expect(entries(page)).toHaveCount(3);
     const hidden = entries(page).filter({ hasText: "Employee payment · Private" }); await expect(hidden).toHaveCount(1); await expect(hidden).not.toContainText("$300.00"); await expect(hidden).not.toContainText("Omar"); await shot(page, `everyone-${width}`);

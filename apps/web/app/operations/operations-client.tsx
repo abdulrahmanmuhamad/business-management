@@ -141,10 +141,18 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
     {missing.length > 0 && <section className="tx-card tx-state" role="alert"><span><TxPill tone="bad">Couldn’t load</TxPill></span><strong>{`${missing.join(" and ").replace(/^./u, (first) => first.toUpperCase())} didn’t load`}</strong>
       <p>{stale ? "What you see is from the last time it loaded." : drops.error && payouts.error ? "Nothing can be shown for this day until it loads." : "Everything else is shown. Its total is left blank, not $0.00, until it loads."}</p><button type="button" className="module-button module-button--secondary" onClick={() => void load()}>Try again</button></section>}
 
-    {isEmployee ? <div className="tx-cards tx-cards--two" aria-label="My totals">
-      <section className="tx-card" aria-label="My safe drops"><span className="tx-small">My safe drops</span>{failed("Safe drops", drops) ?? <><strong className="tx-figure">{drops.data === null ? "…" : moneyText(dropTotals(own).total)}</strong><span className="tx-small">{count(dropTotals(own).count, "entry", "entries")}</span></>}</section>
-      <section className="tx-card" aria-label="My payouts"><span className="tx-small">My payouts</span>{failed("Payouts", payouts) ?? <><strong className="tx-figure">{payouts.data === null ? "…" : moneyText(payoutTotals(own).total)}</strong><span className="tx-small">{count(payoutTotals(own).count, "entry", "entries")}</span></>}</section>
-    </div> : <div className={`tx-cards${seePnc && pncDay !== null ? "" : " tx-cards--three"}`}>
+    {isEmployee ? (() => {
+      // Owner, 20 Dec 2026: the day's total for everyone, with the employee's own share under it. Every amount in it is
+      // already on the "Everyone" list; private employee payments have no amount here and are only counted as not shown.
+      const today = date === defaultBusinessDate, mineDrops = dropTotals(own), minePay = payoutTotals(own); // private payments: counted, never added
+      const line = (cents: bigint) => <dl className="tx-lines"><div><dt>Mine</dt><dd>{moneyText(cents)}</dd></div></dl>;
+      return <div className="tx-cards tx-cards--two" aria-label="Totals">
+        <section className="tx-card" aria-label="Safe drops"><span className="tx-small">{today ? "Safe drops today" : "Safe drops"}</span>
+          {failed("Safe drops", drops) ?? <><strong className="tx-figure">{drops.data === null ? "…" : moneyText(dropSum.total)}</strong>{drops.data !== null && <><span className="tx-small">{count(dropSum.count, "entry", "entries")}</span>{line(mineDrops.total)}</>}</>}</section>
+        <section className="tx-card" aria-label="Payouts"><span className="tx-small">{today ? "Payouts today" : "Payouts"}</span>
+          {failed("Payouts", payouts) ?? <><strong className="tx-figure">{payouts.data === null ? "…" : moneyText(payoutSum.recorded)}</strong>{payouts.data !== null && <><span className="tx-small">{count(payoutSum.count, "entry", "entries")}{payoutSum.hidden > 0 ? `, ${payoutSum.hidden} private` : ""}</span>{line(minePay.total)}</>}</>}</section>
+      </div>; })()
+ : <div className={`tx-cards${seePnc && pncDay !== null ? "" : " tx-cards--three"}`}>
       <section className="tx-card" aria-label="Safe drops"><div className="tx-row"><h2>Safe drops</h2><span className="tx-small">{drops.data === null ? "" : count(dropSum.count, "entry", "entries")}</span></div>
         {failed("Safe drops", drops) ?? <><strong className="tx-figure">{drops.data === null ? "…" : moneyText(dropSum.total)}</strong>
           <dl className="tx-lines">{pncSafe && <div><dt>{labels.pnc_safe}</dt><dd>{moneyText(dropSum.pnc)}</dd></div>}<div><dt>{labels.reg_safe}</dt><dd>{moneyText(dropSum.regular)}</dd></div><div><dt>{labels.liquid_cash}</dt><dd>{moneyText(dropSum.liquid)}</dd></div></dl></>}</section>

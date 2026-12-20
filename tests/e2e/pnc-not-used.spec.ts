@@ -77,10 +77,12 @@ test("the receipt form offers it for the day picked there, and an earlier day is
   const context = await actorContext(browser, { userId: f.actor, sessionId: f.sessionId, sessionToken: f.sessionToken, employeeLocationIds: [] }, "UTC");
   try {
     const page = await context.newPage(); await page.setViewportSize({ width: 390, height: 900 });
-    await page.goto(`/operations?location=${f.location}&module=pnc`);
+    // A regular day: its page has both buttons, and the first opens the photo form for that day.
+    await page.goto(`/operations?location=${f.location}&module=pnc&day=${day}`);
+    await expect(page.getByRole("button", { name: "Didn’t use PNC this day" })).toBeVisible(); await shot(page, "regular-390");
     await page.getByRole("button", { name: "Add receipt photo" }).click();
     const form = page.getByRole("region", { name: "Add receipt photo" });
-    await form.getByLabel("Receipt day (the date printed as Period Ended)").fill(day); await noSideways(page); await shot(page, "upload-390");
+    await expect(form.getByLabel("Receipt day (the date printed as Period Ended)")).toHaveValue(day); await expect(form.getByText("Take photo", { exact: true })).toBeVisible(); await noSideways(page); await shot(page, "upload-390");
     await form.getByRole("button", { name: "Didn’t use PNC" }).click();
     const panel = page.getByRole("dialog", { name: "Didn’t use PNC" });
     await expect(panel.getByRole("button", { name: `Save $0.00 for ${label(day)}` })).toBeEnabled();

@@ -42,7 +42,7 @@ function DateBar({ date, today, onDate }: { readonly date: string; readonly toda
 }
 
 export function DailyWorkspace({ operations, initialDate, initialModule, restaurant, reportDuties, ebtAvailable, initialPncDay = "", notice }: Props) {
-  const [date, setDate] = useState(initialDate), [module, setModule] = useState(initialModule), [pncDay, setPncDay] = useState(dailyDate(initialPncDay, ""));
+  const [date, setDate] = useState(initialDate), [module, setModule] = useState(initialModule), [pncDay, setPncDay] = useState(dailyDate(initialPncDay, "")), [receiptDay, setReceiptDay] = useState("");
   const [panel, setPanel] = useState<TxPanel>(""), [pncTag, setPncTag] = useState<ReactNode>(null), [allowed, setAllowed] = useState(true), [pncCutoff, setPncCutoff] = useState<string | null>(null);
   const openPanel = useCallback((next: TxPanel) => setPanel(next), []), showTag = useCallback((tag: ReactNode) => setPncTag(tag), []), access = useCallback((value: boolean) => setAllowed(value), []), learnCutoff = useCallback((value: string) => setPncCutoff(value), []);
   const [lottery, setLottery] = useState({ enabled: operations.lotteryEnabled, version: operations.lotterySettingsVersion });
@@ -62,7 +62,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
     url.searchParams.set("date", nextDate); url.searchParams.set("module", nextModule);
     for (const name of ["day", "open", "receipt"]) url.searchParams.delete(name);
     if (nextPncDay !== "") url.searchParams.set("day", nextPncDay);
-    window.history.pushState(null, "", url); setDate(nextDate); setModule(nextModule); setPncDay(nextPncDay); setPanel("");
+    window.history.pushState(null, "", url); setDate(nextDate); setModule(nextModule); setPncDay(nextPncDay); setPanel(""); setReceiptDay("");
   }
   useEffect(() => {
     const back = () => { const q = new URLSearchParams(window.location.search); setDate(dailyDate(q.get("date"), initialDate)); setModule(dailyModule(q.get("module"))); setPncDay(dailyDate(q.get("day"), "")); setPanel(""); };
@@ -92,8 +92,8 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
       {selected === "fuel" && <FuelLedger locationId={operations.locationId} businessDate={date} onDate={(next) => navigate(next, "fuel")} />}
       {selected === "ebt" && <EbtShifts locationId={operations.locationId} businessDate={date} timezone={operations.timezone} />}
       {selected === "lottery" && <LotteryDays locationId={operations.locationId} businessDate={date} timezone={operations.timezone} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} onDate={(next) => navigate(next, "lottery")} />}
-      {pncPage && <PncDayPage key={pncDay} locationId={operations.locationId} date={pncDay} timezone={operations.timezone} onStatus={showTag} onAll={() => navigate(date, "pnc")} />}
-      {selected === "pnc" && !pncPage && <PncDays locationId={operations.locationId} timezone={operations.timezone} />}
+      {pncPage && <PncDayPage key={pncDay} locationId={operations.locationId} date={pncDay} timezone={operations.timezone} onStatus={showTag} onAll={() => navigate(date, "pnc")} onAddReceipt={() => { navigate(date, "pnc"); setReceiptDay(pncDay); }} />}
+      {selected === "pnc" && !pncPage && <PncDays locationId={operations.locationId} timezone={operations.timezone} receiptDay={receiptDay} />}
     </div>}
   </div>;
 }

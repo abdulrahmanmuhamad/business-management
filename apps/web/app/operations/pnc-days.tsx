@@ -137,11 +137,12 @@ export function pncMonthCsv(data: PncMonthData): string {
   return lines.join("\n");
 }
 
-export function PncDays({ locationId, timezone }: { readonly locationId: string; readonly timezone: string }) {
+export function PncDays({ locationId, timezone, receiptDay = "" }: { readonly locationId: string; readonly timezone: string;
+  /** Opens with the receipt form, for this day (from a PNC day's "Add receipt photo"). */ readonly receiptDay?: string }) {
   const base = `/api/v1/locations/${locationId}`;
   const [month, setMonth] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit" }).format(new Date()).slice(0, 7));
   const [data, setData] = useState<PncMonthData | null>(null), [failed, setFailed] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false), [open, setOpen] = useState<string | null>(null), [typing, setTyping] = useState<Receipt | null>(null);
+  const [uploading, setUploading] = useState(receiptDay !== ""), [open, setOpen] = useState<string | null>(null), [typing, setTyping] = useState<Receipt | null>(null);
   const [message, setMessage] = useState<string | null>(null), [unused, setUnused] = useState<{ readonly day?: string } | null>(null);
   const ticket = useRef(0);
   const load = useCallback(async (value: string) => {
@@ -193,7 +194,7 @@ export function PncDays({ locationId, timezone }: { readonly locationId: string;
       : "Ask the owner to set the Site Name and safe serial."}</p>}
     {data.setup && !data.can_upload && !data.manage && <p className="field-note">You can add the PNC receipt during your shift that sends the PNC report.</p>}
     {message && <p className="module-message" role="status">{message}</p>}
-    {uploading && <PncUpload base={base} manage={data.manage} today={data.today} cutoff={data.cutoff} timezone={timezone} onClose={() => setUploading(false)} onDone={() => void load(month)} onType={setTyping} onNotUsed={(day) => setUnused({ day })} />}
+    {uploading && data.can_upload && <PncUpload base={base} startDay={receiptDay} manage={data.manage} today={data.today} cutoff={data.cutoff} timezone={timezone} onClose={() => setUploading(false)} onDone={() => void load(month)} onType={setTyping} onNotUsed={(day) => setUnused({ day })} />}
     {data.waiting.length > 0 && <section className="module-card pnc-waiting" aria-label="Receipts waiting for a total">
       <h3>Receipts waiting for a total</h3>
       {data.waiting.map((receipt) => <div key={receipt.id} className="pnc-waiting__row">
@@ -435,8 +436,8 @@ const statusTag: Record<"open" | "no_receipt" | "matched" | "explained" | "diffe
  * One PNC day as a page (owner, 19 Dec 2026; canvas "Daily transactions redesign"): the receipt, the drops counted on it
  * and how each one got there, and the difference. Reached from Daily transactions.
  */
-export function PncDayPage({ locationId, date, timezone, onStatus, onAll }: {
-  readonly locationId: string; readonly date: string; readonly timezone: string; readonly onStatus: (tag: ReactNode) => void; readonly onAll: () => void;
+export function PncDayPage({ locationId, date, timezone, onStatus, onAll, onAddReceipt }: {
+  readonly locationId: string; readonly date: string; readonly timezone: string; readonly onStatus: (tag: ReactNode) => void; readonly onAll: () => void; readonly onAddReceipt: () => void;
 }) {
   const base = `/api/v1/locations/${locationId}`, labels = useCashLabels(locationId);
   const [detail, setDetail] = useState<DayDetail | null>(null), [failed, setFailed] = useState<string | null>(null), [open, setOpen] = useState(false), [note, setNote] = useState<string | null>(null), [unused, setUnused] = useState(false), [undoing, setUndoing] = useState(false);
@@ -457,7 +458,7 @@ export function PncDayPage({ locationId, date, timezone, onStatus, onAll }: {
     try { await undoNotUsed(base, marked); setNote("Undone. This day has no receipt again."); await load(); } catch (error) { await load(); setFailed(errorText(error)); }
     setUndoing(false);
   };
-  const notUsed = receipt === null && detail.can_write && date <= storeToday(timezone) && <button type="button" className={`module-button${status === "open" ? "" : " module-button--secondary"}`} onClick={() => { setNote(null); setUnused(true); }}>{date === storeToday(timezone) ? "Didn’t use PNC today" : "Didn’t use PNC this day"}</button>;
+  const notUsed = receipt === null && detail.can_write && date <= storeToday(timezone) && <button type="button" className="module-button module-button--secondary" onClick={() => { setNote(null); setUnused(true); }}>{date === storeToday(timezone) ? "Didn’t use PNC today" : "Didn’t use PNC this day"}</button>;
   const instant = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", timeZone: timezone });
   const additions = detail.additions ?? [];
   // What was changed to PNC for this day after it was recorded: the cards say what the day was before that.
@@ -480,9 +481,8 @@ export function PncDayPage({ locationId, date, timezone, onStatus, onAll }: {
         <span className="tx-small">{off === null ? "Shows when the receipt is in" : changed > 0 && receipt?.total_cents != null ? `Was ${pncDifference(receipt.total_cents - before)}` : off === 0 ? "No difference" : off > 0 ? "Receipt above drops" : "Receipt below drops"}</span></section>
     </div>
     {detail.reason !== null && <p className="tx-note tx-note--quiet"><strong>Reason:</strong> {detail.reason.text} ({detail.reason.by}){detail.reason.earlier ? ". Written for an earlier difference" : ""}</p>}
-    <div className="tx-row tx-row--start">{status === "open" && notUsed}{status === "difference" && detail.can_write && <button type="button" className="module-button" onClick={() => setOpen(true)}>Fix this difference</button>}
+    <div className="tx-row tx-row--start">{receipt === null && detail.can_write && <button type="button" className="module-button" onClick={onAddReceipt}>Add receipt photo</button>}{notUsed}{status === "difference" && detail.can_write && <button type="button" className="module-button" onClick={() => setOpen(true)}>Fix this difference</button>}
       {status !== "difference" && <button type="button" className="module-button module-button--secondary" onClick={() => setOpen(true)}>{receipt === null || receipt.not_used ? "By person and details" : "Receipt photo and by person"}</button>}
-      {status === "no_receipt" && detail.can_write && <button type="button" className="module-button" onClick={onAll}>Add the receipt</button>}{status === "no_receipt" && notUsed}
       {receipt?.not_used === true && detail.can_write && <button type="button" className="module-button module-button--secondary" disabled={undoing} onClick={() => void undo(receipt)}>Undo “not used”</button>}</div>
     <h2 className="tx-heading">Drops counted on this day</h2>
     {rows.length === 0 ? <section className="tx-card tx-state"><strong>No PNC drops on this day</strong></section> : <div className="tx-table tx-table--pnc"><table><caption className="visually-hidden">Drops counted on {longDay(date)}</caption>
@@ -578,14 +578,14 @@ function PncTypeDialog({ base, receipt, today, timezone, onClose, onSaved }: {
 }
 
 /** Take or choose the photo, retake freely, then submit: upload, the private photo check, then the receipt reader. */
-function PncUpload({ base, manage, today, cutoff, timezone, onClose, onDone, onType, onNotUsed }: {
-  readonly base: string; readonly manage: boolean; readonly today: string; readonly cutoff: string; readonly timezone: string;
+function PncUpload({ base, startDay, manage, today, cutoff, timezone, onClose, onDone, onType, onNotUsed }: {
+  readonly base: string; readonly startDay: string; readonly manage: boolean; readonly today: string; readonly cutoff: string; readonly timezone: string;
   readonly onClose: () => void; readonly onDone: () => void; readonly onType: (receipt: Receipt) => void; readonly onNotUsed: (day: string) => void;
 }) {
   // The receipt prints at the cutoff and is usually uploaded after it: the PNC day that ended last.
   const lastDay = new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   const earliest = new Date(Date.parse(`${today}T12:00:00Z`) - 366 * 86_400_000).toISOString().slice(0, 10);
-  const [day, setDay] = useState(lastDay);
+  const [day, setDay] = useState(startDay !== "" && startDay < lastDay && startDay >= earliest ? startDay : lastDay);
   const [file, setFile] = useState<File | null>(null), [preview, setPreview] = useState<string | null>(null);
   const [step, setStep] = useState<string | null>(null), [result, setResult] = useState<Receipt | null>(null), [failure, setFailure] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);

@@ -9,6 +9,7 @@ import { apiGet, apiSend, intentFor, ApiRequestError, idempotencyKey, sha256Hex,
 import { categoryName, useCashLabels } from "../cash-labels";
 import { useRefreshSignal } from "../refresh-signal";
 import { PncDayQuestionFor } from "./pnc-day-question";
+import { PncNotUsedPanel, storeToday, undoNotUsed } from "./pnc-not-used";
 import { TxPill } from "./tx-parts";
 import { csvPlain, csvText } from "../../lib/csv-text";
 
@@ -23,7 +24,8 @@ interface Receipt {
   readonly id: string; readonly version: number; readonly state: ReceiptState; readonly problem: string | null;
   readonly receipt_date: string | null; readonly chosen_date?: string | null; readonly report_number: string | null; readonly total_cents: number | null;
   readonly period_source?: "printed" | "typed" | "picked_day" | null;
-  readonly cashiers: readonly { readonly name: string; readonly cents: number }[]; readonly evidence_id: string;
+  readonly cashiers: readonly { readonly name: string; readonly cents: number }[]; /** Marked "Didn't use PNC" (20 Dec 2026): $0.00, without a photo. */
+  readonly not_used: boolean; readonly evidence_id: string | null;
   readonly period_started?: string | null; readonly period_ended?: string | null; readonly matches?: boolean | null;
   readonly drops_cents?: number | null; readonly difference_cents?: number | null;
   readonly submitted_by: string; readonly submitted_at: string; readonly typed_by: string | null; readonly sent_at: string | null;
@@ -32,7 +34,7 @@ interface Receipt {
 type Status = "open" | "matched" | "difference" | "explained" | "no_receipt";
 interface Day {
   readonly date: string; readonly drops_cents: number; readonly drop_count: number;
-  readonly receipt: { readonly id: string; readonly total_cents: number; readonly report_number: string | null; readonly typed: boolean } | null;
+  readonly receipt: { readonly id: string; readonly total_cents: number; readonly report_number: string | null; readonly typed: boolean; readonly not_used: boolean } | null;
   readonly difference_cents: number | null; readonly reason: { readonly text: string; readonly by: string; readonly version: number; readonly earlier?: boolean } | null;
   readonly status: Status;
 }
@@ -94,6 +96,7 @@ const problemText: Record<string, string> = {
   period_unread: "The total was read, but not the receipt's printed period, so it isn't filed for a day yet. A manager checks the day and total on the photo and saves them."
 };
 const stateText = (receipt: Receipt): string => {
+  if (receipt.not_used) return `${dayName(receipt.receipt_date ?? "")} · ${receipt.state === "saved" ? "PNC not used, saved as $0.00" : "marked not used, no longer counted"}`;
   switch (receipt.state) {
     case "reading": return "Reading the receipt…";
     case "saved": return `Saved for ${dayName(receipt.receipt_date ?? "")}${receipt.total_cents === null ? "" : ` · ${pncMoney(receipt.total_cents)}`}${receipt.report_number ? ` · ${receipt.report_number}` : ""}${receipt.typed_by ? ` · total typed by ${receipt.typed_by}` : ""}${receipt.period_source === "picked_day" ? " · day picked by the uploader (period not read)" : ""}${receipt.matches === true ? " · matches the drops" : receipt.matches === false ? " · doesn't match the drops" : ""}`;
@@ -126,7 +129,7 @@ export function pncMonthCsv(data: PncMonthData): string {
   const dollars = (cents: number | null | undefined) => cents === null || cents === undefined ? "" : (cents / 100).toFixed(2);
   const lines = [["Day", "Report", "Receipt", "PNC Safe drops", "Difference (receipt − drops)", "Status", "Reason"].join(",")];
   for (const day of [...data.days].reverse()) {
-    lines.push([csvPlain(day.date), csvText(day.receipt?.report_number ?? ""), csvPlain(dollars(day.receipt?.total_cents)), csvPlain(dollars(day.drops_cents)),
+    lines.push([csvPlain(day.date), csvText(day.receipt?.not_used === true ? "Not used" : day.receipt?.report_number ?? ""), csvPlain(dollars(day.receipt?.total_cents)), csvPlain(dollars(day.drops_cents)),
       csvPlain(dollars(day.difference_cents)), csvText(statusWord[day.status]), csvText(day.reason?.text ?? "")].join(","));
   }
   const totals = pncMonthTotals(data.days);
@@ -139,7 +142,7 @@ export function PncDays({ locationId, timezone }: { readonly locationId: string;
   const [month, setMonth] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit" }).format(new Date()).slice(0, 7));
   const [data, setData] = useState<PncMonthData | null>(null), [failed, setFailed] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false), [open, setOpen] = useState<string | null>(null), [typing, setTyping] = useState<Receipt | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null), [unused, setUnused] = useState<{ readonly day?: string } | null>(null);
   const ticket = useRef(0);
   const load = useCallback(async (value: string) => {
     const mine = ++ticket.current;
@@ -157,6 +160,12 @@ export function PncDays({ locationId, timezone }: { readonly locationId: string;
     }).catch(() => undefined);
   }, [base]);
   async function saved(text: string) { setMessage(text); setTyping(null); await load(month); }
+  const [undoing, setUndoing] = useState(false);
+  async function undo(receipt: Receipt) {
+    setUndoing(true); setMessage(null);
+    try { await undoNotUsed(base, receipt); setMessage(`Undone. ${dayName(receipt.receipt_date ?? "")} has no receipt again.`); } catch (error) { setMessage(errorText(error)); }
+    await load(month); setUndoing(false);
+  }
   // While one of your uploads is still being read, check again every 5 seconds.
   const reading = data?.mine.some((receipt) => receipt.state === "reading") ?? false;
   useEffect(() => {
@@ -175,14 +184,16 @@ export function PncDays({ locationId, timezone }: { readonly locationId: string;
   return <section className="pnc-days module-stack" aria-label="PNC">
     <div className="pnc-days__head">
       <div><h2>PNC</h2><p className="field-note">Each PNC day runs from {clock(data.cutoff)} the night before to {clock(data.cutoff)} ({timezone} time; the starting {clock(data.cutoff)} is included, the ending one starts the next PNC day). Only PNC Safe drops count. Difference = receipt total − PNC Safe drops. A PNC day is not a business day.</p></div>
-      {data.can_upload && !uploading && <button type="button" className="module-button pnc-days__add" onClick={() => { setUploading(true); setMessage(null); }}>Add receipt photo</button>}
+      {data.can_upload && <div className="pnc-days__add">
+        {!uploading && <button type="button" className="module-button" onClick={() => { setUploading(true); setMessage(null); }}>Add receipt photo</button>}
+        <button type="button" className="module-button module-button--secondary" onClick={() => { setUnused({}); setMessage(null); }}>Didn’t use PNC</button></div>}
     </div>
     {!data.setup && <p className="module-message" role="status">The PNC safe isn&apos;t set up yet. {data.owner
       ? <a className="text-link" href={`/settings?location=${locationId}#pnc-source`}>Set the Site Name and safe serial</a>
       : "Ask the owner to set the Site Name and safe serial."}</p>}
     {data.setup && !data.can_upload && !data.manage && <p className="field-note">You can add the PNC receipt during your shift that sends the PNC report.</p>}
     {message && <p className="module-message" role="status">{message}</p>}
-    {uploading && <PncUpload base={base} manage={data.manage} today={data.today} cutoff={data.cutoff} timezone={timezone} onClose={() => setUploading(false)} onDone={() => void load(month)} onType={setTyping} />}
+    {uploading && <PncUpload base={base} manage={data.manage} today={data.today} cutoff={data.cutoff} timezone={timezone} onClose={() => setUploading(false)} onDone={() => void load(month)} onType={setTyping} onNotUsed={(day) => setUnused({ day })} />}
     {data.waiting.length > 0 && <section className="module-card pnc-waiting" aria-label="Receipts waiting for a total">
       <h3>Receipts waiting for a total</h3>
       {data.waiting.map((receipt) => <div key={receipt.id} className="pnc-waiting__row">
@@ -209,8 +220,8 @@ export function PncDays({ locationId, timezone }: { readonly locationId: string;
           <thead><tr><th scope="col">Day</th><th scope="col">Report</th><th scope="col">Receipt</th><th scope="col">PNC Safe drops</th><th scope="col">Difference</th><th scope="col">Reason</th></tr></thead>
           <tbody>{data.days.map((day) => <tr key={day.date} className={`pnc-row pnc-row--${day.status}`}>
             <th scope="row"><button type="button" className="pnc-row__open" onClick={() => setOpen(day.date)} aria-label={`${longDay(day.date)}: details`}>{dayName(day.date)}</button>
-              <small className="pnc-row__phone">{day.receipt ? `Receipt ${pncMoney(day.receipt.total_cents)} · ` : ""}Drops {pncMoney(day.drops_cents)}{day.status === "open" ? " so far" : ""}</small></th>
-            <td data-label="Report">{day.receipt?.report_number ?? "—"}{day.receipt?.typed ? <small> (typed)</small> : null}</td>
+              <small className="pnc-row__phone">{day.receipt ? day.receipt.not_used ? "Not used · " : `Receipt ${pncMoney(day.receipt.total_cents)} · ` : ""}Drops {pncMoney(day.drops_cents)}{day.status === "open" ? " so far" : ""}</small></th>
+            <td data-label="Report">{day.receipt?.not_used === true ? "Not used" : day.receipt?.report_number ?? "—"}{day.receipt?.typed ? <small> (typed)</small> : null}</td>
             <td data-label="Receipt" className="pnc-num">{day.receipt ? pncMoney(day.receipt.total_cents) : "—"}</td>
             <td data-label="Drops" className="pnc-num">{pncMoney(day.drops_cents)}</td>
             <td data-label="Difference" className="pnc-num">{statusBadge(day, data.cutoff)}{day.status === "difference" && <small className="pnc-row__need">Needs a reason</small>}</td>
@@ -228,9 +239,11 @@ export function PncDays({ locationId, timezone }: { readonly locationId: string;
       <h3>Your uploads</h3>
       {data.mine.map((receipt) => <div key={receipt.id} className="pnc-mine__row">
         <span>{stateText(receipt)}</span><small>{at(receipt.submitted_at, timezone)}</small>
+        {receipt.not_used && receipt.state === "saved" && data.can_upload && <button type="button" className="tx-link" disabled={undoing} aria-label={`Undo “not used” for ${dayName(receipt.receipt_date ?? "")}`} onClick={() => void undo(receipt)}>Undo</button>}
       </div>)}
     </section>}
     {open !== null && <PncDayDialog base={base} date={open} timezone={timezone} cutoff={data.cutoff} onClose={() => setOpen(null)} onSaved={saved} onChanged={() => void load(month)} />}
+    {unused !== null && <PncNotUsedPanel base={base} timezone={timezone} {...unused} onClose={() => setUnused(null)} onSaved={async (text) => { setUploading(false); await saved(text); }} />}
     {typing !== null && <PncTypeDialog base={base} receipt={typing} today={data.today} timezone={timezone} onClose={() => setTyping(null)} onSaved={saved} />}
   </section>;
 }
@@ -250,6 +263,7 @@ function Dialog({ title, sub, onClose, children, panel = false }: { readonly pan
 }
 
 function ReceiptPhoto({ receipt, timezone }: { readonly receipt: Receipt; readonly timezone: string }) {
+  if (receipt.evidence_id === null) return null;
   return <div className="pnc-photo">
     <a href={photoUrl(receipt.evidence_id)} target="_blank" rel="noreferrer" aria-label="Open the receipt photo full size">
       {/* Owner, 18 Nov 2026: a small copy on the page; tapping opens the full photo. */}
@@ -278,6 +292,7 @@ export function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved, o
   const [detail, setDetail] = useState<DayDetail | null>(null), [failed, setFailed] = useState<string | null>(null);
   // A reason that was typed and never saved opens again where it was typed.
   const [view, setView] = useState<DayView | null>(() => hasKept("pnc.reason", { locationId, date }) ? "reason" : null), [asking, setAsking] = useState<{ readonly id: string; readonly person: string } | null>(null), [note, setNote] = useState<string | null>(null);
+  const [undoing, setUndoing] = useState(false);
   const reasonForm = useRef<HTMLFormElement>(null);
   const keptReason = useKeptForm(reasonForm, { kind: "pnc.reason", path: base, date, label: "PNC difference reason" });
   const [reason, setReason] = useState(""), [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
@@ -319,12 +334,20 @@ export function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved, o
   if (asking !== null) return <PncDayQuestionFor locationId={locationId} timezone={timezone} recordId={asking.id} person={asking.person} pncName={labels.pnc_safe} nameOf={(category) => categoryName(labels, category)}
     onClose={() => setAsking(null)} onSaved={(day) => void changed(`Saved. The money is on the PNC report for ${dayName(day)}.`)} />;
 
+  const undo = async () => {
+    if (receipt === null || undoing) return;
+    setUndoing(true); setMessage(null);
+    try { await undoNotUsed(base, receipt); await changed("Undone. This day has no receipt again."); } catch (error) { setMessage(errorText(error)); }
+    setUndoing(false);
+  };
+  const undoButton = <button type="button" className="module-button module-button--secondary" disabled={undoing} onClick={() => void undo()}>Undo “not used”</button>;
   const step = (title: string, text: string, action: ReactNode) => <section className="pnc-fix__step"><h3>{title}</h3><p>{text}</p>{action}</section>;
   const drops = detail.drops.length;
   const checkDrops = (label: string) => <button type="button" className="module-button module-button--secondary" onClick={() => go("day")}>{label}</button>;
   if (now === "fix") return <Dialog panel title={`Fix PNC · ${dayName(date)}`} sub={sub} onClose={onClose}>
     <div className="pnc-fix">{noteLine}{trio}
-      <p className="pnc-fix__what">{difference > 0 ? `The PNC safe received ${pncMoney(difference)} more than the drops recorded.` : `The drops recorded are ${pncMoney(difference)} more than the PNC safe received.`}</p>
+      {message && <p className="module-message module-message--error" role="alert">{message}</p>}
+      <p className="pnc-fix__what">{receipt?.not_used === true ? `The day is marked not used, but ${pncMoney(difference)} is recorded as dropped.` : difference > 0 ? `The PNC safe received ${pncMoney(difference)} more than the drops recorded.` : `The drops recorded are ${pncMoney(difference)} more than the PNC safe received.`}</p>
       {detail.likely.length > 0 && <section className="pnc-fix__likely" aria-label="Likely cause"><h3>Likely cause: same amount</h3>
         {detail.likely.map((item) => <div key={item.id} className="pnc-fix__cause"><strong>{categoryName(labels, item.category)}, {pncMoney(item.cents)}</strong>
           <span>{at(item.at, timezone)} · {item.person}{item.pnc_day !== null && item.pnc_day !== date ? ` · on ${dayName(item.pnc_day)}` : ""}. {causeText[item.why]}</span>
@@ -333,6 +356,7 @@ export function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved, o
             : <a className="module-button" href={entryHref(item)}>Open this entry</a>}</div>)}
       </section>}
       <h3 className="pnc-fix__else">{detail.likely.length > 0 ? "If that is not it" : "What to check"}</h3>
+      {receipt?.not_used === true && step("The machine was used", "Undo “not used”, then add the receipt photo.", undoButton)}
       {difference > 0 ? <>
         {step("A drop was not recorded", "Ask who was on shift, then add it with the time it was dropped.", <a className="module-button module-button--secondary" href={`/operations?location=${locationId}&date=${date}&module=cash#cash-entry`}>Add the missing drop</a>)}
         {step("A drop has the wrong amount or PNC day", `Compare the ${drops === 1 ? "drop" : `${drops} drops`} counted on this day with the drop slips.`, checkDrops(drops === 0 ? "See this day" : drops === 1 ? "Check the drop" : `Check the ${drops} drops`))}
@@ -340,7 +364,7 @@ export function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved, o
         {step("Cash went somewhere else", `Change the type of a drop that went to ${labels.reg_safe} or ${labels.liquid_cash}.`, checkDrops(drops === 1 ? "Check the drop" : `Check the ${drops} drops`))}
         {step("A drop belongs to the next PNC day", `Cash put in close to ${clock(cutoff)} can be on the next receipt. Open the drop and change its PNC day.`, checkDrops("Change a PNC day"))}
       </>}
-      {step("The receipt was read wrong", `Compare ${pncMoney(receipt?.total_cents ?? 0)} with the total on the photo.`, <button type="button" className="module-button module-button--secondary" onClick={() => go("receipt")}>Check the receipt</button>)}
+      {receipt?.not_used !== true && step("The receipt was read wrong", `Compare ${pncMoney(receipt?.total_cents ?? 0)} with the total on the photo.`, <button type="button" className="module-button module-button--secondary" onClick={() => go("receipt")}>Check the receipt</button>)}
       {step("Nothing explains it", "Write what you know. The difference stays visible on the report.", <button type="button" className="module-button module-button--secondary" onClick={() => go("reason")}>Write a reason</button>)}
     </div>
   </Dialog>;
@@ -377,7 +401,7 @@ export function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved, o
           </tr>)}</tbody></table>
         {detail.cashiers_read
           ? <p className="field-note">Receipt amounts come from the cashier lines printed on the receipt. The owner links each printed name to a person in PNC setup.</p>
-          : receipt && <p className="field-note">The cashier lines on this receipt couldn&apos;t be read, so only the drops are shown per person.</p>}
+          : receipt && !receipt.not_used && <p className="field-note">The cashier lines on this receipt couldn&apos;t be read, so only the drops are shown per person.</p>}
       </section>}
       <section className="pnc-section" aria-label="PNC Safe drops in this day">
         <h3>PNC Safe drops in this day</h3>
@@ -391,10 +415,13 @@ export function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved, o
           <li key={`${item.at}:${index}`}><span>{item.label} · {item.by}</span><strong>{pncMoney(item.cents)}</strong></li>)}</ul>
         <p className="field-note">Included in the Drops total above.</p>
       </section>}
-      {receipt && <section className="pnc-section" aria-label="Receipt photo"><h3>Receipt photo</h3><ReceiptPhoto receipt={receipt} timezone={timezone} />
+      {receipt?.not_used === true && <section className="pnc-section" aria-label="PNC not used"><h3>PNC not used</h3>
+        <p className="field-note">Marked by {receipt.submitted_by}, {at(receipt.submitted_at, timezone)}. Saved as $0.00 without a photo.</p>
+        {message && <p className="module-message module-message--error" role="alert">{message}</p>}{detail.can_write && <div>{undoButton}</div>}</section>}
+      {receipt && !receipt.not_used && <section className="pnc-section" aria-label="Receipt photo"><h3>Receipt photo</h3><ReceiptPhoto receipt={receipt} timezone={timezone} />
         <TotalChanges changes={detail.total_changes} timezone={timezone} />
         {detail.can_write && <div><button type="button" className="module-button module-button--secondary" onClick={() => go("receipt")}>Check the receipt total</button></div>}</section>}
-      {detail.earlier.length > 0 && <p className="field-note">Other receipts for this day: {detail.earlier.map((item) => `${item.state === "duplicate" ? "not used" : "replaced"} (${item.submitted_by}${item.total_cents === null ? "" : `, ${pncMoney(item.total_cents)}`})`).join("; ")}.</p>}
+      {detail.earlier.length > 0 && <p className="field-note">Other receipts for this day: {detail.earlier.map((item) => item.not_used ? `marked not used (${item.submitted_by}), no longer counted` : `${item.state === "duplicate" ? "not used" : "replaced"} (${item.submitted_by}${item.total_cents === null ? "" : `, ${pncMoney(item.total_cents)}`})`).join("; ")}.</p>}
       {detail.reason && <p><strong>Reason:</strong> {detail.reason.text} — {detail.reason.by}{detail.reason.earlier ? " (for an earlier difference)" : ""}</p>}
       {detail.can_write && receipt && (off || detail.reason) && <div><button type="button" className="module-button module-button--secondary" onClick={() => go("reason")}>{detail.reason ? "Change the reason" : "Write a reason"}</button></div>}
     </div>
@@ -412,7 +439,7 @@ export function PncDayPage({ locationId, date, timezone, onStatus, onAll }: {
   readonly locationId: string; readonly date: string; readonly timezone: string; readonly onStatus: (tag: ReactNode) => void; readonly onAll: () => void;
 }) {
   const base = `/api/v1/locations/${locationId}`, labels = useCashLabels(locationId);
-  const [detail, setDetail] = useState<DayDetail | null>(null), [failed, setFailed] = useState<string | null>(null), [open, setOpen] = useState(false), [note, setNote] = useState<string | null>(null);
+  const [detail, setDetail] = useState<DayDetail | null>(null), [failed, setFailed] = useState<string | null>(null), [open, setOpen] = useState(false), [note, setNote] = useState<string | null>(null), [unused, setUnused] = useState(false), [undoing, setUndoing] = useState(false);
   const signal = useRefreshSignal(), ticket = useRef(0);
   const load = useCallback(async () => {
     const mine = ++ticket.current;
@@ -425,6 +452,12 @@ export function PncDayPage({ locationId, date, timezone, onStatus, onAll }: {
   useEffect(() => { onStatus(status === null ? null : <TxPill tone={statusTag[status][1]}>{statusTag[status][0]}</TxPill>); return () => onStatus(null); }, [onStatus, status]);
   const all = <button type="button" className="tx-link" onClick={onAll}>All PNC days</button>;
   if (detail === null) return <div className="tx-page"><div>{all}</div>{failed === null ? <p className="field-note" role="status">Loading the PNC report…</p> : <p className="module-message module-message--error" role="alert">{failed}</p>}</div>;
+  const undo = async (marked: Receipt) => {
+    setUndoing(true); setNote(null);
+    try { await undoNotUsed(base, marked); setNote("Undone. This day has no receipt again."); await load(); } catch (error) { await load(); setFailed(errorText(error)); }
+    setUndoing(false);
+  };
+  const notUsed = receipt === null && detail.can_write && date <= storeToday(timezone) && <button type="button" className={`module-button${status === "open" ? "" : " module-button--secondary"}`} onClick={() => { setNote(null); setUnused(true); }}>{date === storeToday(timezone) ? "Didn’t use PNC today" : "Didn’t use PNC this day"}</button>;
   const instant = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", timeZone: timezone });
   const additions = detail.additions ?? [];
   // What was changed to PNC for this day after it was recorded: the cards say what the day was before that.
@@ -441,21 +474,23 @@ export function PncDayPage({ locationId, date, timezone, onStatus, onAll }: {
     {failed !== null && <p className="module-message module-message--error" role="alert">{failed}</p>}
     <div className="tx-cards tx-cards--pnc">
       <section className="tx-card" aria-label="PNC receipt"><span className="tx-small">PNC receipt</span><strong className="tx-figure">{receipt?.total_cents == null ? "—" : pncMoney(receipt.total_cents)}</strong>
-        <span className="tx-small">{receipt === null ? status === "open" ? `This day is open until ${clock(new Date(detail.ends_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: timezone }))}` : "No receipt yet" : `${receipt.report_number ? `Report ${receipt.report_number} · ` : ""}sent by ${receipt.submitted_by}, ${new Date(receipt.submitted_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: timezone })}`}</span></section>
+        <span className="tx-small">{receipt === null ? status === "open" ? `This day is open until ${clock(new Date(detail.ends_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: timezone }))}` : "No receipt yet" : `${receipt.not_used ? "Not used · marked" : `${receipt.report_number ? `Report ${receipt.report_number} · ` : ""}sent`} by ${receipt.submitted_by}, ${new Date(receipt.submitted_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: timezone })}`}</span></section>
       <section className="tx-card" aria-label="PNC drops"><span className="tx-small">PNC drops</span><strong className="tx-figure">{pncMoney(detail.drops_cents)}</strong><span className="tx-small">{changed > 0 ? `Was ${pncMoney(before)} before the change` : total}</span></section>
       <section className="tx-card" aria-label="Difference"><span className="tx-small">Difference</span><strong className={`tx-figure${off === null ? "" : off === 0 ? " tx-figure--ok" : " tx-figure--bad"}`}>{off === null ? "—" : pncDifference(off)}</strong>
         <span className="tx-small">{off === null ? "Shows when the receipt is in" : changed > 0 && receipt?.total_cents != null ? `Was ${pncDifference(receipt.total_cents - before)}` : off === 0 ? "No difference" : off > 0 ? "Receipt above drops" : "Receipt below drops"}</span></section>
     </div>
     {detail.reason !== null && <p className="tx-note tx-note--quiet"><strong>Reason:</strong> {detail.reason.text} ({detail.reason.by}){detail.reason.earlier ? ". Written for an earlier difference" : ""}</p>}
-    <div className="tx-row tx-row--start">{status === "difference" && detail.can_write && <button type="button" className="module-button" onClick={() => setOpen(true)}>Fix this difference</button>}
-      {status !== "difference" && <button type="button" className="module-button module-button--secondary" onClick={() => setOpen(true)}>{receipt === null ? "By person and details" : "Receipt photo and by person"}</button>}
-      {status === "no_receipt" && detail.can_write && <button type="button" className="module-button" onClick={onAll}>Add the receipt</button>}</div>
+    <div className="tx-row tx-row--start">{status === "open" && notUsed}{status === "difference" && detail.can_write && <button type="button" className="module-button" onClick={() => setOpen(true)}>Fix this difference</button>}
+      {status !== "difference" && <button type="button" className="module-button module-button--secondary" onClick={() => setOpen(true)}>{receipt === null || receipt.not_used ? "By person and details" : "Receipt photo and by person"}</button>}
+      {status === "no_receipt" && detail.can_write && <button type="button" className="module-button" onClick={onAll}>Add the receipt</button>}{status === "no_receipt" && notUsed}
+      {receipt?.not_used === true && detail.can_write && <button type="button" className="module-button module-button--secondary" disabled={undoing} onClick={() => void undo(receipt)}>Undo “not used”</button>}</div>
     <h2 className="tx-heading">Drops counted on this day</h2>
     {rows.length === 0 ? <section className="tx-card tx-state"><strong>No PNC drops on this day</strong></section> : <div className="tx-table tx-table--pnc"><table><caption className="visually-hidden">Drops counted on {longDay(date)}</caption>
       <thead><tr><th scope="col">Dropped</th><th scope="col">Recorded by</th><th scope="col">Mark</th><th scope="col">How it got here</th><th scope="col" className="tx-right">Amount</th></tr></thead>
       <tbody>{rows.map((row) => <tr key={row.key}><th scope="row">{name(row)}</th><td>{row.person}</td><td>{row.mark === null ? null : <TxPill tone="accent">{row.mark}</TxPill>}</td><td className={`tx-quiet${row.mark === null ? " tx-plain" : ""}`}>{row.how}</td><td className="tx-right"><strong>{pncMoney(row.cents)}</strong></td></tr>)}</tbody>
       <tfoot><tr><th scope="row" colSpan={4}>{total}</th><td className="tx-right">{pncMoney(detail.drops_cents)}</td></tr></tfoot></table></div>}
     <p className="field-note">To undo a change, open the entry and change its type or its PNC report day. The same day question comes up again.</p>
+    {unused && <PncNotUsedPanel base={base} timezone={timezone} day={date} onClose={() => setUnused(false)} onSaved={async (text) => { setNote(text); await load(); }} />}
     {open && <PncDayDialog base={base} date={date} timezone={timezone} cutoff={new Date(detail.ends_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: timezone })} onClose={() => setOpen(false)} onChanged={() => void load()} onSaved={async (text) => { setNote(text); await load(); }} />}
   </div>;
 }
@@ -543,9 +578,9 @@ function PncTypeDialog({ base, receipt, today, timezone, onClose, onSaved }: {
 }
 
 /** Take or choose the photo, retake freely, then submit: upload, the private photo check, then the receipt reader. */
-function PncUpload({ base, manage, today, cutoff, timezone, onClose, onDone, onType }: {
+function PncUpload({ base, manage, today, cutoff, timezone, onClose, onDone, onType, onNotUsed }: {
   readonly base: string; readonly manage: boolean; readonly today: string; readonly cutoff: string; readonly timezone: string;
-  readonly onClose: () => void; readonly onDone: () => void; readonly onType: (receipt: Receipt) => void;
+  readonly onClose: () => void; readonly onDone: () => void; readonly onType: (receipt: Receipt) => void; readonly onNotUsed: (day: string) => void;
 }) {
   // The receipt prints at the cutoff and is usually uploaded after it: the PNC day that ended last.
   const lastDay = new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
@@ -630,6 +665,8 @@ function PncUpload({ base, manage, today, cutoff, timezone, onClose, onDone, onT
         {file && step === null && <button type="button" className="module-button module-button--quiet" onClick={retake}>Cancel this photo</button>}
       </div>
       {file && <button type="button" className="module-button pnc-upload__submit" disabled={step !== null} onClick={() => void submit()}>Submit receipt</button>}
+      {file === null && step === null && <div className="pnc-upload__unused"><strong>Didn’t use the PNC machine that day?</strong><p className="field-note">Don’t send a receipt full of zeros. Save the day as $0.00 without a photo.</p>
+        <button type="button" className="module-button module-button--secondary" onClick={() => onNotUsed(day)}>Didn’t use PNC</button></div>}
     </>}
     {step && <p className="module-message" role="status">{step}</p>}
     {failure && <p className="module-message module-message--error" role="alert">{failure}</p>}

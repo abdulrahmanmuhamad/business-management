@@ -44,6 +44,8 @@ export interface TransactionsDayPnc {
   readonly setup: boolean;
   readonly owner: boolean;
   readonly receipt_cents: number | null;
+  /** Marked "Didn't use PNC": the $0.00 receipt has no photo. */
+  readonly not_used: boolean;
   readonly drops_cents: number;
   /** Receipt minus drops. */
   readonly difference_cents: number | null;

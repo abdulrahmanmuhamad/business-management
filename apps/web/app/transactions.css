@@ -251,3 +251,9 @@ dialog.tx-panel .pnc-prompt .module-button { width: 100%; }
   .tx-cards--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tx-cards--pnc { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+.pnc-not-used__effect { display: grid; gap: 10px; }
+.pnc-not-used__effect .module-button { justify-content: center; text-align: center; }
+.pnc-upload__unused { display: grid; gap: 8px; justify-items: start; padding: 13px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.pnc-upload__unused .field-note { margin: 0; }
+.pnc-not-used__amount { white-space: nowrap; }
+.pnc-not-used__days legend { margin-bottom: 10px; }

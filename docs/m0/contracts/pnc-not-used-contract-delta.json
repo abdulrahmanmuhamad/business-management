@@ -1,0 +1,34 @@
+{
+  "parent_blob": "8a154108fb88dc0dd4a654009bc2ec3ceb49bf58:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "9a91f1a942cc08dafa268f1e53d41dd236d648db4837b1e823e4a851114ca562",
+  "new_operations": {
+    "post /locations/{locationId}/pnc-days/{date}/not-used": "5e8e39966b1389c2cad9ed59505e20f97ece87676e1eb47228e633f8fd446bc6",
+    "post /locations/{locationId}/pnc-receipts/{receiptId}/undo-not-used": "1928ab26317fa6679692085668b7354f290b653bb2ce04c85d04758d6bfe5566"
+  },
+  "changed_operations": {},
+  "new_schemas": {},
+  "changed_schemas": {
+    "CodePncDay": {
+      "before": "409e533c34f4fe1ced734a870996fd9666a1a14e2f11234c399f943ce2468e0a",
+      "after": "ae8d3413688f004d8e4a0856f2ff83f7fa2262b8c93618182ef346711d0b4fb8"
+    },
+    "CodePncReceipt": {
+      "before": "01ea7bde31085b0c392e70f423af469cf9313c67293c908e16a68b5712ceedc1",
+      "after": "23027e65531bdf5b9f4796a00f718a2e87dd713e758adcaaa19a78efc17a19da"
+    },
+    "CodePncReceiptDetail": {
+      "before": "65b854bc7ee3a047092b6984d7b8f6ab4b38457070c8df10b539407aa9b95950",
+      "after": "d434d3e2935e9a51fa02e4012eda97a792d3766fcf715e0821823f3e60a979da"
+    },
+    "CodeTransactionsDayPnc": {
+      "before": "8c2a5550fb0c2ac830ecddbefa4420cbe535a1da142ee261b6790af9d23d0798",
+      "after": "d305ed22fe222207acfc461ec81269dd5897f392113864eee5b88afde2226e49"
+    }
+  },
+  "definitions": {
+    "parent_blob": "8a154108fb88dc0dd4a654009bc2ec3ceb49bf58:docs/m0/contracts/schemas.json",
+    "before": "f49e401352f123df617d289c6eab06fcbf3e7dd6b29a16acba8f8a6fe6ca7112",
+    "after": "f49e401352f123df617d289c6eab06fcbf3e7dd6b29a16acba8f8a6fe6ca7112",
+    "changed": []
+  }
+}

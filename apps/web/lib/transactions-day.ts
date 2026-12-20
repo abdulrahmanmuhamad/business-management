@@ -99,7 +99,7 @@ export function dayTodos(input: { readonly entries: readonly Entry[]; readonly e
   const pnc = input.pnc;
   if (pnc !== null && pnc.setup && pnc.can_write) {
     if (pnc.waiting_receipt_id !== null) todos.push({ kind: "pnc-total", title: "PNC receipt needs its total", note: "The photo couldn’t be read. Type the total from it", action: "Type" });
-    else if (pnc.status === "no_receipt" && !pnc.reading) todos.push({ kind: "pnc-receipt", title: "PNC receipt is missing", note: `PNC drops are ${centsText(pnc.drops_cents)}`, action: "Add" });
+    else if (pnc.status === "no_receipt" && !pnc.reading) todos.push({ kind: "pnc-receipt", title: "PNC receipt is missing", note: pnc.drops_cents === 0 ? "No PNC drops. Add it, or mark PNC not used" : `PNC drops are ${centsText(pnc.drops_cents)}`, action: "Add" });
     else if (pnc.status === "difference") todos.push({ kind: "pnc-fix", title: `PNC is off by ${centsText(Math.abs(pnc.difference_cents ?? 0))}`, note: "See what can fix it, or write a reason", action: "Fix" });
   }
   return todos;
@@ -113,7 +113,7 @@ export function pncCard(pnc: TransactionsDayPnc): { readonly tag: string; readon
   switch (pnc.status) {
     case "open": return { tag: `Open until ${cutoff}`, tone: "quiet", figure: null, note: "The receipt comes in after this PNC day ends." };
     case "no_receipt": return { tag: "No receipt", tone: "bad", figure: null, note: pnc.waiting_receipt_id === null ? "No receipt has been added for this day." : "A receipt photo is waiting for its total." };
-    case "matched": return { tag: "Matches the receipt", tone: "ok", figure: "$0.00", note: "No difference" };
+    case "matched": return { tag: "Matches the receipt", tone: "ok", figure: "$0.00", note: pnc.not_used ? "PNC was not used" : "No difference" };
     case "explained": return { tag: "Explained", tone: "quiet", figure: `${off > 0 ? "+" : ""}${centsText(off)}`, note: off > 0 ? "Receipt above drops" : "Receipt below drops" };
     default: return { tag: "Needs a reason", tone: "bad", figure: `${off > 0 ? "+" : ""}${centsText(off)}`, note: off > 0 ? "Receipt above drops" : "Receipt below drops" };
   }

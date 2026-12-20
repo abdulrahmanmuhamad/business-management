@@ -292,6 +292,80 @@ describe("a reason save and a receipt replacement at the same moment", () => {
 });
 
 // Post-#227 audit F05 (migration 213): an upload accepted in the grace time after the shift counts for that shift.
+// Owner, 20 Dec 2026 (migration 276): a day the machine was not used is a $0.00 receipt without a photo or the reader.
+describe("Didn't use PNC", () => {
+  const zone = "America/New_York", shift = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+  const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date());
+  // An instant on the PNC day named by today's date at the store, also after 10 PM, when the next PNC day is open.
+  const during = () => { const now = Date.now(), hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", hourCycle: "h23" }).format(now));
+    return new Date(hour >= 22 ? now - 2.5 * 3_600_000 : now - 1000).toISOString(); };
+  const mark = (sessionId: string, date: string) => db.markPncDayNotUsed(runtime, { sessionId, locationId: f.location, date });
+  const undo = (sessionId: string, receipt: { id: string; version: number }) => db.undoPncDayNotUsed(runtime, { sessionId, locationId: f.location, receiptId: receipt.id, expectedVersion: receipt.version });
+  const day = (date: string) => db.readPncDay(runtime, { sessionId: f.sessionId, supportGrantId: null, locationId: f.location, date });
+  const jobs = async () => Number((await inspector.query<{ n: string }>("SELECT count(*) n FROM bm.durable_jobs WHERE tenant_id=$1", [f.tenant])).rows[0]?.n);
+
+  it("saves $0.00 without a photo or a reader job, matches a day without drops, and a second tap changes nothing", async () => {
+    const before = await jobs(), saved = await mark(f.sessionId, "2026-10-28");
+    expect(saved).toMatchObject({ state: "saved", not_used: true, receipt_date: "2026-10-28", total_cents: 0, evidence_id: null, matches: true, typed_by: null, period_source: null });
+    expect(await mark(f.sessionId, "2026-10-28")).toMatchObject({ id: saved.id, version: saved.version });
+    expect(await jobs()).toBe(before);
+    expect(dayOf(await month(f.sessionId), "2026-10-28")).toMatchObject({ status: "matched", difference_cents: 0, receipt: { total_cents: 0, not_used: true } });
+    expect(await day("2026-10-28")).toMatchObject({ difference_cents: 0, receipt: { not_used: true }, likely: [] });
+    expect(await db.readTransactionsDay(runtime, { sessionId: f.sessionId, supportGrantId: null, locationId: f.location, businessDate: "2026-10-28", part: "pnc" }))
+      .toMatchObject({ pnc: { status: "matched", not_used: true, receipt_cents: 0, difference_cents: 0 } });
+  });
+
+  it("shows the difference and tells the managers when money was dropped that day; a reason explains it", async () => {
+    await drop(f.sessionId, "31000", "2026-10-27T18:00:00Z");
+    const saved = await mark(f.sessionId, "2026-10-27");
+    expect(saved.matches).toBe(false);
+    expect(dayOf(await month(f.sessionId), "2026-10-27")).toMatchObject({ status: "difference", difference_cents: -31000 });
+    const notice = (await notices(f.sessionId)).find((item) => item.target_id === saved.id);
+    expect(notice).toMatchObject({ kind: "pnc_issue" });
+    await db.savePncReason(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-27", reason: "Dropped in the wrong safe", expectedVersion: 0, expectedComparison: await comparisonOf("2026-10-27") });
+    expect(dayOf(await month(f.sessionId), "2026-10-27")).toMatchObject({ status: "explained" });
+  });
+
+  it("an employee marks today during the PNC shift; a drop that comes later tells the managers", async () => {
+    await expect(mark(other.session, today())).rejects.toMatchObject({ constraint: "pnc_receipt_not_your_shift" });
+    await expect(mark(employee.session, shift(today(), -2))).rejects.toMatchObject({ constraint: "pnc_not_used_day_own" });
+    const start = await day(today()), saved = await mark(employee.session, today());
+    expect(saved).toMatchObject({ not_used: true, submitted_by: "Ahmed", matches: start.drops_cents === 0 });
+    expect((await month(employee.session)).mine[0]).toMatchObject({ id: saved.id, not_used: true });
+    const counted = async () => (await notices(f.sessionId)).filter((item) => item.target_id === saved.id).length, told = await counted();
+    await drop(f.sessionId, "12345", during());
+    expect(await counted()).toBe(told + 1);
+    expect(await day(today())).toMatchObject({ difference_cents: -(start.drops_cents + 12345) });
+    // Only the person who marked it, or a manager, takes it back; then the day has no receipt again.
+    await expect(undo(other.session, saved)).rejects.toMatchObject({ code: "BM404" });
+    await undo(employee.session, saved);
+    expect(await day(today())).toMatchObject({ receipt: null, difference_cents: null, earlier: [{ id: saved.id, not_used: true, state: "replaced" }] });
+    await expect(undo(employee.session, saved)).rejects.toMatchObject({ constraint: "pnc_receipt_version" });
+  });
+
+  it("refuses a day that has a receipt, one being read, and days out of range", async () => {
+    await expect(mark(f.sessionId, "2026-10-14")).rejects.toMatchObject({ constraint: "pnc_day_has_receipt" });
+    await expect(mark(f.sessionId, shift(today(), 1))).rejects.toMatchObject({ constraint: "pnc_not_used_day" });
+    await expect(mark(f.sessionId, shift(today(), -367))).rejects.toMatchObject({ constraint: "pnc_not_used_day" });
+    await db.submitPncReceipt(runtime, { sessionId: f.sessionId, locationId: f.location, evidenceId: await photo(), evidenceVersion: 1, key: randomUUID(), receiptDate: "2026-10-29" });
+    await expect(mark(f.sessionId, "2026-10-29")).rejects.toMatchObject({ constraint: "pnc_day_receipt_waiting" });
+  });
+
+  it("a real receipt replaces it, also from an employee; its total can't be typed over", async () => {
+    const marked = await mark(f.sessionId, "2026-10-25");
+    await expect(db.correctPncReceiptTotal(runtime, { sessionId: f.sessionId, locationId: f.location, receiptId: marked.id, expectedVersion: marked.version, cents: 500 }))
+      .rejects.toMatchObject({ constraint: "pnc_receipt_version" });
+    const saved = await read(await submit(employee.session), "0", { starts: "2026-10-25T02:00:00.000Z", ends: "2026-10-26T02:00:00.000Z" });
+    expect(saved).toMatchObject({ state: "saved", receipt_date: "2026-10-25", not_used: false });
+    expect(await day("2026-10-25")).toMatchObject({ receipt: { id: saved.id }, earlier: [{ id: marked.id, state: "replaced" }] });
+  });
+
+  it("two people marking the same day at once save one", async () => {
+    const [one, two] = await Promise.all([mark(f.sessionId, "2026-10-24"), mark(f.sessionId, "2026-10-24")]);
+    expect(one.id).toBe(two.id);
+  });
+});
+
 describe("PNC upload in the grace time after a shift", () => {
   it("shows on that shift's PNC task instead of To do", async () => {
     const rafi = await person("Rafi");

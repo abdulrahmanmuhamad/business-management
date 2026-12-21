@@ -25,6 +25,7 @@ import {
   endDueGuests,
   convertDueWeekendCash,
   runAuthHousekeeping,
+  listenForWorkerWake,
   runCalendarAutocopy,
   runFuelAutoFill,
   closeTankComplianceMonths,
@@ -164,12 +165,29 @@ export function createWorkerRuntime(config: WorkerConfig) {
     retryAt = 0;
     if (recovered && polling === undefined) schedule();
   }
+  // Review M3 (20 Dec 2026): about 20 database steps run per check. Busy: every pollInterval. After 8 quiet checks:
+  // once a second. After 40 quiet checks (about half a minute): every idlePollMax (default 5 s). New work committed
+  // to the outbox or job queue wakes the worker at once (migration 278), so slowing down costs no latency.
+  function nextDelay(): number {
+    if (quietTicks >= 40 && wakeListening) return Math.max(config.pollInterval, config.idlePollMax ?? 5000);
+    if (quietTicks >= 8) return Math.max(config.pollInterval, 1000);
+    return config.pollInterval;
+  }
   function schedule(): void {
     clearTimeout(timer);
     if (stopped || !config.enabled) return;
-    timer = setTimeout(() => void poll(), Math.max(quietTicks >= 8 ? Math.max(config.pollInterval, 1000) : config.pollInterval, retryAt - Date.now()));
+    timer = setTimeout(() => void poll(), Math.max(nextDelay(), retryAt - Date.now()));
     timer.unref();
   }
+  // A wake while a check is running needs no action: the next check is scheduled when it ends, and quietTicks reset
+  // makes that one prompt.
+  let wakeListening = false;
+  function wake(): void {
+    if (stopped || !config.enabled) return;
+    quietTicks = 0;
+    if (polling === undefined && Date.now() >= retryAt) schedule();
+  }
+  const wakeListener = config.enabled ? listenForWorkerWake(config.databaseUrl, () => { wakeListening = true; wake(); }) : undefined;
 
   async function consume(): Promise<void> {
     if (!config.enabled || pool === undefined) return;
@@ -419,6 +437,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   async function close(): Promise<void> {
     stopped = true;
     clearTimeout(timer);
+    await wakeListener?.close();
     await polling;
     await posReading;
     await invoiceReading;

@@ -4,6 +4,8 @@ import type { TelnyxSmsConfig } from "@bm/integrations";
 export type WorkerConfig = {
   readonly port: number;
   readonly pollInterval: number;
+  /** Review M3: the slowest idle check, used only while the wake signal (migration 278) is listening. */
+  readonly idlePollMax?: number;
   readonly licenseSms?: TelnyxSmsConfig;
   readonly customerExportMaximumBytes?: bigint;
   readonly customerExportMinimumFreeBytes?: bigint;
@@ -25,7 +27,8 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
   }
   const common = {
     port: integer("WORKER_PORT", "3001", 65535),
-    pollInterval: integer("WORKER_POLL_INTERVAL_MS", "250", 60000)
+    pollInterval: integer("WORKER_POLL_INTERVAL_MS", "250", 60000),
+    idlePollMax: integer("WORKER_IDLE_POLL_MAX_MS", "5000", 60000)
   };
   if (env.WORKER_ENABLED === "false") return { ...common, enabled: false };
   const databaseUrl = env.WORKER_DATABASE_URL;

@@ -19,8 +19,11 @@ describe("worker wake signal", () => {
   it("wakes the worker connection when business work is committed, and not before commit", async () => {
     let wakes = 0;
     const listener = listenForWorkerWake(process.env.TEST_WORKER_DATABASE_URL ?? "", () => { wakes += 1; });
+    expect(listener.listening).toBe(false); // it connects only when asked (after a worker check reached the database)
+    listener.ensure();
     try {
       expect(await until(() => wakes >= 1)).toBe(true); // the first wake comes on connect
+      expect(listener.listening).toBe(true);
       const connected = wakes;
       // A statement-level trigger fires even for an insert of zero rows, so the real triggers are exercised without
       // adding queue rows that other tests would see.

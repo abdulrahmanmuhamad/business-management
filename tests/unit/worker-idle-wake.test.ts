@@ -8,12 +8,12 @@ const mocks = vi.hoisted(() => {
     verificationEnqueue: idle(), verification: idle(), evidence: idle(),
     reconciliation: idle(), reporting: idle(), pnc: idle(), end: vi.fn(async () => {}),
     unresolved: vi.fn(async (): Promise<Record<string, number>> => ({})),
-    wake: undefined as (() => void) | undefined
+    wake: undefined as (() => void) | undefined, listening: false, ensured: 0
   };
 });
 vi.mock('@bm/database', () => ({
   createDatabasePool: () => ({ end: mocks.end }), databaseErrorCode: () => 'UNKNOWN',
-  listenForWorkerWake: (_url: string, onWake: () => void) => { mocks.wake = onWake; return { close: async () => undefined }; },
+  listenForWorkerWake: (_url: string, onWake: () => void) => { mocks.wake = onWake; return { get listening() { return mocks.listening; }, ensure: () => { mocks.ensured += 1; }, close: async () => undefined }; },
   processOneFoundationDelivery: mocks.foundation, processOneNotificationEvent: mocks.notification,
   scheduleDueLicenseReminders: mocks.licenseReminder, licenseReminderDeliveryHealthy: async () => true,
   scheduleOneVoidSummary: mocks.voidSummary, scheduleOnePosReportReminder: mocks.posReminder, endDueGuests: mocks.guests, convertDueWeekendCash: mocks.cash, runCalendarAutocopy: vi.fn(async () => 0), runFuelAutoFill: vi.fn(async () => 0), closeTankComplianceMonths: vi.fn(async () => 0), closeForgottenClocks: vi.fn(async () => 0), processOneMonthCopy: vi.fn(async () => ({ status: 'idle' })), reportDeliveryChannels: vi.fn(async () => undefined), processOneEvidenceJobEnqueue: mocks.enqueue,
@@ -49,7 +49,7 @@ describe('idle worker slows down and wakes on new work', () => {
     mocks.reporting.mockReset(); mocks.reporting.mockResolvedValue({ status: 'idle' });
     mocks.licenseReminder.mockReset(); mocks.licenseReminder.mockResolvedValue({ status: 'idle' });
     mocks.unresolved.mockReset(); mocks.unresolved.mockResolvedValue({});
-    mocks.wake = undefined;
+    mocks.wake = undefined; mocks.listening = false; mocks.ensured = 0;
   });
   afterEach(async () => { await runtime?.close(); vi.useRealTimers(); vi.restoreAllMocks(); });
   const start = (idlePollMax?: number) => {
@@ -60,7 +60,7 @@ describe('idle worker slows down and wakes on new work', () => {
 
   it('slows to the idle maximum once the wake signal is listening', async () => {
     start(5000);
-    mocks.wake?.(); // the listener connected
+    mocks.listening = true; mocks.wake?.(); // the listener connected
     await vi.advanceTimersByTimeAsync(60_000); // well past 40 quiet checks
     expect(await checksDuring(20_000)).toBeLessThanOrEqual(5);
   });
@@ -73,7 +73,7 @@ describe('idle worker slows down and wakes on new work', () => {
 
   it('checks again at once when work is committed', async () => {
     start(5000);
-    mocks.wake?.();
+    mocks.listening = true; mocks.wake?.();
     await vi.advanceTimersByTimeAsync(60_000);
     await vi.advanceTimersByTimeAsync(10); // settle into a long idle wait
     mocks.wake?.();
@@ -83,8 +83,15 @@ describe('idle worker slows down and wakes on new work', () => {
   it('keeps full speed while work keeps coming', async () => {
     mocks.foundation.mockResolvedValue({ status: 'processed' });
     start(5000);
-    mocks.wake?.();
+    mocks.listening = true; mocks.wake?.();
     expect(await checksDuring(5_000)).toBeGreaterThanOrEqual(15);
     mocks.foundation.mockResolvedValue({ status: 'idle' });
+  });
+
+  it('asks the listener to connect only after a check reached the database', async () => {
+    start(5000);
+    expect(mocks.ensured).toBe(0);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(mocks.ensured).toBeGreaterThanOrEqual(1);
   });
 });

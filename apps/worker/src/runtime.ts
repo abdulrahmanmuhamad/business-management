@@ -169,7 +169,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   // once a second. After 40 quiet checks (about half a minute): every idlePollMax (default 5 s). New work committed
   // to the outbox or job queue wakes the worker at once (migration 278), so slowing down costs no latency.
   function nextDelay(): number {
-    if (quietTicks >= 40 && wakeListening) return Math.max(config.pollInterval, config.idlePollMax ?? 5000);
+    if (quietTicks >= 40 && wakeListener?.listening === true) return Math.max(config.pollInterval, config.idlePollMax ?? 5000);
     if (quietTicks >= 8) return Math.max(config.pollInterval, 1000);
     return config.pollInterval;
   }
@@ -180,14 +180,14 @@ export function createWorkerRuntime(config: WorkerConfig) {
     timer.unref();
   }
   // A wake while a check is running needs no action: the next check is scheduled when it ends, and quietTicks reset
-  // makes that one prompt.
-  let wakeListening = false;
+  // makes that one prompt. The listener (re)connects only after a check that reached the database (see consume), so
+  // it never adds connection attempts during an outage.
   function wake(): void {
     if (stopped || !config.enabled) return;
     quietTicks = 0;
     if (polling === undefined && Date.now() >= retryAt) schedule();
   }
-  const wakeListener = config.enabled ? listenForWorkerWake(config.databaseUrl, () => { wakeListening = true; wake(); }) : undefined;
+  const wakeListener = config.enabled ? listenForWorkerWake(config.databaseUrl, wake) : undefined;
 
   async function consume(): Promise<void> {
     if (!config.enabled || pool === undefined) return;
@@ -368,6 +368,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
         .some((result) => (result as { status?: unknown }).status !== "idle");
       quietTicks = busy ? 0 : quietTicks + 1;
       recoverDatabase(revision);
+      if (revision === failureRevision) wakeListener?.ensure();
       const outcomes: [string, unknown][] = [["foundation", foundation.status], ["evidence_enqueue", enqueue.status], ["verification_enqueue", verificationEnqueue.status],
         ["evidence_verification", verification.status], ["evidence", evidence.status], ["pnc_reconciliation", reconciliation.status],
         ...reportingResults.map((result): [string, unknown] => ["reports", result.status]), ...pncResults.map((result): [string, unknown] => ["pnc_receipts", result.status])];

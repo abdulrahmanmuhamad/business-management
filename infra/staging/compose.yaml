@@ -24,6 +24,39 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       PGDATA: /var/lib/postgresql/18/docker
+    # Security and performance review M4 (20 Dec 2026): sized for the 2 GB container below instead of the 128 MB
+    # defaults, plus slow-query visibility. Statements over 500 ms are logged WITHOUT their parameter values
+    # (log_parameter_max_length=0), so amounts, codes and personal data never reach the logs. pg_stat_statements is
+    # created in the maintenance database "postgres" only (provision-roles.mjs), never in the business database, so
+    # backups and restores are unchanged.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=1536MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.max=5000
+      - -c
+      - pg_stat_statements.track=top
+      - -c
+      - log_min_duration_statement=500
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+      - -c
+      - log_lock_waits=on
+      - -c
+      - log_temp_files=10MB
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d \"$${POSTGRES_DB}\""]
       interval: 5s

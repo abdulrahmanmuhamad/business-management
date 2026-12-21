@@ -439,3 +439,20 @@ send email, run first-business bootstrap, or mutate DigitalOcean, Cloudflare,
 Resend, GitHub or another provider. Rerun the full aggregate if executable tracked
 deployment behavior changes; documentation-only evidence recording does not
 invalidate it.
+
+## Finding slow queries (security and performance review M4, 20 Dec 2026)
+
+Postgres runs with sizes for its 2 GB container and logs any statement slower than 500 ms, without parameter values.
+Query statistics are kept in the maintenance database `postgres` (never in the business database, so backups are
+unchanged). On the server, as an admin:
+
+```
+docker exec -i "$(docker ps -qf name=laila26-staging-postgres)" psql -U postgres -d postgres -c "
+  SELECT calls, round(total_exec_time) AS total_ms, round(mean_exec_time,1) AS mean_ms, left(query,120) AS query
+    FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 10;"
+docker logs --since 24h "$(docker ps -qf name=laila26-staging-postgres)" 2>&1 | grep "duration:"
+```
+
+Review the top ten after a week of normal use. `SELECT pg_stat_statements_reset();` starts a new measuring period.
+The settings take effect when the postgres container is recreated (the next deploy that changes compose does that;
+Postgres restarts once, for a few seconds).

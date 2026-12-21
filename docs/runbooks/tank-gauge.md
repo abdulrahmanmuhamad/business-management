@@ -45,6 +45,16 @@ app). It connects only inside `BM_TANK_TUNNEL_NETWORK` (default `10.88.0.0/16`).
    ```
    Allow the UDP port in the firewall. The worker container must be able to reach `10.88.0.0/16` (host network or a
    route to the WireGuard interface).
+
+   Keep stations apart (security review L8, 20 Dec 2026): every station shares this one tunnel network, and Docker
+   turns on IP forwarding on the host, so block station-to-station traffic through the server explicitly:
+   ```
+   PostUp   = iptables -I FORWARD -i %i -o %i -j DROP
+   PreDown  = iptables -D FORWARD -i %i -o %i -j DROP
+   ```
+   Check it with `sudo iptables -S FORWARD | grep wg0` (the DROP rule must be listed) and `sudo wg show wg0 allowed-ips`
+   (one `/32` per station, nothing wider). Each router's own `AllowedIPs` stays `10.88.0.1/32` (step 4), so even a
+   misconfigured server cannot reach one station from another.
 2. Set for the web app: `TANK_TUNNEL_SERVER_PUBLIC_KEY=<server public key>` and `TANK_TUNNEL_ENDPOINT=<public host>:51820`.
    The settings page then shows each station's router configuration.
 3. After a station saves its router's public key, add its peer to the server:

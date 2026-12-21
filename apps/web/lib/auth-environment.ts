@@ -56,6 +56,10 @@ function resendApiKey(value: string | undefined): string {
   return trimmed;
 }
 
+// Security review L6 (20 Dec 2026): Better Auth uses this list only to skip proxy entries inside X-Forwarded-For; it
+// never checks which address actually connected. The real boundary is that Caddy overwrites X-Forwarded-For with the
+// connecting address (infra/staging/Caddyfile) and only project containers share a network with web:3000. So the
+// default 172.16.0.0/12 does not widen trust; do not attach web to a network shared with outside containers.
 function trustedProxyCidrs(value: string | undefined): readonly string[] {
   if (value === undefined || value.trim() === "") return [];
   const entries = value.split(",").map((entry) => entry.trim());

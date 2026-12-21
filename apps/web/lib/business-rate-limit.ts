@@ -1,3 +1,6 @@
+// Security review L4 (20 Dec 2026), accepted: these limits live in this process's memory. They reset on each deploy
+// and are per web container. That is correct for the single web container staging runs today. Before running a
+// second web container, move them to bm_auth.rate_limits (the table the sign-in limits already share).
 export const BUSINESS_MUTATION_LIMIT = 30;
 export const BUSINESS_MUTATION_WINDOW_MILLISECONDS = 60_000;
 export const BUSINESS_READ_LIMIT = BUSINESS_MUTATION_LIMIT;

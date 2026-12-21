@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 const read = (path: string) => readFileSync(path, "utf8");
@@ -151,7 +151,8 @@ describe("V1 staging deployment package", () => {
       `DATABASE_URL=postgresql://bm_web_runtime:${passwords.DATABASE_PASSWORD}@postgres/laila26_staging`,
       `WORKER_DATABASE_URL=postgresql://bm_worker_runtime:${passwords.WORKER_DATABASE_PASSWORD}@postgres/laila26_staging`,
       `OBSERVABILITY_DATABASE_URL=postgresql://bm_observer:${passwords.OBSERVABILITY_DATABASE_PASSWORD}@postgres/laila26_staging`,
-      "BETTER_AUTH_SECRET=Zf9qP2yN7wKm4cRx8tVu1aHs6eJd3gLb0oXi5sACQWE",
+      // Security review L7: generated per run so no realistic auth secret is ever committed.
+      `BETTER_AUTH_SECRET=${randomBytes(32).toString("base64url")}`,
       "BETTER_AUTH_URL=https://staging.laila26.com",
       "AUTH_RP_ID=staging.laila26.com",
       "AUTH_RP_ORIGIN=https://staging.laila26.com",

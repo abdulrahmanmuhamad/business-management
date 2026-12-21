@@ -3,6 +3,8 @@ import { ToastProvider } from "./toast";
 import { SignedOutNotice } from "./signed-out-notice";
 import { LeaveGuardProvider } from "./form-session";
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
+import { NONCE_HEADER } from "../lib/content-security-policy";
 import type { ReactNode } from "react";
 import "./styles.css";
 import "./design-system.css";
@@ -24,10 +26,13 @@ export const viewport: Viewport = { width: 'device-width', initialScale: 1, view
 // Applies a saved Light/Dark choice before the page paints, so it does not flash.
 const themeScript = 'try{var t=localStorage.getItem("bm.theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}';
 
-export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
+// Security review L1: the page policy allows only scripts carrying this request's nonce (set by proxy.ts). Reading
+// the request headers makes every page render per request, which the nonce needs.
+export default async function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
+  const nonce = (await headers()).get(NONCE_HEADER) ?? undefined;
   return (
     <html lang="en" suppressHydrationWarning>
-      <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
+      <head><script nonce={nonce} dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
       <body><ConfirmProvider><ToastProvider><LeaveGuardProvider><SignedOutNotice />{children}</LeaveGuardProvider></ToastProvider></ConfirmProvider></body>
     </html>
   );

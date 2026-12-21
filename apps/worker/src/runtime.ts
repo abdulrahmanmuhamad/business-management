@@ -24,6 +24,7 @@ import {
   licenseSmsHealthy,
   endDueGuests,
   convertDueWeekendCash,
+  runAuthHousekeeping,
   runCalendarAutocopy,
   runFuelAutoFill,
   closeTankComplianceMonths,
@@ -61,6 +62,8 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let stopped = false;
   let nextFuelCheck = 0;
   let nextCashCheck = 0;
+  // Security review L3 (migration 277): expired sessions, one-time codes and rate-limit counters, removed hourly.
+  let nextAuthHousekeeping = Date.now() + 5 * 60_000;
   let nextAutocopyCheck = 0;
   let nextClockStopCheck = 0;
   let nextMonthCopyCheck = 0;
@@ -208,6 +211,14 @@ export function createWorkerRuntime(config: WorkerConfig) {
         nextCashCheck = Date.now() + 2 * 60_000;
         await convertDueWeekendCash(pool).catch((error: unknown) =>
           console.error("BM worker weekend cash conversion failed", { code: databaseErrorCode(error) }));
+      }
+      // Sign-in housekeeping: a bounded batch per run, the next batch a minute later while a backlog remains.
+      if (Date.now() >= nextAuthHousekeeping) {
+        nextAuthHousekeeping = Date.now() + 60 * 60_000;
+        await runAuthHousekeeping(pool).then((result) => {
+          if (result.more) nextAuthHousekeeping = Date.now() + 60_000;
+        }).catch((error: unknown) =>
+          console.error("BM worker sign-in housekeeping failed", { code: databaseErrorCode(error) }));
       }
       // Schedule: from Friday, an empty coming week is filled from last week and published (checked every 10 minutes).
       if (Date.now() >= nextAutocopyCheck) {

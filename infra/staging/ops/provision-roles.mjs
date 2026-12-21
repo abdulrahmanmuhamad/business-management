@@ -63,3 +63,27 @@ try {
   client.release();
   await pool.end();
 }
+
+// Security and performance review M4: query statistics live in the maintenance database "postgres", never in the
+// business database, so dumps, restore checks and recovery are unchanged. Skipped (with a note) where the library is
+// not preloaded, for example an environment started without the compose flags. A failure here never fails the deploy.
+// Read it as the postgres admin; no runtime role is given extra memberships (audit-runtime-roles.mjs forbids that).
+if (!process.exitCode) {
+  const statsUrl = new URL(adminUrl);
+  statsUrl.pathname = "/postgres";
+  const stats = new pg.Client({ connectionString: statsUrl.toString(), connectionTimeoutMillis: 5000 });
+  try {
+    await stats.connect();
+    const preload = (await stats.query("SELECT current_setting('shared_preload_libraries') AS value")).rows[0]?.value ?? "";
+    if (preload.split(",").map((item) => item.trim()).includes("pg_stat_statements")) {
+      await stats.query("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
+      console.log("Query statistics are on (database postgres).");
+    } else {
+      console.log("Query statistics skipped: pg_stat_statements is not preloaded.");
+    }
+  } catch {
+    console.error("Query statistics setup skipped without secret detail.");
+  } finally {
+    await stats.end().catch(() => undefined);
+  }
+}

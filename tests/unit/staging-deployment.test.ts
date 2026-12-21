@@ -25,6 +25,9 @@ describe("V1 staging deployment package", () => {
     const postgres = compose.split("  postgres:")[1]?.split(/^  [a-z][a-z-]+:/mu)[0] ?? "";
     expect(postgres).toMatch(/networks:\s*\n\s*- data/u);
     expect(postgres).not.toContain("ports:");
+    // Review M4: sized for the 2 GB limit, slow queries logged without parameter values, stats preloaded.
+    for (const setting of ["shared_buffers=512MB", "effective_cache_size=1536MB", "shared_preload_libraries=pg_stat_statements",
+      "log_min_duration_statement=500", "log_parameter_max_length=0", "log_parameter_max_length_on_error=0"]) expect(postgres).toContain(setting);
     expect(compose).toMatch(/data:\s*\n\s+internal: true/u);
   });
 

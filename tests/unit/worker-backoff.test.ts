@@ -6,6 +6,7 @@ vi.mock('@bm/database', () => {
   const lost = () => Promise.reject(Object.assign(new Error('lost'), { code: 'ECONNRESET' }));
   return {
     createDatabasePool: (_url: string, onIdle: () => void) => { mocks.onIdle = onIdle; return { end: async () => undefined }; },
+    listenForWorkerWake: () => ({ listening: false, ensure: () => undefined, close: async () => undefined }),
     databaseErrorCode: (error: { code?: string }) => error?.code ?? 'UNKNOWN',
     processOneFoundationDelivery: lost, processOneNotificationEvent: lost, scheduleOneVoidSummary: lost, scheduleOnePosReportReminder: lost,
     scheduleDueLicenseReminders: lost, licenseReminderDeliveryHealthy: lost,

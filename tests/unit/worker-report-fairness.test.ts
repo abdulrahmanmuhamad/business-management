@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => {
 });
 vi.mock('@bm/database', () => ({
   createDatabasePool: () => ({ end: mocks.end }), databaseErrorCode: () => 'UNKNOWN',
+  listenForWorkerWake: () => ({ listening: false, ensure: () => undefined, close: async () => undefined }),
   processOneFoundationDelivery: mocks.foundation, processOneNotificationEvent: mocks.notification,
   scheduleDueLicenseReminders: mocks.licenseReminder, licenseReminderDeliveryHealthy: async () => true,
   scheduleOneVoidSummary: mocks.voidSummary, scheduleOnePosReportReminder: mocks.posReminder, endDueGuests: mocks.guests, convertDueWeekendCash: mocks.cash, runCalendarAutocopy: vi.fn(async () => 0), runFuelAutoFill: vi.fn(async () => 0), closeTankComplianceMonths: vi.fn(async () => 0), closeForgottenClocks: vi.fn(async () => 0), processOneMonthCopy: vi.fn(async () => ({ status: 'idle' })), reportDeliveryChannels: vi.fn(async () => undefined), processOneEvidenceJobEnqueue: mocks.enqueue,

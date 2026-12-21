@@ -1,6 +1,7 @@
 export * from "./access.js";
 export * from "./auth-rate-limit.js";
 export * from "./auth-housekeeping.js";
+export * from "./worker-wake.js";
 export * from "./command.js";
 export * from "./configuration.js";
 export * from "./discovery.js";

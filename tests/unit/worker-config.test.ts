@@ -59,7 +59,7 @@ describe("explicit worker configuration", () => {
       .toThrow("PRIVATE_OBJECT_STORAGE_ROOT");
   });
   it("requires intentional disabled mode but no processing credentials in it", () => {
-    expect(parseWorkerConfig({ WORKER_ENABLED: "false" })).toEqual({ enabled: false, port: 3001, pollInterval: 250 });
+    expect(parseWorkerConfig({ WORKER_ENABLED: "false" })).toEqual({ enabled: false, port: 3001, pollInterval: 250, idlePollMax: 5000 });
   });
   it.each(["0", "-1", "250ms", "NaN", "60001"])("rejects invalid polling interval %s", (interval) => {
     expect(() => parseWorkerConfig({ ...enabled, WORKER_POLL_INTERVAL_MS: interval })).toThrow("WORKER_POLL_INTERVAL_MS");

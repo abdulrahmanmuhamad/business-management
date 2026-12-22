@@ -5,7 +5,8 @@ import { createDatabasePool, revokePermission, type DatabasePool } from "@bm/dat
  * A new partner has the owner's access (migration 280). Tests about exact delegated scope start from a partner the
  * owner has restricted: these modules are taken away through the real command, then the test grants what it needs.
  */
-const restrictedModules = ["operations", "schedules", "advances", "retention", "sales_categories", "support_grants"];
+const restrictedModules = ["operations", "schedules", "advances", "retention", "sales_categories", "support_grants",
+  "payroll", "financial_reports"];
 
 export async function restrictPartner(pool: DatabasePool, input: {
   readonly tenantId: string; readonly ownerUserId: string; readonly membershipId: string;

@@ -96,13 +96,26 @@ export async function resolvePolicyContext(
     return resolveSupportContext(pool, userId, options.selectedTenantId, options.supportGrantId);
   }
 
-  const memberships = await listAccessibleMemberships(pool, userId);
-  const selected = options.selectedTenantId === undefined
-    ? (memberships.length === 1 ? memberships[0] : undefined)
-    : memberships.find((item) => item.tenantId === options.selectedTenantId);
-  if (options.selectedTenantId !== undefined && selected === undefined) {
-    throw new Error("Selected tenant is not authorized for this identity.");
+  // Review M5 (20 Dec 2026): a session that already has its business selected (every request after the first) is
+  // resolved in ONE policy transaction with actor and business set together: membership, locations and grants. That
+  // is 7 database round trips and one pooled connection per request instead of 11 and two. Same checks, same answer;
+  // nothing is cached between requests.
+  if (options.selectedTenantId !== undefined) {
+    const tenantId = options.selectedTenantId;
+    return withPolicyTransaction(pool, { actorId: userId, tenantId }, async (client) => {
+      const current = await client.query<{ tenant_id: string; id: string; role: TenantRole; protected_primary: boolean }>(
+        `SELECT tenant_id, id, role, protected_primary FROM bm.tenant_memberships
+         WHERE tenant_id = $1 AND user_id = $2 AND status = 'active' FOR SHARE`,
+        [tenantId, userId]
+      );
+      const row = current.rows[0];
+      if (row === undefined) throw new Error("Selected tenant is not authorized for this identity.");
+      return membershipContext(client, userId, platformAdministrator, mapMembership(row));
+    });
   }
+
+  const memberships = await listAccessibleMemberships(pool, userId);
+  const selected = memberships.length === 1 ? memberships[0] : undefined;
   if (selected === undefined) {
     return { userId, platformAdministrator, pending: true, locations: [], grants: [], extensionPoints };
   }
@@ -117,32 +130,37 @@ export async function resolvePolicyContext(
     );
     const row = current.rows[0];
     if (row === undefined) throw new Error("Selected tenant authority is no longer active.");
-    const membership = mapMembership(row);
-    const locations = membership.role === "primary_owner" || membership.role === "partner"
-      ? await client.query<{ location_id: string; name: string; location_role: LocationRole }>(
-        `SELECT id AS location_id, name, $1::text AS location_role FROM bm.locations ORDER BY name, id`,
-        [membership.role]
-      )
-      : await client.query<{ location_id: string; name: string; location_role: LocationRole }>(
-        `SELECT assignment.location_id, location.name, assignment.location_role
-         FROM bm.employee_location_assignments assignment
-         JOIN bm.locations location ON location.tenant_id = assignment.tenant_id AND location.id = assignment.location_id
-         WHERE assignment.employee_membership_id = $1 AND assignment.status = 'active'
-           AND assignment.active_from <= (statement_timestamp() AT TIME ZONE location.timezone)::date
-           AND (assignment.active_until IS NULL OR
-                assignment.active_until >= (statement_timestamp() AT TIME ZONE location.timezone)::date)
-         ORDER BY location.name, location.id`,
-        [membership.membershipId]
-      );
-    const grants = await loadEffectiveGrants(client, membership.membershipId);
-    return {
-      userId, platformAdministrator, pending: false, tenantId: membership.tenantId, membership,
-      locations: locations.rows.map((item) => ({
-        locationId: item.location_id, name: item.name, role: item.location_role
-      })),
-      grants, extensionPoints
-    };
+    return membershipContext(client, userId, platformAdministrator, mapMembership(row));
   });
+}
+
+async function membershipContext(
+  client: TenantClient, userId: string, platformAdministrator: boolean, membership: TenantMembershipSummary
+): Promise<AuthenticatedPolicyContext> {
+  const locations = membership.role === "primary_owner" || membership.role === "partner"
+    ? await client.query<{ location_id: string; name: string; location_role: LocationRole }>(
+      `SELECT id AS location_id, name, $1::text AS location_role FROM bm.locations ORDER BY name, id`,
+      [membership.role]
+    )
+    : await client.query<{ location_id: string; name: string; location_role: LocationRole }>(
+      `SELECT assignment.location_id, location.name, assignment.location_role
+       FROM bm.employee_location_assignments assignment
+       JOIN bm.locations location ON location.tenant_id = assignment.tenant_id AND location.id = assignment.location_id
+       WHERE assignment.employee_membership_id = $1 AND assignment.status = 'active'
+         AND assignment.active_from <= (statement_timestamp() AT TIME ZONE location.timezone)::date
+         AND (assignment.active_until IS NULL OR
+              assignment.active_until >= (statement_timestamp() AT TIME ZONE location.timezone)::date)
+       ORDER BY location.name, location.id`,
+      [membership.membershipId]
+    );
+  const grants = await loadEffectiveGrants(client, membership.membershipId);
+  return {
+    userId, platformAdministrator, pending: false, tenantId: membership.tenantId, membership,
+    locations: locations.rows.map((item) => ({
+      locationId: item.location_id, name: item.name, role: item.location_role
+    })),
+    grants, extensionPoints
+  };
 }
 
 function mapMembership(row: {

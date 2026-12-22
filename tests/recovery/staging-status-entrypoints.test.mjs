@@ -72,7 +72,8 @@ test('recovery-status workflow uses the existing installed status privilege', t 
   assert.ok(step, 'workflow server step must exist');
   const script = step.split('        run: |\n')[1]?.split('\n').map(line => line.replace(/^ {10}/u, '')).join('\n');
   assert.ok(script, 'workflow server script must exist');
-  writeFileSync(join(root, 'bin/ssh'), '#!/usr/bin/env bash\ncat > "$BM_TEST_REMOTE_SCRIPT"\n', { mode: 0o755 });
+  // Review M2: the workflow sends one fixed command line (the last ssh argument) for the server's SSH gate.
+  writeFileSync(join(root, 'bin/ssh'), '#!/usr/bin/env bash\nprintf "%s\\n" "${@: -1}" > "$BM_TEST_REMOTE_SCRIPT"\n', { mode: 0o755 });
   const sha = 'a'.repeat(40);
   const result = spawnSync('bash', ['-c', script], {
     encoding: 'utf8', env: { ...process.env, STEP: 'recovery-status', SHA: sha, HOST: 'synthetic.invalid',

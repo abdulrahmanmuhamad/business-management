@@ -456,3 +456,25 @@ docker logs --since 24h "$(docker ps -qf name=laila26-staging-postgres)" 2>&1 | 
 Review the top ten after a week of normal use. `SELECT pg_stat_statements_reset();` starts a new measuring period.
 The settings take effect when the postgres container is recreated (the next deploy that changes compose does that;
 Postgres restarts once, for a few seconds).
+## Locking down the deploy key (security and performance review M2, 20 Dec 2026)
+
+The staging deploy workflow now runs only from `main`, receives or deploys only commits already on `main`, pins its
+actions, and sends one fixed command line per step. To make the server enforce that, install the SSH gate once:
+
+1. GitHub > Actions > "Staging deploy" > Run workflow > step `stage-gate`. Note the printed `expected sha256`.
+2. On the server as an admin:
+   ```
+   sha256sum ~deploy/laila26-ssh-gate.new        # must equal the printed value
+   sudo install -o root -g root -m 0755 ~deploy/laila26-ssh-gate.new /usr/local/sbin/laila26-ssh-gate
+   sudo -e ~deploy/.ssh/authorized_keys          # prefix the deploy key's line with:
+   #   command="/usr/local/sbin/laila26-ssh-gate",restrict
+   ```
+   Keep an admin session open while you edit, so a mistake cannot lock you out.
+3. Run the workflow step `probe`. It now prints the helper and gate checksums and the received releases. Any other
+   command sent with the deploy key is refused and logged (`journalctl -t laila26-ssh-gate`).
+
+GitHub settings the workflow file cannot enforce (Settings > Environments > staging):
+- Required reviewers: you.
+- Deployment branches and tags: Selected branches > `main` only.
+- `STAGING_SSH_KEY`, `STAGING_KNOWN_HOSTS`, `STAGING_HOST` and `STAGING_USER` stored as **environment** secrets.
+  Delete any repository-level copies (Settings > Secrets and variables > Actions > Repository secrets).

@@ -10,6 +10,13 @@ name: Staging deploy (manual, one step per run)
 # Server side: root-owned /usr/local/sbin/laila26-release (infra/staging/bin/laila26-release) and the sudoers rule
 #   deploy ALL=(root) NOPASSWD: /usr/local/sbin/laila26-release
 # Releases are sent as a git archive of the approved commit (runbook archive mode); no GitHub credentials on the server.
+# Security and performance review M2 (20 Dec 2026):
+#   * only commits already on main can be received or deployed (checked through the GitHub API before the server);
+#   * the workflow only runs from main, and every action is pinned to a commit;
+#   * the server key is meant to be restricted by the forced command infra/staging/bin/laila26-ssh-gate, which allows
+#     only the release helper's fixed steps, the two "stage" uploads and a read-only probe (no free shell).
+#   Owner settings this file cannot enforce: GitHub -> Settings -> Environments -> staging: required reviewer = you,
+#   Deployment branches = main only, and the four secrets above stored in that environment, not as repository secrets.
 
 on:
   workflow_dispatch:
@@ -18,7 +25,7 @@ on:
         description: Runbook step to run
         required: true
         type: choice
-        options: [probe, stage-helper, receive, status, recovery-status, backup, verify-backup, prune, build, preflight, deploy, health]
+        options: [probe, stage-helper, stage-gate, receive, status, recovery-status, backup, verify-backup, prune, build, preflight, deploy, health]
       sha:
         description: Approved commit (full 40-character SHA; required for every step except probe and stage-helper)
         required: false
@@ -45,6 +52,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: staging
+    if: github.ref == 'refs/heads/main'
     env:
       STEP: ${{ inputs.step }}
       SHA: ${{ inputs.sha }}
@@ -55,15 +63,29 @@ jobs:
         run: |
           set -euo pipefail
           case "$STEP" in
-            probe|stage-helper) ;;
+            probe|stage-helper|stage-gate) ;;
             *) [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be the full 40-character approved commit"; exit 1; } ;;
           esac
           if [ "$STEP" = deploy ] && [ "$CONFIRM" != "DEPLOY $SHA" ]; then echo "confirm must be exactly: DEPLOY $SHA"; exit 1; fi
           if [ "$STEP" = verify-backup ] && ! [[ "$BACKUP_SET" =~ ^[A-Za-z0-9._-]+$ ]]; then echo "backup_set is required"; exit 1; fi
 
+      - name: Check the commit is on main
+        if: inputs.step != 'probe' && inputs.step != 'stage-helper' && inputs.step != 'stage-gate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # "behind" or "identical" means main already contains this commit.
+          status="$(gh api "repos/$REPOSITORY/compare/main...$SHA" --jq .status)" || { echo "commit $SHA was not found"; exit 1; }
+          case "$status" in
+            behind|identical) echo "$SHA is on main" ;;
+            *) echo "commit $SHA is not on main (compare status: $status); merge it first"; exit 1 ;;
+          esac
+
       - name: Check out the approved commit
-        if: inputs.step == 'receive' || inputs.step == 'stage-helper'
-        uses: actions/checkout@v4
+        if: inputs.step == 'receive' || inputs.step == 'stage-helper' || inputs.step == 'stage-gate'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.sha || github.sha }}
           fetch-depth: 1
@@ -85,51 +107,37 @@ jobs:
           USER_NAME: ${{ secrets.STAGING_USER }}
         run: |
           set -euo pipefail
-          remote() {
+          run() {
             ssh -i ~/.ssh/staging -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes \
-              -o ServerAliveInterval=30 "$USER_NAME@$HOST" "bash -s" -- "$@"
+              -o ServerAliveInterval=30 "$USER_NAME@$HOST" "$1"
+          }
+          # Every request is one fixed command line, so the server's forced command (laila26-ssh-gate) can check it.
+          # Before the gate is installed the same lines still run as plain commands; "probe" and "stage" fall back
+          # (exit 127 = no such command, i.e. no gate yet).
+          stage() {
+            local name="$1" rc=0
+            run "stage $name" < "infra/staging/bin/$name" || rc=$?
+            if [ "$rc" = 127 ]; then
+              run "cat > $name.new && chmod 0644 $name.new && sha256sum $name.new" < "infra/staging/bin/$name"
+            elif [ "$rc" != 0 ]; then exit "$rc"; fi
+            echo "expected sha256: $(sha256sum "infra/staging/bin/$name" | cut -d' ' -f1)"
           }
           case "$STEP" in
             probe)
-              remote <<'EOF'
-          set -u
-          echo "host: $(hostname)  user: $(whoami)"
-          if sudo -n true 2>/dev/null; then echo "sudo: passwordless OK"; else echo "sudo: NOT passwordless (preflight/deploy need sudo)"; fi
-          echo "docker: $(command -v docker || echo missing)"; docker ps --format '{{.Names}}  {{.Status}}' 2>/dev/null || sudo -n docker ps --format '{{.Names}}  {{.Status}}' 2>/dev/null || echo "cannot list containers"
-          echo "candidate release checkouts:"
-          for d in /opt/laila26/*/ /opt/laila26/*/*/ "$HOME"/*/; do
-            [ -d "$d/.git" ] && [ -f "$d/infra/staging/bin/status.sh" ] && echo "  $d  HEAD=$(git -C "$d" rev-parse HEAD 2>/dev/null)  dirty=$(git -C "$d" status --porcelain 2>/dev/null | wc -l)"
-          done
-          ls -d /opt/laila26/secrets /opt/laila26/config /opt/laila26/backups 2>/dev/null
-          EOF
+              rc=0; run probe < /dev/null || rc=$?
+              if [ "$rc" = 127 ]; then echo "The SSH gate is not installed yet (run stage-gate, then install it; see the runbook)."; exit 1; fi
+              exit "$rc"
               ;;
-            stage-helper)
-              ssh -i ~/.ssh/staging -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes "$USER_NAME@$HOST" \
-                "cat > laila26-release.new && chmod 0644 laila26-release.new && sha256sum laila26-release.new" < infra/staging/bin/laila26-release
-              echo "expected sha256: $(sha256sum infra/staging/bin/laila26-release | cut -d' ' -f1)"
-              ;;
+            stage-helper) stage laila26-release ;;
+            stage-gate) stage laila26-ssh-gate ;;
             receive)
               [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "checkout is not $SHA"; exit 1; }
-              git archive --format=tar.gz "$SHA" | ssh -i ~/.ssh/staging -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes \
-                "$USER_NAME@$HOST" "sudo -n /usr/local/sbin/laila26-release receive $SHA"
+              git archive --format=tar.gz "$SHA" | run "sudo -n /usr/local/sbin/laila26-release receive $SHA"
               ;;
-            verify-backup)
-              remote <<EOF
-          sudo -n /usr/local/sbin/laila26-release verify-backup $SHA $BACKUP_SET
-          EOF
-              ;;
-            recovery-status)
-              # Older installed helpers support status, which also runs the
-              # candidate's read-only recovery report. No helper upgrade needed.
-              remote <<EOF
-          sudo -n /usr/local/sbin/laila26-release status $SHA
-          EOF
-              ;;
-            *)
-              remote <<EOF
-          sudo -n /usr/local/sbin/laila26-release $STEP $SHA
-          EOF
-              ;;
+            verify-backup) run "sudo -n /usr/local/sbin/laila26-release verify-backup $SHA $BACKUP_SET" < /dev/null ;;
+            # Older installed helpers support status, which also runs the candidate's read-only recovery report.
+            recovery-status) run "sudo -n /usr/local/sbin/laila26-release status $SHA" < /dev/null ;;
+            *) run "sudo -n /usr/local/sbin/laila26-release $STEP $SHA" < /dev/null ;;
           esac
 
       - name: Remove key

@@ -498,7 +498,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await expect(ownerPage.getByText('Verified account found. Review the business role before adding.', { exact: true })).toBeVisible();
     await ownerPage.getByRole('combobox', { name: 'Account', exact: true }).selectOption({ label: `Browser invited member · ${invitedEmail}` });
     await ownerPage.getByRole('button', { name: 'Add reviewed account', exact: true }).click();
-    await expect(ownerPage.getByText('Membership saved. Configure location assignments in Manage access.', { exact: true })).toBeVisible();
+    await expect(ownerPage.getByText('Membership saved. Configure location assignments in Role & stores.', { exact: true })).toBeVisible();
     const accessPanel = await openOwnerPerson(ownerPage, locationId, 'Browser invited member');
     await accessPanel.getByRole('combobox', { name: 'Business role', exact: true }).selectOption('manager');
     await saveOwnerReview(ownerPage, 'Review membership change');
@@ -521,7 +521,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
         AND grant_row.revoked_at IS NULL ORDER BY grant_row.created_at DESC LIMIT 1`,
       [target.tenantId,invitedUserId,locationId]);
     expect(delegatedActions.rows).toEqual([{actions:["cancel"]}]);
-    await accessPanel.locator('details').filter({ has: ownerPage.locator('summary').filter({ hasText: /^Operations$/u }) }).locator('summary').click();
+    await accessPanel.locator('details:not(.access-advanced)').filter({ has: ownerPage.locator('summary').filter({ hasText: /^Operations$/u }) }).locator('summary').click();
     const delegatedCard = accessPanel.locator('.owner-grant').filter({ hasText: 'Cancel' });
     await expect(accessPanel).toContainText('Browser invited member');
     await delegatedCard.getByRole('button', { name: 'Review revocation' }).click();

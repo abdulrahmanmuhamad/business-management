@@ -74,8 +74,8 @@ export function evidenceSensitivityAllowed(
       locationId, feature: "payroll", action: "view", fields: ["evidence"]
     }).allowed;
   }
-  if (policy.membership?.role === "primary_owner" || policy.membership?.role === "partner") return true;
-  // Managers (and anyone else) who hold an exact-location Payroll grant may open payroll attachments.
+  if (policy.membership?.role === "primary_owner") return true;
+  // Everyone else needs a Payroll grant for the place: a partner loses theirs when Pay is switched off (migration 281).
   return authorize({ grants: policy.grants }, {
     locationId, feature: "payroll", action: "view", fields: ["evidence"]
   }).allowed;

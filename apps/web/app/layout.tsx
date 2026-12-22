@@ -13,6 +13,7 @@ import "./manager.css";
 import "./owner.css";
 import "./design-pr105.css";
 import "./transactions.css";
+import "./administration/people.css";
 
 export const metadata: Metadata = {
   title: "Business Management",

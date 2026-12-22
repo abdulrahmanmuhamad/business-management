@@ -4,6 +4,7 @@ import { createScheduleVersion, publishScheduleVersion, savePncSetup } from '../
 import { monday } from '../../apps/web/lib/employee-presentation';
 import { actorContext, createHttpTenant, createTenantActor, inspectionPool, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
 import { openEntry, openSafeDrop } from './transactions-helpers';
+import { openRoleAndStores } from './owner-access-helpers';
 
 // Owner report, 12 Nov 2026 (Crown Belair): an employee had two work records at one location and two copies of every
 // night shift. Report uploads refused ("doesn't show one shift"), lists showed him twice, the copies could not be removed.
@@ -65,8 +66,8 @@ test('A duplicated shift no longer blocks the PNC upload; the owner ends the ext
 
     const ownerPage = await owner.newPage();
     await ownerPage.goto(`/administration?location=${location}&view=people`);
-    await ownerPage.getByRole('row').filter({ hasText: 'night-worker' }).getByRole('button', { name: 'Manage access' }).click();
-    const panel = ownerPage.getByRole('dialog', { name: 'Manage access' });
+    await openRoleAndStores(ownerPage, 'night-worker');
+    const panel = ownerPage.getByRole('dialog', { name: 'Role & stores' });
     const duplicates = panel.getByRole('region', { name: 'Duplicate work records' });
     await expect(duplicates).toContainText('2 active work records');
     await duplicates.getByRole('listitem').filter({ hasText: 'Record from 2021-01-01' }).getByRole('button', { name: 'End this record' }).click();

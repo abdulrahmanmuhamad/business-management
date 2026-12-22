@@ -7,6 +7,7 @@ import {
 } from '@bm/database';
 import { actorContext, createHttpTenant, createSupportActor, createTenantActor, inspectionPool, mutationHeaders, runtimePool, withInspectionTenant, type HttpActor } from './bm013-http-helpers';
 import { closePanel, openEntry } from './transactions-helpers';
+import { openRoleAndStores } from './owner-access-helpers';
 
 // FX-06 final (reviewer task, 8 Dec 2026): a dedicated browser case for every kept subform that was "source review" only.
 // Each one proves what applies of: exact restore (scalars, selections, grouped checkboxes, dynamic rows), Close/Escape
@@ -1071,7 +1072,7 @@ test('People dialog: assignment and grant choices (grouped action boxes) survive
   try {
     const page = await context.newPage(); const sent = mutations(page);
     await page.goto(`/administration?location=${a}&view=people`);
-    const open = async () => { await page.getByRole('row').filter({ hasText: 'Dialog person' }).getByRole('button', { name: 'Manage access' }).click(); return page.getByRole('dialog', { name: 'Manage access' }); };
+    const open = async () => { await openRoleAndStores(page, 'Dialog person'); return page.getByRole('dialog', { name: 'Role & stores' }); };
     let panel = await open();
     await expect(panel.getByRole('button', { name: 'Review assignment', exact: true })).toBeEnabled();
     await panel.getByRole('combobox', { name: 'Assignment state', exact: true }).selectOption('inactive');

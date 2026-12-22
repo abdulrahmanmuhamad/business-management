@@ -1,0 +1,14 @@
+{
+  "parent_blob": "ee04d920ea73b42d8ff47ca7d3e54475060f5e3c:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "1101c46476029a482fb2438d199140c42123b8b01921034ebe5f6c550106ddb9",
+  "new_operations": {
+    "get /person-access": "a8672c13cc443129299174a8fd54485acc544a575f8ac2f1b380a5552da5c078",
+    "put /person-access": "9a68ab4c508656e10a05e3d57856fdeab9fed23aadeab2cb54ccfa2702d4a617"
+  },
+  "changed_operations": {},
+  "new_schemas": {
+    "CodePersonAccess": "112ac9605266611bbece5de50e74bb5a12e8b0596d964c76f05730e49b8b2638",
+    "CodePersonAccessArea": "0a5b1c48d73f32e17c9f9b0d334447771849747f12ef0b10ffb2cbf543c06b74"
+  },
+  "changed_schemas": {}
+}

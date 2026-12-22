@@ -369,8 +369,25 @@ async function lockAndLoadActor(
 const allActions = [...permissionActions];
 const allFields = ["*"];
 
-function roleTemplate(role: TenantRole, locationId: string | null): readonly EffectiveGrant[] {
-  if (role === "primary_owner" || role === "partner") {
+/**
+ * A partner gets everything the person adding them holds for the whole business (owner, 21 Dec 2026): all of it
+ * from the owner, never more than they hold from a restricted partner. Accepting an invitation does the same in
+ * the database (bm.partner_access_seed, migration 280).
+ */
+function partnerGrants(actorGrants: readonly EffectiveGrant[]): readonly EffectiveGrant[] {
+  const widest = new Map<PermissionFeature, EffectiveGrant>();
+  for (const grant of actorGrants) {
+    if (grant.locationId !== null || !grant.canDelegate || !grant.fields.includes("*")) continue;
+    const held = widest.get(grant.feature);
+    if (held === undefined || grant.actions.length > held.actions.length) {
+      widest.set(grant.feature, { ...grant, fields: allFields });
+    }
+  }
+  return [...widest.values()];
+}
+
+function roleTemplate(role: Exclude<TenantRole, "partner">, locationId: string | null): readonly EffectiveGrant[] {
+  if (role === "primary_owner") {
     // Later migrations seed their reviewed feature roots with database
     // triggers. Keeping the original template list stable also lets current
     // binaries operate while a rolling migration has applied only 001-026.
@@ -451,7 +468,7 @@ export async function addTenantMembership(pool: DatabasePool, input: AddMembersh
       );
       if (input.role === "partner") {
         await insertGrantRows(client, input.tenantId, membershipId, actor.membership.membershipId,
-          roleTemplate("partner", null), "role_template");
+          partnerGrants(actor.grants), "owner_delegation");
       }
       await recordAccessChange(client, input.tenantId, input.actorUserId, membershipId, 1,
         "created", "membership.created", null);
@@ -587,7 +604,9 @@ export async function changeMembership(
       // new role and the standard preset for it (migration 153), so nothing is deactivated here.
       const carriedOver = row.status === "active" && input.status === "active" && row.role !== input.role &&
         (row.role === "employee" || row.role === "manager") && (input.role === "employee" || input.role === "manager");
-      if (!carriedOver && (row.role !== input.role || input.status !== "active")) {
+      // A suspended or revoked partner lost every grant, so coming back needs them again (migration 280).
+      const partnerReturns = input.role === "partner" && input.status === "active" && row.status !== "active";
+      if (!carriedOver && (row.role !== input.role || input.status !== "active" || partnerReturns)) {
         await client.query(
           `UPDATE bm.permission_grants AS grant_row
            SET revoked_at = transaction_timestamp(), version = grant_row.version + 1
@@ -603,7 +622,7 @@ export async function changeMembership(
         );
         if (input.status === "active" && input.role === "partner") {
           await insertGrantRows(client, input.tenantId, input.membershipId, actor.membership.membershipId,
-            roleTemplate("partner", null), "role_template");
+            partnerGrants(actor.grants), "owner_delegation");
         }
       }
       await recordAccessChange(client, input.tenantId, input.actorUserId, input.membershipId, version,

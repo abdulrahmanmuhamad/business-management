@@ -5,6 +5,7 @@ import { afterAll,beforeAll,expect,it } from "vitest";
 import * as db from "@bm/database";
 import { createPosMigrationTenant,createPosMigrationEvidence } from "../support/pos-migration-fixture.js";
 import { required } from "../support/required-value.js";
+import { restrictPartner } from "../support/restricted-partner.js";
 
 if(existsSync('.env'))process.loadEnvFile('.env');
 const runtime=db.createDatabasePool(process.env.TEST_DATABASE_URL??''),inspect=db.createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL??'');
@@ -23,6 +24,7 @@ beforeAll(async()=>{
  for(const role of ['partner','manager','employee'] as const){
   const user=await db.provisionIdentity(runtime,{email:`bm025-${randomUUID()}@example.invalid`,name:`Synthetic ${role}`,emailVerified:true});
   const member=await db.addTenantMembership(runtime,{tenantId:f.tenantId,actorUserId:f.owner.userId,subjectUserId:user,role,idempotencyKey:randomUUID()});
+  if(role==='partner')await restrictPartner(runtime,{tenantId:f.tenantId,ownerUserId:f.owner.userId,membershipId:member});
   const assignment=role==='partner'?'':await db.assignLocation(runtime,{tenantId:f.tenantId,actorUserId:f.owner.userId,membershipId:member,locationId:f.locations[0],role,activeFrom:'2020-01-01',idempotencyKey:randomUUID()});
   if(role!=='employee')await db.delegatePermission(runtime,{tenantId:f.tenantId,actorUserId:f.owner.userId,subjectMembershipId:member,
    grant:{locationId:f.locations[0],feature:'operations',actions:['view'],fields:['operations.*'],canDelegate:false},idempotencyKey:randomUUID()});

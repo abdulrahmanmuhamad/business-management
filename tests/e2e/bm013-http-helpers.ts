@@ -15,6 +15,7 @@ import {
   type DatabasePool,
   type TenantClient
 } from "@bm/database";
+import { restrictPartner } from "../support/restricted-partner.js";
 
 export interface HttpActor {
   readonly userId: string;
@@ -144,6 +145,7 @@ export async function createTenantActor(
     role,
     idempotencyKey: randomUUID()
   });
+  if (role === "partner") await restrictPartner(pool, { tenantId: target.tenantId, ownerUserId: target.owner.userId, membershipId });
   const employeeLocationIds: string[] = [];
   if (role !== "partner") {
     for (const locationId of locationIds) {

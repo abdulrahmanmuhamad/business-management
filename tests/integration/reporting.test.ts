@@ -9,6 +9,7 @@ import {outageDatabase} from '../support/outage-database.mjs';
 import {createOwnedDatabasePool,endOwnedDatabasePool} from '../support/owned-database-pool.js';
 import {reconciliationFixture} from '../support/pnc-reconciliation-fixture.js';
 import {required} from '../support/required-value.js';
+import { restrictPartner } from "../support/restricted-partner.js";
 if(existsSync('.env'))process.loadEnvFile('.env');
 const isolated=outageDatabase(process.env,db.createDatabasePool);
 const runtime=createOwnedDatabasePool(isolated.environment.OUTAGE_TEST_DATABASE_URL??''),worker=createOwnedDatabasePool(isolated.environment.OUTAGE_TEST_WORKER_DATABASE_URL??''),inspect=createOwnedDatabasePool(isolated.environment.OUTAGE_TEST_MIGRATION_DATABASE_URL??'');
@@ -31,6 +32,7 @@ async function publish(cmd=command(),sessionId=f.owner.sessionId){
 async function actor(role:'partner'|'manager'|'employee',loc=f.locations[0]){
  const user=await db.provisionIdentity(runtime,{email:`bm027-${randomUUID()}@example.invalid`,name:`Synthetic ${role}`,emailVerified:true});
  const member=await db.addTenantMembership(runtime,{tenantId:f.tenantId,actorUserId:f.owner.userId,subjectUserId:user,role,idempotencyKey:randomUUID()});
+ if(role==='partner')await restrictPartner(runtime,{tenantId:f.tenantId,ownerUserId:f.owner.userId,membershipId:member,inspector:inspect});
  const assignment=role==='partner'?null:await db.assignLocation(runtime,{tenantId:f.tenantId,actorUserId:f.owner.userId,membershipId:member,locationId:loc,role,activeFrom:'2020-01-01',idempotencyKey:randomUUID()});
  const sid=randomUUID();await runtime.query(`INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,clock_timestamp()+interval '4 hours','passkey',clock_timestamp(),$4)`,[sid,user,randomUUID(),f.tenantId]);
  return {user,member,sid,assignment};

@@ -15,6 +15,7 @@ import {
   ownerExpenseBody,
   runtimePool
 } from "./bm013-http-helpers.js";
+import { restrictPartner } from "../support/restricted-partner.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const CANCELLATION_REASON = "Duplicate payout entered in error.";
@@ -316,6 +317,7 @@ test.describe("BM-014 HTTP payout correction, cancellation, and revision history
         role: "partner",
         idempotencyKey: randomUUID()
       });
+      await restrictPartner(runtime, { tenantId: foreign.tenantId, ownerUserId: foreign.owner.userId, membershipId: foreignMembershipId });
       await grantOperations(runtime, foreign, { ...limited, membershipId: foreignMembershipId },
         foreign.locations[0], ["view"]);
       const foreignSessionId = randomUUID();

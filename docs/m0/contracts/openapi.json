@@ -14117,6 +14117,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "if-none-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -14136,6 +14144,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "Not modified: the copy the device kept is still current"
           },
           "401": {
             "description": "Unauthenticated/revoked",
@@ -29480,6 +29491,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "if-none-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -29505,6 +29524,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "Not modified: the copy the device kept is still current"
           },
           "401": {
             "description": "Unauthenticated/revoked",
@@ -36646,6 +36668,14 @@
             }
           },
           {
+            "name": "if-none-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "range",
             "in": "header",
             "required": false,
@@ -36671,6 +36701,20 @@
                 }
               }
             }
+          },
+          "206": {
+            "description": "Part of the file",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified: the copy the device kept is still current"
           },
           "400": {
             "description": "Malformed request",
@@ -37505,6 +37549,14 @@
             }
           },
           {
+            "name": "if-none-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "range",
             "in": "header",
             "required": false,
@@ -37530,6 +37582,20 @@
                 }
               }
             }
+          },
+          "206": {
+            "description": "Part of the file",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified: the copy the device kept is still current"
           },
           "400": {
             "description": "Malformed request",
@@ -93897,6 +93963,14 @@
             }
           },
           {
+            "name": "if-none-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "range",
             "in": "header",
             "required": false,
@@ -93922,6 +93996,20 @@
                 }
               }
             }
+          },
+          "206": {
+            "description": "Part of the file",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified: the copy the device kept is still current"
           },
           "400": {
             "description": "Malformed request",

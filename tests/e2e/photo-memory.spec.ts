@@ -41,10 +41,34 @@ test('Documents thumbnails are small copies and several photos upload together',
       const response = await page.request.get(String(await thumb.getAttribute('src')));
       expect(response.headers()['content-type']).toBe('image/jpeg');
       expect((await response.body()).byteLength).toBeLessThan(60_000);
+      // Review H4: the phone keeps the copy and asks again; an unchanged photo answers 304 with no picture.
+      const etag = response.headers()['etag'];
+      expect(etag).toMatch(/^"t1-\d+-[a-f0-9]{40}"$/u);
+      expect(response.headers()['cache-control']).toBe('private, no-cache');
+      const again = await page.request.get(String(await thumb.getAttribute('src')), { headers: { 'if-none-match': etag } });
+      expect(again.status()).toBe(304);
+      // Without a sign-in the same question is refused, not answered from the kept copy.
+      const outsider = await browser.newContext();
+      try {
+        const refused = await outsider.request.get(new URL(String(await thumb.getAttribute('src')), page.url()).toString(), { headers: { 'if-none-match': etag } });
+        expect([401, 403, 404]).toContain(refused.status());
+      } finally { await outsider.close(); }
     }
     // The full photo still opens as before.
     const full = await page.request.get(String(await thumbs.first().getAttribute('src')).replace(/[?&]thumb=1$/u, ''));
     expect(full.status()).toBe(200);
+    // Review H4: a part of the file is read from its first byte; the bytes match the whole file's.
+    const fullUrl = String(await thumbs.first().getAttribute('src')).replace(/[?&]thumb=1$/u, '');
+    const whole = await full.body();
+    const middle = await page.request.get(fullUrl, { headers: { range: 'bytes=100-1123' } });
+    expect(middle.status()).toBe(206);
+    expect(middle.headers()['content-range']).toBe(`bytes 100-1123/${whole.byteLength}`);
+    expect((await middle.body()).equals(whole.subarray(100, 1124))).toBe(true);
+    const tail = await page.request.get(fullUrl, { headers: { range: 'bytes=-50' } });
+    expect(tail.status()).toBe(206);
+    expect((await tail.body()).equals(whole.subarray(whole.byteLength - 50))).toBe(true);
+    const past = await page.request.get(fullUrl, { headers: { range: `bytes=${whole.byteLength}-` } });
+    expect(past.status()).toBe(416);
   } finally {
     await context.close(); await pool.end();
   }

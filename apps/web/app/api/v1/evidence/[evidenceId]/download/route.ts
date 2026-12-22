@@ -1,6 +1,8 @@
 import { uuidString } from "../../../../../../lib/api-security";
 import { authenticatedContext } from "../../../../../../lib/server-context";
-import { photoThumbnail, thumbnailable, thumbnailResponse, wantsThumbnail } from "../../../../../../lib/photo-thumbnail";
+import {
+  cachedThumbnail, photoThumbnail, rememberThumbnail, thumbnailable, thumbnailNotModified, thumbnailResponse, wantsThumbnail
+} from "../../../../../../lib/photo-thumbnail";
 import {
   contentDisposition,
   evidenceError,
@@ -27,6 +29,16 @@ export async function GET(request: Request, context: { params: Promise<{ evidenc
         record.storageKey === null || record.storageProvider !== "local-private") {
       return evidenceError("STATE_CONFLICT", 409, "Evidence is not available for download.");
     }
+    // Review H4: access was just checked for this request; a copy the phone already has, or one made before, is
+    // answered without reading the photo again.
+    const thumb = wantsThumbnail(request) && thumbnailable(record.mediaType)
+      ? { tenantId: current.policy.tenantId, objectId: record.id, objectVersion: record.objectVersion, sha256: record.sha256 } : undefined;
+    if (thumb !== undefined) {
+      const unchanged = thumbnailNotModified(request, thumb);
+      if (unchanged !== null) return unchanged;
+      const kept = cachedThumbnail(thumb);
+      if (kept !== undefined) return thumbnailResponse(kept, {}, thumb);
+    }
     const storage = privateEvidenceStorage();
     const opened = await storage.open({
       tenantId: current.policy.tenantId,
@@ -40,7 +52,7 @@ export async function GET(request: Request, context: { params: Promise<{ evidenc
     }
     // ?thumb=1 on a photo: a small copy for lists (owner, 18 Nov 2026). Access is checked again before every chunk,
     // as for the full file.
-    if (wantsThumbnail(request) && thumbnailable(record.mediaType)) {
+    if (thumb !== undefined) {
       const small = await photoThumbnail(opened.body, async () => {
         const latestContext = await refreshEvidencePolicyContext(current);
         const latest = await loadAuthorizedEvidenceRecord(latestContext, evidenceId);
@@ -49,7 +61,8 @@ export async function GET(request: Request, context: { params: Promise<{ evidenc
         }
       });
       if (small === null) return evidenceError("UNAVAILABLE", 503, "Private evidence could not be opened.");
-      return thumbnailResponse(small, { "cache-control": "no-store, private, max-age=0", pragma: "no-cache", expires: "0" });
+      rememberThumbnail(thumb, small);
+      return thumbnailResponse(small, {}, thumb);
     }
     const iterator = opened.body[Symbol.asyncIterator]();
     const body = new ReadableStream<Uint8Array>({

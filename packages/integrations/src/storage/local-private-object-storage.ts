@@ -123,16 +123,47 @@ async function putLocal(root: string, input: PrivateObjectWrite, maximumByteSize
   }
 }
 
-async function openLocal(root: string, key: string, maximumByteSize: bigint): Promise<PrivateObjectRead> {
+/**
+ * Review H4 (21 Dec 2026): every download used to read the whole file once to check its digest and then again to
+ * send it, in 64 KB pieces. Stored objects are immutable (published once by hard link, never replaced), so a file
+ * whose identity and timestamps are unchanged since it was last fully verified keeps that digest: device, inode,
+ * size, modification and status-change times must all match, and a status-change time cannot be set back without
+ * changing the system clock. Bounded to the most recent files; a process restart starts empty.
+ */
+const READ_CHUNK_BYTES = 1024 * 1024;
+const VERIFIED_LIMIT = 5000;
+interface VerifiedFile { readonly identity: string; readonly byteSize: bigint; readonly sha256: string }
+const verified = new Map<string, VerifiedFile>();
+const fileIdentity = (file: { dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number }) =>
+  `${file.dev}:${file.ino}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`;
+
+/** For tests: forget every remembered verification. */
+export function forgetVerifiedPrivateObjects(): void { verified.clear(); }
+
+async function openLocal(root: string, key: string, maximumByteSize: bigint, start = 0n): Promise<PrivateObjectRead> {
   const path = privatePath(root, key);
   const file = await stat(path);
   if (!file.isFile()) throw new PrivateObjectIntegrityError("Private object reference is not a regular file.");
-  const integrity = await digestFile(path, maximumByteSize);
+  const identity = fileIdentity(file);
+  let integrity: { readonly byteSize: bigint; readonly sha256: string };
+  const known = verified.get(path);
+  if (known !== undefined && known.identity === identity) {
+    integrity = known;
+    verified.delete(path); verified.set(path, known); // most recently used last
+  } else {
+    integrity = await digestFile(path, maximumByteSize);
+    const after = await stat(path);
+    if (fileIdentity(after) === identity) {
+      verified.set(path, { identity, ...integrity });
+      if (verified.size > VERIFIED_LIMIT) verified.delete(verified.keys().next().value as string);
+    }
+  }
   if (integrity.byteSize < 1n) throw new PrivateObjectIntegrityError("Private object is empty.");
+  if (start >= integrity.byteSize && start !== 0n) throw new PrivateObjectIntegrityError("Private object start is past its end.");
   return {
     mediaType: "application/octet-stream",
     ...integrity,
-    body: createReadStream(path)
+    body: createReadStream(path, { start: Number(start), highWaterMark: READ_CHUNK_BYTES })
   };
 }
 
@@ -144,6 +175,6 @@ export function createLocalPrivateObjectStorage(rootDirectory: string, options: 
   const maximumByteSize = options.maximumByteSize === undefined ? defaultMaximumByteSize : BigInt(options.maximumByteSize);
   return createPrivateObjectStorage({
     put: (input) => putLocal(root, input, maximumByteSize),
-    open: (key) => openLocal(root, key, maximumByteSize)
+    open: (key, _providerObjectVersion, start) => openLocal(root, key, maximumByteSize, start)
   });
 }

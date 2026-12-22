@@ -42,12 +42,17 @@ export interface PrivateObjectOpen {
   readonly objectVersion: number;
   readonly key: PrivateObjectKey;
   readonly providerObjectVersion?: string;
+  /**
+   * Review H4 (21 Dec 2026): first byte to read, for a part of a file (video range requests). The whole file's size
+   * and digest are still verified; only the returned body starts later. Default 0.
+   */
+  readonly start?: bigint;
 }
 
 /** Low-level provider implementation. Only the validating factory exposes it. */
 interface PrivateObjectStorageAdapter {
   put(input: PrivateObjectWrite): Promise<StoredPrivateObject>;
-  open(key: string, providerObjectVersion?: string): Promise<PrivateObjectRead>;
+  open(key: string, providerObjectVersion?: string, start?: bigint): Promise<PrivateObjectRead>;
 }
 
 const canonicalUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -122,7 +127,8 @@ export function createPrivateObjectStorage(adapter: PrivateObjectStorageAdapter)
     },
     async open(input) {
       const key = validatePrivateEvidenceObjectKey(input.key, input);
-      return adapter.open(key, input.providerObjectVersion);
+      if (input.start !== undefined && input.start < 0n) throw new TypeError("Private object start must not be negative.");
+      return adapter.open(key, input.providerObjectVersion, input.start);
     }
   };
 }

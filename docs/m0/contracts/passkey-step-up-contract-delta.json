@@ -1,7 +1,7 @@
 {
   "review": "H1 passkey step-up (21 Dec 2026, migration 279): money and access changes may answer 403 with code PASSKEY_REQUIRED.",
-  "parent_blob": "a382bc6a699d420441bcb91416328feabaf210e2:docs/m0/contracts/openapi.json",
-  "parent_file_sha256": "b3bf1851abeeae0e55a72587f0f57ae282b60dcb8ef795722dcc6b9c539f47ed",
+  "parent_blob": "4df6aca6fe4a39704424d8c0bce223f6f4e50d50:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "caff97f5b5239ea791bb77d117f0dee725706c853073a68e1ee6b611bf89a964",
   "changed_operations": {
     "post /locations/{locationId}/rates": {
       "before": "196a1ca660baab0db68fcdfa394f68b3d6250a0597ec18d477f5893c4821a316",

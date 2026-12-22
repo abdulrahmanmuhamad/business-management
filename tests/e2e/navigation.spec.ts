@@ -12,6 +12,7 @@ import {
   withTenantTransaction,
   type DatabasePool
 } from "@bm/database";
+import { restrictPartner } from "../support/restricted-partner.js";
 
 async function signInWithOtp(page: Page, request: APIRequestContext, email: string): Promise<void> {
   await page.goto("/sign-in");
@@ -183,6 +184,7 @@ async function createAssignedUser(
     role,
     idempotencyKey: randomUUID()
   });
+  if (role === "partner") await restrictPartner(pool, { tenantId: fixture.tenantId, ownerUserId: fixture.ownerUserId, membershipId });
   for (const locationId of locations) {
     // Partner membership already supplies its reviewed business grants. Staff
     // assignment APIs accept employee/manager roles, not partner memberships.

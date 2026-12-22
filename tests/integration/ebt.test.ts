@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { writeQueryPlanEvidence } from "../support/test-evidence";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { submitPosReport, recordEvidencedSales, createDatabasePool, createTenantFoundation, provisionIdentity, provisionTenantPrimaryOwner, addTenantMembership, assignLocation, createScheduleVersion, publishScheduleVersion, revokeShiftAssignment, configureEbt, getEbtDay, mutateEbt, discoverEbt, delegatePermission, requestSupportGrant, approveOrExtendSupportGrant, revokeSupportGrant } from "@bm/database";
+import { restrictPartner } from "../support/restricted-partner.js";
 if (existsSync(".env"))
     process.loadEnvFile(".env");
 const pool = createDatabasePool(process.env.TEST_DATABASE_URL ?? ""), inspect = createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL ?? "");
@@ -164,6 +165,8 @@ describe("BM-021 AT-20 persisted EBT and authority", () => {
         for (const role of ["manager", "partner"] as const) {
             const user = await provisionIdentity(pool, { email: `ebt-${role}-${randomUUID()}@example.test`, name: `Synthetic ${role}`, emailVerified: true });
             const member = await addTenantMembership(pool, { tenantId: tenant, actorUserId: ownerId, subjectUserId: user, role, idempotencyKey: randomUUID() });
+            if (role === "partner")
+                await restrictPartner(pool, { tenantId: tenant, ownerUserId: ownerId, membershipId: member });
             if (role === "manager")
                 await assignLocation(pool, { tenantId: tenant, actorUserId: ownerId, membershipId: member, locationId: location, role, activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
             const actor = await session(user);

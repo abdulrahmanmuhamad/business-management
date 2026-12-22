@@ -4,6 +4,7 @@ import * as db from '@bm/database';
 import {outageDatabase} from '../support/outage-database.mjs';
 import {createOwnedDatabasePool,endOwnedDatabasePool} from '../support/owned-database-pool';
 import {createPosMigrationTenant} from '../support/pos-migration-fixture';
+import { restrictPartner } from "../support/restricted-partner.js";
 
 const isolated=outageDatabase(process.env,db.createDatabasePool);
 let runtime:db.DatabasePool,inspect:db.DatabasePool;
@@ -12,7 +13,7 @@ afterAll(async()=>{await Promise.all([runtime,inspect].filter(Boolean).map(endOw
 
 it('keeps every delegating ancestor, excludes unrelated branches and loses descendant authority on parent revocation',async()=>{
  const f=await createPosMigrationTenant(runtime,'Ancestry chain');
- async function partner(label:string){const user=await db.provisionIdentity(runtime,{email:label+'-'+randomUUID()+'@example.invalid',name:label,emailVerified:true});const member=await db.addTenantMembership(runtime,{tenantId:f.tenantId,actorUserId:f.owner.userId,subjectUserId:user,role:'partner',idempotencyKey:randomUUID()});const sid=randomUUID();await runtime.query("INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,clock_timestamp()+interval '1 hour','passkey',clock_timestamp(),$4)",[sid,user,randomUUID(),f.tenantId]);return{user,member,sid};}
+ async function partner(label:string){const user=await db.provisionIdentity(runtime,{email:label+'-'+randomUUID()+'@example.invalid',name:label,emailVerified:true});const member=await db.addTenantMembership(runtime,{tenantId:f.tenantId,actorUserId:f.owner.userId,subjectUserId:user,role:'partner',idempotencyKey:randomUUID()});await restrictPartner(runtime,{tenantId:f.tenantId,ownerUserId:f.owner.userId,membershipId:member,inspector:inspect});const sid=randomUUID();await runtime.query("INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,clock_timestamp()+interval '1 hour','passkey',clock_timestamp(),$4)",[sid,user,randomUUID(),f.tenantId]);return{user,member,sid};}
  const parent=await partner('parent'),child=await partner('child'),unrelated=await partner('unrelated');
  const grant={locationId:f.locations[0],feature:'operations' as const,actions:['view'] as const,fields:['operations.*'],canDelegate:true};
  const root=await db.delegatePermission(runtime,{tenantId:f.tenantId,actorUserId:f.owner.userId,subjectMembershipId:parent.member,grant,idempotencyKey:randomUUID()});

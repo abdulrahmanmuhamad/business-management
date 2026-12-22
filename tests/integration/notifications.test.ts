@@ -10,6 +10,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {outageDatabase} from '../support/outage-database.mjs';
 import {createOwnedDatabasePool,endOwnedDatabasePool} from '../support/owned-database-pool.js';
+import { restrictPartner } from "../support/restricted-partner.js";
 if(existsSync('.env'))process.loadEnvFile('.env');
 // Claims deliberately span tenants. Reuse the existing real-runner disposable
 // database lifecycle so another suite's retained queue is not this fixture's work.
@@ -33,6 +34,7 @@ beforeAll(async()=>{
  for(const role of ['manager','employee','partner'] as const){
   const user=await db.provisionIdentity(runtime,{email:`bm026-${randomUUID()}@example.invalid`,name:`Synthetic ${role}`,emailVerified:true});
   const member=await db.addTenantMembership(runtime,{tenantId:f.tenantId,actorUserId:f.owner.userId,subjectUserId:user,role,idempotencyKey:randomUUID()});
+  if(role==='partner')await restrictPartner(runtime,{tenantId:f.tenantId,ownerUserId:f.owner.userId,membershipId:member,inspector:owner});
   const assignment=role==='partner'?'':await db.assignLocation(runtime,{tenantId:f.tenantId,actorUserId:f.owner.userId,membershipId:member,locationId:f.locations[0],role,activeFrom:'2020-01-01',idempotencyKey:randomUUID()});
   if(role!=='employee')await db.delegatePermission(runtime,{tenantId:f.tenantId,actorUserId:f.owner.userId,subjectMembershipId:member,
    grant:{locationId:f.locations[0],feature:'operations',actions:['view'],fields:['operations.*'],canDelegate:false},idempotencyKey:randomUUID()});

@@ -25,6 +25,7 @@ import {
   type PublishedAssignmentInput
 } from "@bm/database";
 import { approveSupportGrant, requestSupportGrant } from "../legacy-support-fixture.js";
+import { restrictPartner } from "../support/restricted-partner.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -132,6 +133,7 @@ async function actor(
     role,
     idempotencyKey: randomUUID()
   });
+  if (role === "partner") await restrictPartner(pool, { tenantId: target.tenantId, ownerUserId: target.owner.userId, membershipId });
   let employeeLocationId: string | undefined;
   if (locationId !== undefined) {
     employeeLocationId = await assignLocation(pool, {

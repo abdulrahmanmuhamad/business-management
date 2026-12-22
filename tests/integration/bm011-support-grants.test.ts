@@ -15,6 +15,7 @@ import {
   revokePermission,
   revokeSupportGrant
 } from "@bm/database";
+import { restrictPartner } from "../support/restricted-partner.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -622,6 +623,7 @@ describe("BM-011 Support Grant Management", () => {
       role: "partner",
       idempotencyKey: randomUUID()
     });
+    await restrictPartner(pool, { tenantId: target.tenantId, ownerUserId: target.ownerUserId, membershipId: partnerMembershipId });
     const supportPermissionId = await delegatePermission(pool, {
       tenantId: target.tenantId,
       actorUserId: target.ownerUserId,
@@ -670,7 +672,7 @@ describe("BM-011 Support Grant Management", () => {
     const aboutGrant = await inspector.query<{ id: string; version: number }>(
       `SELECT id,version FROM bm.permission_grants
         WHERE tenant_id=$1 AND membership_id=$2 AND feature='about'
-          AND grant_source='role_template' AND revoked_at IS NULL`,
+          AND revoked_at IS NULL`,
       [target.tenantId, partnerMembershipId]
     );
     await revokePermission(pool, {

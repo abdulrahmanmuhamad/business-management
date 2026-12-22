@@ -20,6 +20,7 @@ import {
   runtimePool,
   type HttpActor
 } from "./bm013-http-helpers.js";
+import { restrictPartner } from "../support/restricted-partner.js";
 
 const RATE_LIMIT_BURST_SAFETY_MARGIN_MILLISECONDS = 10_000;
 const RATE_LIMIT_BOUNDARY_SETTLE_MILLISECONDS = 100;
@@ -231,6 +232,7 @@ test.describe("BM-013 running-HTTP controls", () => {
         role: "partner",
         idempotencyKey: randomUUID()
       });
+      await restrictPartner(runtime, { tenantId: foreign.tenantId, ownerUserId: foreign.owner.userId, membershipId: foreignMembershipId });
       await grantOperations(runtime, foreign, { ...limited, membershipId: foreignMembershipId },
         foreign.locations[0], ["create"]);
       const foreignSessionId = randomUUID();

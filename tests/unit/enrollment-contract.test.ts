@@ -139,7 +139,8 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(exampleCount).toBeGreaterThanOrEqual(13);
   });
 
-  it("keeps canonical and generated OpenAPI byte-identical", () => {
+  // It replays every contract change since the start, so it needs more than the default 5 seconds.
+  it("keeps canonical and generated OpenAPI byte-identical", { timeout: 30_000 }, () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))

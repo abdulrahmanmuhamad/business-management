@@ -1,7 +1,9 @@
 import { readAccountantPhoto, type AccountantPhoto } from "@bm/database";
 import { uuidString } from "../../../../../../lib/api-security";
 import { contentDisposition, inlineViewable } from "../../../../../../lib/evidence-security";
-import { photoThumbnail, thumbnailable, thumbnailResponse, wantsThumbnail } from "../../../../../../lib/photo-thumbnail";
+import {
+  cachedThumbnail, photoThumbnail, rememberThumbnail, thumbnailable, thumbnailNotModified, thumbnailResponse, wantsThumbnail
+} from "../../../../../../lib/photo-thumbnail";
 import { authenticatedContext, policyPool } from "../../../../../../lib/server-context";
 import { evidenceError, privateEvidenceStorage } from "../../../evidence/_shared";
 
@@ -30,6 +32,15 @@ export async function GET(request: Request, context: { params: Promise<{ evidenc
     { status: 200, headers: { "cache-control": "no-store, private, max-age=0", "content-type": "image/svg+xml", "x-content-type-options": "nosniff",
       "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
   }
+  // Review H4: access was just checked for this request; reuse the phone's copy or one made before.
+  const thumb = wantsThumbnail(request) && thumbnailable(photo.media_type)
+    ? { tenantId: photo.tenant_id, objectId: photo.id, objectVersion: photo.object_version as number, sha256: photo.sha256 as string } : undefined;
+  if (thumb !== undefined) {
+    const unchanged = thumbnailNotModified(request, thumb);
+    if (unchanged !== null) return unchanged;
+    const kept = cachedThumbnail(thumb);
+    if (kept !== undefined) return thumbnailResponse(kept, {}, thumb);
+  }
   try {
     const storage = privateEvidenceStorage();
     const opened = await storage.open({ tenantId: photo.tenant_id, evidenceId: photo.id, objectVersion: photo.object_version as number,
@@ -40,9 +51,11 @@ export async function GET(request: Request, context: { params: Promise<{ evidenc
       if (latest === null || latest.status !== "clean" || latest.object_version !== photo.object_version) throw new Error("Photo access was revoked.");
     };
     const headers = { "cache-control": "no-store, private, max-age=0", pragma: "no-cache", expires: "0" };
-    if (wantsThumbnail(request) && thumbnailable(photo.media_type)) {
+    if (thumb !== undefined) {
       const small = await photoThumbnail(opened.body, recheck);
-      return small === null ? evidenceError("UNAVAILABLE", 503, "The photo could not be opened.") : thumbnailResponse(small, headers);
+      if (small === null) return evidenceError("UNAVAILABLE", 503, "The photo could not be opened.");
+      rememberThumbnail(thumb, small);
+      return thumbnailResponse(small, {}, thumb);
     }
     const iterator = opened.body[Symbol.asyncIterator]();
     const body = new ReadableStream<Uint8Array>({

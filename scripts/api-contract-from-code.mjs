@@ -490,14 +490,20 @@ function deriveOperation(program, checker, components, entry) {
         // existing response's status/media/headers. Describe its original
         // producer rather than inventing an extra 200 binary media type.
         if (init !== undefined && checker.getTypeAtLocation(init).symbol?.name === "Response") return;
-        const status = literalNumber(initProperty(init, "status"));
+        const statusNode = initProperty(init, "status");
+        // `partial ? 206 : 200` (review H4): each branch is a status the reply can have.
+        const branches = statusNode !== undefined && ts.isConditionalExpression(statusNode) ? [literalNumber(statusNode.whenTrue), literalNumber(statusNode.whenFalse)] : [];
+        const status = branches.length > 0 && branches.every((value) => value !== undefined) ? branches : literalNumber(statusNode);
         let headerInit = initProperty(init, "headers");
         if (headerInit !== undefined && ts.isIdentifier(headerInit)) { const d = declarationOf(checker, headerInit); if (d !== undefined && ts.isVariableDeclaration(d)) headerInit = d.initializer; }
         const typeNode = initProperty(headerInit, "content-type") ?? initProperty(headerInit, "Content-Type");
         // A type chosen at run time (a stored file's own type) is any type; ?: branches list each one.
         const contentTypes = typeNode === undefined ? (headerInit === undefined ? ["application/octet-stream"] : ["*/*"]) : contentTypesOf(checker, typeNode);
-        if (node.arguments?.[0] !== undefined && node.arguments[0].kind !== ts.SyntaxKind.NullKeyword) for (const contentType of contentTypes) raw.push({ status: status ?? 200, contentType });
-        else if (status !== undefined) raw.push({ status, empty: true });
+        const statuses = Array.isArray(status) ? status : [status];
+        for (const each of statuses) {
+          if (node.arguments?.[0] !== undefined && node.arguments[0].kind !== ts.SyntaxKind.NullKeyword) for (const contentType of contentTypes) raw.push({ status: each ?? 200, contentType });
+          else if (each !== undefined) raw.push({ status: each, empty: true });
+        }
       }
       if (ts.isCallExpression(node) && inWeb(declarationOf(checker, node.expression))) for (const arg of node.arguments) { const s = literalNumber(arg); if (s !== undefined && s >= 400 && s < 600) errorStatuses.add(s); }
       if (ts.isPropertyAssignment(node) && node.name.getText() === "status") { const s = literalNumber(node.initializer); if (s !== undefined && s >= 400) errorStatuses.add(s); }
@@ -787,7 +793,7 @@ export function applyRequestRules(name, schema) {
 
 // ---------- writing the OpenAPI operation ----------
 
-const STATUS_TEXT = { 200: "Authorized result", 201: "Created", 202: "Accepted", 204: "Done, no content", 206: "Part of the file", 301: "Moved", 302: "Redirect", 303: "Redirect", 307: "Redirect", 308: "Redirect", 400: "Malformed request", 401: "Unauthenticated/revoked", 403: "Action denied", 404: "Unknown or inaccessible object", 405: "Method not allowed", 409: "Conflict with the current version", 410: "No longer available", 413: "Too large", 415: "Unsupported file type", 416: "Range not satisfiable", 422: "Business rule refused the request", 423: "Locked", 425: "Not ready yet; try again shortly", 428: "Precondition required", 429: "Rate limited or busy", 500: "Server error", 502: "Upstream unavailable", 503: "Temporarily unavailable", 504: "Upstream timed out" };
+const STATUS_TEXT = { 200: "Authorized result", 201: "Created", 202: "Accepted", 204: "Done, no content", 206: "Part of the file", 304: "Not modified: the copy the device kept is still current", 301: "Moved", 302: "Redirect", 303: "Redirect", 307: "Redirect", 308: "Redirect", 400: "Malformed request", 401: "Unauthenticated/revoked", 403: "Action denied", 404: "Unknown or inaccessible object", 405: "Method not allowed", 409: "Conflict with the current version", 410: "No longer available", 413: "Too large", 415: "Unsupported file type", 416: "Range not satisfiable", 422: "Business rule refused the request", 423: "Locked", 425: "Not ready yet; try again shortly", 428: "Precondition required", 429: "Rate limited or busy", 500: "Server error", 502: "Upstream unavailable", 503: "Temporarily unavailable", 504: "Upstream timed out" };
 
 export function buildOperation(entry, derived) {
   const { operation } = entry;

@@ -1,4 +1,6 @@
-import { photoThumbnail, thumbnailable, thumbnailResponse, wantsThumbnail } from "./photo-thumbnail";
+import {
+  cachedThumbnail, photoThumbnail, rememberThumbnail, thumbnailable, thumbnailNotModified, thumbnailResponse, wantsThumbnail
+} from "./photo-thumbnail";
 import {
   createDocumentFolder, databaseErrorCode, databaseErrorConstraint, documentUploadReady, reserveDocumentUpload, finishDocumentUpload, listDocumentFolders, listDocuments,
   listOperationsPhotos, manageDocument, moveDocument, readDocumentFile, readDocumentUploadPart, readOperationsPhoto, renameDocument,
@@ -240,31 +242,43 @@ export async function serveDocument(request: Request, file: StoredDocumentFile, 
       throw new Error("Document access was revoked during streaming.");
     }
   };
-  const store = storage();
-  const opened = await store.open({ tenantId: file.tenant_id, evidenceId: file.object_id, objectVersion: file.object_version,
-    key: file.storage_key as Parameters<typeof store.open>[0]["key"], ...(file.provider_object_version === null ? {} : { providerObjectVersion: file.provider_object_version }) });
-  const total = Number(file.byte_size);
-  if (opened.byteSize !== BigInt(total) || opened.sha256 !== file.sha256) return error("UNAVAILABLE", 503, "This file could not be opened.");
-  // ?thumb=1 on a photo: a small copy for lists (owner, 18 Nov 2026). Anything that is not a JPEG/PNG/WebP photo, or
-  // cannot be read, falls through to the file itself.
-  if (wantsThumbnail(request) && thumbnailable(file.media_type)) {
-    const small = await photoThumbnail(opened.body, still);
-    if (small !== null) return thumbnailResponse(small, { ...headers, expires: "0" });
-    return error("UNAVAILABLE", 503, "This file could not be opened.");
+  // Review H4: access was checked for this request before serveDocument; reuse the phone's copy or one made before.
+  const thumb = wantsThumbnail(request) && thumbnailable(file.media_type)
+    ? { tenantId: file.tenant_id, objectId: file.object_id, objectVersion: file.object_version, sha256: file.sha256 } : undefined;
+  if (thumb !== undefined) {
+    const unchanged = thumbnailNotModified(request, thumb);
+    if (unchanged !== null) return unchanged;
+    const kept = cachedThumbnail(thumb);
+    if (kept !== undefined) return thumbnailResponse(kept, {}, thumb);
   }
+  const total = Number(file.byte_size);
   const view = new URL(request.url).searchParams.get("view") === "1" && documentViewable(file.media_type);
-  // Videos ask for parts of the file (needed to play on iPhones).
-  const range = /^bytes=(\d*)-(\d*)$/u.exec(request.headers.get("range") ?? "");
+  // Videos ask for parts of the file (needed to play on iPhones). Review H4: a part is read from its first byte.
+  const range = thumb === undefined ? /^bytes=(\d*)-(\d*)$/u.exec(request.headers.get("range") ?? "") : null;
   let start = 0, end = total - 1;
   if (range !== null && (range[1] !== "" || range[2] !== "")) {
     if (range[1] === "") { start = Math.max(0, total - Number(range[2])); } else { start = Number(range[1]); end = range[2] === "" ? total - 1 : Math.min(total - 1, Number(range[2])); }
     if (start > end || start >= total) {
-      for await (const chunk of opened.body) void chunk;
-      return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${total}` } });
+      const refusal = error("RANGE_NOT_SATISFIABLE", 416, "That part of the file does not exist.");
+      refusal.headers.set("content-range", `bytes */${total}`);
+      return refusal;
     }
   }
+  const store = storage();
+  const opened = await store.open({ tenantId: file.tenant_id, evidenceId: file.object_id, objectVersion: file.object_version,
+    key: file.storage_key as Parameters<typeof store.open>[0]["key"], ...(file.provider_object_version === null ? {} : { providerObjectVersion: file.provider_object_version }),
+    ...(start > 0 ? { start: BigInt(start) } : {}) });
+  if (opened.byteSize !== BigInt(total) || opened.sha256 !== file.sha256) return error("UNAVAILABLE", 503, "This file could not be opened.");
+  // ?thumb=1 on a photo: a small copy for lists (owner, 18 Nov 2026). Anything that is not a JPEG/PNG/WebP photo, or
+  // cannot be read, falls through to the file itself.
+  if (thumb !== undefined) {
+    const small = await photoThumbnail(opened.body, still);
+    if (small === null) return error("UNAVAILABLE", 503, "This file could not be opened.");
+    rememberThumbnail(thumb, small);
+    return thumbnailResponse(small, {}, thumb);
+  }
   const partial = range !== null && (start !== 0 || end !== total - 1);
-  const iterator = opened.body[Symbol.asyncIterator](); let offset = 0;
+  const iterator = opened.body[Symbol.asyncIterator](); let offset = start;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {

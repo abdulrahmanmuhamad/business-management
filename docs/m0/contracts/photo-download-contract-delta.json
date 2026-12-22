@@ -1,0 +1,27 @@
+{
+  "review": "H4 photo downloads (21 Dec 2026): unchanged photo copies answer 304 to If-None-Match; a part of a document answers 206.",
+  "parent_blob": "a382bc6a699d420441bcb91416328feabaf210e2:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "b3bf1851abeeae0e55a72587f0f57ae282b60dcb8ef795722dcc6b9c539f47ed",
+  "changed_operations": {
+    "get /evidence/{evidenceId}/download": {
+      "before": "341969bd2ee5cfa9f0f8c506f4e9b0708f7b1f8a7d99d90e758390c7fb1bdc21",
+      "after": "5dcf756e0fa675e8139da158d0116d317648a7562440793133b97d4b4fea6e42"
+    },
+    "get /accountant/photos/{evidenceId}": {
+      "before": "7ffb12f5e031325ec385671604ef1529e68f237c1f1a6c690f5fcb585fa13735",
+      "after": "7fcd7409f59cb61b4b4c1d11de37d6b196fa0741ab04e3ad05727d433c7bd2e6"
+    },
+    "get /documents/items/{itemId}/content": {
+      "before": "fba9757b8b6811fff6e9329197681aaae142b87d8514e190436bea020e76bdcc",
+      "after": "e1130b330c3b6fd773c13e8eff8ec9f7510bf8d092eb0bde897831f9b3bb5cf6"
+    },
+    "get /documents/operations/{evidenceId}/content": {
+      "before": "4c924b75d667c2f6acc17a0811227e4f11ef61a5eaedbf988cfc8982571dcc33",
+      "after": "119e87a4cdeb18ce12edd0fa1b9bb47495897e67d8df0da46079ba82c824f996"
+    },
+    "get /locations/{locationId}/licenses/{licenseId}/documents/{documentId}/content": {
+      "before": "9bdbc2d1d297384c74f38a8e45125e95df00c2300967035a57f25f3617323031",
+      "after": "14b6605ceb59a48a9fcbc45e63b8e81f8343c97abb6bcbbc2130cb9f9594e99f"
+    }
+  }
+}

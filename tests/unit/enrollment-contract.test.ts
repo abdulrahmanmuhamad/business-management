@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("b3bf1851abeeae0e55a72587f0f57ae282b60dcb8ef795722dcc6b9c539f47ed");
+      .toBe("caff97f5b5239ea791bb77d117f0dee725706c853073a68e1ee6b611bf89a964");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -311,6 +311,30 @@ describe("controlled enrollment OpenAPI contract", () => {
         current.components.schemas[name]=structuredClone(unusedParent.components.schemas[name]);
       }
       expect(current).toEqual(unusedParent);
+    }
+    // Review H4 (21 Dec 2026) layers on that: five photo and file downloads take If-None-Match and may answer 304,
+    // and the three document file downloads list the 206 they already sent for a part of a file. Nothing else changed.
+    const photoDeltaBytes=readFileSync('docs/m0/contracts/photo-download-contract-delta.json');
+    expect(createHash('sha256').update(photoDeltaBytes).digest('hex')).toBe('b9ce57dd1942dd2e075676bc07d7b21940823388cbf0afaf16a4392077ffc037');
+    const photoDelta=JSON.parse(photoDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;changed_operations:Record<string,{before:string;after:string}>};
+    const photoParentBytes=execFileSync('git',['show',photoDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(photoParentBytes).digest('hex')).toBe('b3bf1851abeeae0e55a72587f0f57ae282b60dcb8ef795722dcc6b9c539f47ed');
+    expect(photoDelta.parent_file_sha256).toBe('b3bf1851abeeae0e55a72587f0f57ae282b60dcb8ef795722dcc6b9c539f47ed');
+    const photoParent=JSON.parse(photoParentBytes.toString('utf8')) as CommercialDocument;
+    function restorePhotoDownloadBaseline(current:CommercialDocument):void{
+      expect(Object.keys(photoDelta.changed_operations).sort()).toEqual(["get /accountant/photos/{evidenceId}","get /documents/items/{itemId}/content","get /documents/operations/{evidenceId}/content","get /evidence/{evidenceId}/download","get /locations/{locationId}/licenses/{licenseId}/documents/{documentId}/content"]);
+      for(const[key,patch]of Object.entries(photoDelta.changed_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        const item=current.paths[path],before=photoParent.paths[path]?.[method];if(item===undefined||before===undefined)throw new Error('Missing photo download operation');
+        expect(operationHash(before),key).toBe(patch.before);expect(operationHash(item[method]),key).toBe(patch.after);
+        const now=structuredClone(item[method]) as {parameters:{name:string}[];responses:Record<string,unknown>};
+        expect(now.parameters.filter(parameter=>parameter.name==='if-none-match'),key).toHaveLength(1);
+        now.parameters=now.parameters.filter(parameter=>parameter.name!=='if-none-match');
+        expect(now.responses['304'],key).toEqual({description:'Not modified: the copy the device kept is still current'});Reflect.deleteProperty(now.responses,'304');
+        if(path.endsWith('/content')){expect(Object.keys(now.responses['206'] as object),key).toEqual(['description','content']);Reflect.deleteProperty(now.responses,'206');}
+        expect(now,key).toEqual(before);item[method]=structuredClone(before);
+      }
+      expect(current).toEqual(photoParent);
     }
     function restoreTransactionsDayBaseline(current:CommercialDocument):void{
       expect(Object.keys(dayDelta.new_operations)).toEqual(["get /locations/{locationId}/transactions-day"]);
@@ -525,6 +549,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restorePhotoDownloadBaseline(current);
       restorePncNotUsedBaseline(current);
       restoreTransactionsDayBaseline(current);
       restorePncDayBaseline(current);

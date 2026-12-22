@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page, type Route, type Response } from '@playwright/test';
 import * as db from '@bm/database';
 import { actorContext, createHttpTenant, createTenantActor, type HttpTenant, type HttpActor, inspectionPool, withInspectionTenant, mutationHeaders, runtimePool } from './bm013-http-helpers';
+import { keepInterception } from './fx06-helpers';
 
 test.use({ actionTimeout: 15_000 });
 
@@ -25,11 +26,11 @@ function hold(page: Page, pattern: string) {
   let once = false, finished: () => void = () => undefined;
   const done = new Promise<void>((resolve) => { finished = resolve; });
   const handler = async (route: Route) => { if (once) return route.continue(); once = true; arrived(); try { await gate; await route.continue(); } finally { finished(); } };
-  return { install: () => page.route(pattern, handler), seen, release: () => release(), remove: async () => { await done; await page.unroute(pattern, handler); } };
+  return { install: async () => { await keepInterception(page); await page.route(pattern, handler); }, seen, release: () => release(), remove: async () => { await done; await page.unroute(pattern, handler); } };
 }
 async function refuse(page: Page, pattern: string, submit: () => Promise<unknown>, message: string) {
   const handler = (route: Route) => route.request().method() === 'GET' ? route.continue() : route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'STATE_CONFLICT', message }) });
-  await page.route(pattern, handler);
+  await keepInterception(page); await page.route(pattern, handler);
   const response = page.waitForResponse(r => r.request().method() !== 'GET' && r.status() === 409);
   await submit(); expect((await response).status()).toBe(409);
   await expect(page.getByRole('alert').filter({ hasText: message }).first()).toBeVisible();
@@ -39,7 +40,7 @@ async function pendingRefusal(page: Page, pattern: string, submit: () => Promise
   const original = await field.inputValue(); let release: () => void = () => undefined, arrived: () => void = () => undefined, finished: () => void = () => undefined, reached = false;
   const gate = new Promise<void>(resolve => { release = resolve; }), seen = new Promise<void>(resolve => { arrived = resolve; }), done = new Promise<void>(resolve => { finished = resolve; });
   const handler = async (route: Route) => { if (route.request().method() === 'GET') return route.continue(); reached = true; arrived(); try { await gate; await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'STATE_CONFLICT', message: 'Synthetic pending refusal' }) }); } finally { finished(); } };
-  await page.route(pattern, handler);
+  await keepInterception(page); await page.route(pattern, handler);
   try {
     const response = page.waitForResponse(r => r.request().method() !== 'GET' && r.url().endsWith(pattern.replace(/^\*\*/u,'')) && r.status() === 409);
     await submit(); await seen; await expect(field).toHaveJSProperty('readOnly',true); await remount();
@@ -352,7 +353,7 @@ test('FX-06 Pay setup newer choices: acknowledged work and a failed refresh pres
   const f=await payFixture(browser),{pool,target,a,owner,person,manager,weekday}=f;
   try{
     await db.setPaySchedule(pool,{sessionId:target.owner.sessionId,employeeLocationIds:[manager.employeeLocationIds[0]??''],frequency:'semimonthly',payWeekday:null,anchor:null});const page=await owner.newPage();await page.goto(`/pay?location=${a}`);await page.locator('.team-pay .hours-filters').getByText('Period',{exact:true}).locator('..').locator('select').selectOption('current');await expect(page.locator('.pay-table tbody tr').filter({hasText:'Rate proof manager'})).toBeVisible();await page.getByRole('navigation',{name:'Pay sections'}).getByRole('button',{name:'Setup',exact:true}).click();const form=kept(page,'pay.settings'),first=form.locator(`input[name=apply_to][value="${person.employeeLocationIds[0]}"]`),newer=form.locator(`input[name=apply_to][value="${manager.employeeLocationIds[0]}"]`);await expect(form.getByLabel('After (hours a week)')).toHaveValue('40');await expect(newer).toHaveCount(1);await first.check();
-    const refreshPattern=`**/locations/${a}/pay-settings`,refreshHandler=(route:Route)=>route.request().method()==='GET'?route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({code:'DEPENDENCY_UNAVAILABLE',message:'Synthetic acknowledged-refresh failure'})}):route.continue();await page.route(refreshPattern,refreshHandler);const gate=hold(page,'**/pay/schedule');await gate.install();const saved=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/pay/schedule')),refresh=page.waitForResponse(r=>r.request().method()==='GET'&&r.url().endsWith(`/locations/${a}/pay-settings`)&&r.status()===503);
+    await keepInterception(page); const refreshPattern=`**/locations/${a}/pay-settings`,refreshHandler=(route:Route)=>route.request().method()==='GET'?route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({code:'DEPENDENCY_UNAVAILABLE',message:'Synthetic acknowledged-refresh failure'})}):route.continue();await page.route(refreshPattern,refreshHandler);const gate=hold(page,'**/pay/schedule');await gate.install();const saved=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/pay/schedule')),refresh=page.waitForResponse(r=>r.request().method()==='GET'&&r.url().endsWith(`/locations/${a}/pay-settings`)&&r.status()===503);
     await form.getByRole('button',{name:'Save and apply to 1 person',exact:true}).click();await gate.seen;await first.uncheck();await newer.check();gate.release();expect((await saved).status()).toBe(200);expect((await saved).request().postDataJSON()).toMatchObject({employee_location_ids:[person.employeeLocationIds[0]]});expect((await refresh).status()).toBe(503);await expect(page.getByRole('alert').filter({hasText:'Synthetic acknowledged-refresh failure'})).toBeVisible();await expect(first).not.toBeChecked();await expect(newer).toBeChecked();await gate.remove();await page.unroute(refreshPattern,refreshHandler);
     const next=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/pay/schedule'));await form.getByRole('button',{name:'Save and apply to 1 person',exact:true}).click();expect((await next).status()).toBe(200);expect((await next).request().postDataJSON()).toMatchObject({employee_location_ids:[manager.employeeLocationIds[0]]});await expect(newer).not.toBeChecked();await expect(form.getByRole('button',{name:'Discard it',exact:true})).toHaveCount(0);const history=await withInspectionTenant(f.inspect,target.tenantId,client=>client.query('SELECT frequency,pay_weekday FROM bm.pay_schedule_history WHERE tenant_id=$1 AND employee_location_assignment_id=$2 ORDER BY effective_from DESC LIMIT 1',[target.tenantId,manager.employeeLocationIds[0]]));expect(history.rows).toEqual([{frequency:'weekly',pay_weekday:weekday}]);
   }finally{await f.close();}

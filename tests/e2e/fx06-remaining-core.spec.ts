@@ -5,6 +5,7 @@ import { pncFixture } from '../support/pnc-ingestion-fixture';
 import { configureEbt, getCalendarPattern, readEbtDay, setCalendarPattern } from '@bm/database';
 import { actorContext, createHttpTenant, inspectionPool, withInspectionTenant, mutationHeaders, runtimePool } from './bm013-http-helpers';
 import { openEntry } from './transactions-helpers';
+import { keepInterception } from './fx06-helpers';
 
 test.use({ actionTimeout: 15_000 });
 
@@ -32,11 +33,11 @@ function hold(page: Page, pattern: string) {
   let once = false, finished: () => void = () => undefined;
   const done = new Promise<void>((resolve) => { finished = resolve; });
   const handler = async (route: Route) => { if (once) return route.continue(); once = true; arrived(); try { await gate; await route.continue(); } finally { finished(); } };
-  return { install: () => page.route(pattern, handler), seen, release: () => release(), remove: async () => { await done; await page.unroute(pattern, handler); } };
+  return { install: async () => { await keepInterception(page); await page.route(pattern, handler); }, seen, release: () => release(), remove: async () => { await done; await page.unroute(pattern, handler); } };
 }
 async function refuse(page: Page, pattern: string, submit: () => Promise<unknown>, message: string) {
   const handler = (route: Route) => route.request().method() === 'GET' ? route.continue() : route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'STATE_CONFLICT', message }) });
-  await page.route(pattern, handler);
+  await keepInterception(page); await page.route(pattern, handler);
   const response = page.waitForResponse(r => r.request().method() !== 'GET' && r.status() === 409);
   await submit(); expect((await response).status()).toBe(409);
   await expect(page.getByRole('alert').filter({ hasText: message }).first()).toBeVisible();
@@ -46,7 +47,7 @@ async function pendingRefusal(page: Page, pattern: string, submit: () => Promise
   const original = await field.inputValue(); let release: () => void = () => undefined, arrived: () => void = () => undefined, finished: () => void = () => undefined, reached = false;
   const gate = new Promise<void>(resolve => { release = resolve; }), seen = new Promise<void>(resolve => { arrived = resolve; }), done = new Promise<void>(resolve => { finished = resolve; });
   const handler = async (route: Route) => { if (route.request().method() === 'GET') return route.continue(); reached = true; arrived(); try { await gate; await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'STATE_CONFLICT', message: 'Synthetic pending refusal' }) }); } finally { finished(); } };
-  await page.route(pattern, handler);
+  await keepInterception(page); await page.route(pattern, handler);
   try {
     const response = page.waitForResponse(r => r.request().method() !== 'GET' && r.url().endsWith(pattern.replace(/^\*\*/u,'')) && r.status() === 409);
     await submit(); await seen; await expect(field).toHaveJSProperty('readOnly',true); await remount();
@@ -87,7 +88,7 @@ test('FX-06 Operations corrections: values stay per record, failures keep them, 
     await discard(form); await expect(form.getByLabel('Amount', { exact: true })).toHaveValue('11.11'); expect(submissions).toBe(0);
     await form.getByLabel('Amount', { exact: true }).fill('12.34'); await form.locator('textarea[name=notes]').fill('Submitted correction');
     const pattern = `**/safe-drops/${a}/corrections`;
-    await page.route(pattern, route => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'CONFLICT', message: 'Synthetic recoverable conflict' }) }));
+    await keepInterception(page); await page.route(pattern, route => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'CONFLICT', message: 'Synthetic recoverable conflict' }) }));
     await form.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(page.getByText(/Synthetic recoverable conflict/u)).toBeVisible();
     await expect(form.getByLabel('Amount', { exact: true })).toHaveValue('12.34');const refusedRecord=await context.request.get(`/api/v1/locations/${location}/safe-drops/${a}`,{headers:reads});expect((await refusedRecord.json() as {amount:{minor_units:string}}).amount.minor_units).toBe('1111');
@@ -148,7 +149,7 @@ test('FX-06 EBT: Close and Escape restore amount/note per shift; Cancel drops th
     await dialog.getByLabel('EBT slip: choose photos', { exact: true }).setInputFiles({ name: 'ebt.jpg', mimeType: 'image/jpeg', buffer: await jpeg(page, 'Synthetic EBT save') });
     await expect(dialog.getByRole('status').filter({ hasText: '✓ Ready' })).toHaveCount(1, { timeout: 60_000 });
     const pattern = `**/locations/${location}/ebt-entries`;
-    await page.route(pattern, route => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'CONFLICT', message: 'Synthetic EBT conflict' }) }));
+    await keepInterception(page); await page.route(pattern, route => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'CONFLICT', message: 'Synthetic EBT conflict' }) }));
     await dialog.getByRole('button', { name: 'Save EBT', exact: true }).click();
     await expect(dialog.getByRole('alert')).toContainText('Synthetic EBT conflict'); await expect(dialog.getByLabel('EBT amount', { exact: true })).toHaveValue('12.34');
     await page.unroute(pattern);expect((await readEbtDay(pool,{sessionId:target.owner.sessionId,locationId:location,businessDate:today})).shifts.flatMap(shift=>shift.entries)).toEqual([]);
@@ -294,7 +295,7 @@ test('FX-06 PNC: typed totals stay per receipt through Close/Escape; Cancel, err
     await dialog.getByLabel('Day (the date printed as Period Ended)').fill(yesterday);
     await dialog.getByLabel('Day Totals total').fill('123.45');
     const pattern = `**/pnc-receipts/${id}/total`;
-    await page.route(pattern, route => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'CONFLICT', message: 'Synthetic PNC conflict' }) }));
+    await keepInterception(page); await page.route(pattern, route => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'CONFLICT', message: 'Synthetic PNC conflict' }) }));
     await dialog.getByRole('button', { name: 'Save total', exact: true }).click(); await expect(dialog.getByRole('alert')).toContainText('Synthetic PNC conflict');
     await expect(dialog.getByLabel('Day Totals total')).toHaveValue('123.45'); await page.unroute(pattern);
     await pendingRefusal(page,pattern,()=>dialog.getByRole('button',{name:'Save total',exact:true}).click(),dialog.getByLabel('Day Totals total'),async()=>{await page.keyboard.press('Escape');await waiting.getByRole('button',{name:'Type the total'}).first().click();});

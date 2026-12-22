@@ -41,3 +41,15 @@ export async function fuelPage(browser: Browser, name: string) {
   };
 }
 
+/**
+ * Keeps request interception on for the rest of the page's life. Removing a page's last route turns interception off, and
+ * a request the app sends at that instant can be lost to Playwright: the server gets it, but its response event never
+ * comes, so `waitForResponse` waits until it times out (22 Dec 2026: 100 of 2,500 tries lost events, 0 with a route left on).
+ * This route matches nothing, so no request is changed.
+ */
+const intercepted = new WeakSet<Page>();
+export async function keepInterception(page: Page): Promise<void> {
+  if (intercepted.has(page)) return;
+  intercepted.add(page);
+  await page.route('**/__keep-interception__', (route) => route.fallback());
+}

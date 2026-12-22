@@ -1,4 +1,4 @@
-import { accountantAreas, databaseErrorCode, databaseErrorConstraint, type AccountantArea, type AccountantScope } from "@bm/database";
+import { isPasskeyStepUp, PASSKEY_STEP_UP_MESSAGE, accountantAreas, databaseErrorCode, databaseErrorConstraint, type AccountantArea, type AccountantScope } from "@bm/database";
 import { enrollmentHeaders } from "./enrollment-http";
 
 /** Owner, 19 Nov 2026: accountant access (migration 165). Only the protected primary owner manages accountants. */
@@ -25,6 +25,7 @@ export const accountantScopeKeys = ["legalEntities", "locations", "areas", "show
 export function accountantMutationError(error: unknown): Response {
   const code = databaseErrorCode(error), constraint = databaseErrorConstraint(error);
   const reply = (status: number, body: Record<string, string>) => Response.json(body, { status, headers: accountantHeaders });
+  if (isPasskeyStepUp(error)) return reply(403, { error: "passkey_required", code: "PASSKEY_REQUIRED", message: PASSKEY_STEP_UP_MESSAGE });
   if (code === "BM422") return reply(400, { error: "invalid_request", message: "Pick at least one LLC or location and at least one area." });
   if (code === "BM404") return reply(404, { error: "not_found", message: "This accountant is no longer on the list. Refresh the page." });
   if (code === "BM409") {

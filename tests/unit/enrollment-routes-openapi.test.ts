@@ -19,7 +19,10 @@ vi.mock("@bm/database", () => ({
   enrollmentInvitationStatus: database.status,
   redeemEnrollmentInvitation: database.redeem,
   databaseErrorCode: (error: unknown) => error !== null && typeof error === "object" && "code" in error ? error.code : "UNKNOWN",
-  databaseErrorConstraint: (error: unknown) => error !== null && typeof error === "object" && "constraint" in error ? error.constraint : undefined
+  databaseErrorConstraint: (error: unknown) => error !== null && typeof error === "object" && "constraint" in error ? error.constraint : undefined,
+  // Review H1 (migration 279): the passkey step-up refusal.
+  isPasskeyStepUp: (error: unknown) => error !== null && typeof error === "object" && "constraint" in error && error.constraint === "passkey_step_up",
+  PASSKEY_STEP_UP_MESSAGE: "Confirm with your passkey to make this change."
 }));
 vi.mock("../../apps/web/lib/server-context.js", () => ({
   authenticatedContext: vi.fn(async () => routeState.current),

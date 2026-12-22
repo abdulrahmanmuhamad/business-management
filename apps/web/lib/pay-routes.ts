@@ -1,5 +1,5 @@
 import { payClosedMonthMessage } from "./month-closed";
-import {
+import { isPasskeyStepUp, PASSKEY_STEP_UP_MESSAGE,
   databaseErrorCode, databaseErrorConstraint, decideAdvance, readMyPay, readPayAdvances, readPayPerson, readPaySettings, readTeamPay,
   readPayPeriodsForOperations, readPayRangeQuote, recordAdvancePaidBack, recordPay, recordPayFromOperations, recordPayRange, savePaySettings, setPayRate, setPaySchedule, type PayFrequency, type PayMode
 } from "@bm/database";
@@ -37,6 +37,7 @@ const keys = (value: object, expected: string, optional = "") => {
 };
 
 function refused(value: unknown): Response {
+  if (isPasskeyStepUp(value)) return error("PASSKEY_REQUIRED", 403, PASSKEY_STEP_UP_MESSAGE);
   const code = databaseErrorCode(value), constraint = databaseErrorConstraint(value);
   const detail = typeof (value as { detail?: unknown } | null)?.detail === "string" ? (value as { detail: string }).detail : undefined;
   if (constraint === "pay_more_than_due") return error("STATE_CONFLICT", 409, "That is more than is still due for this pay period. Reload and check the amount.", { amount_minor: "More than is still due for this pay period." });

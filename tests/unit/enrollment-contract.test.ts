@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("caff97f5b5239ea791bb77d117f0dee725706c853073a68e1ee6b611bf89a964");
+      .toBe("1101c46476029a482fb2438d199140c42123b8b01921034ebe5f6c550106ddb9");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -311,6 +311,41 @@ describe("controlled enrollment OpenAPI contract", () => {
         current.components.schemas[name]=structuredClone(unusedParent.components.schemas[name]);
       }
       expect(current).toEqual(unusedParent);
+    }
+    // Review H1 (21 Dec 2026, migration 279) layers on the H4 contract (below): ten operations' 403 replies may now say PASSKEY_REQUIRED
+    // (money and access changes need a recent passkey sign-in). Nothing else in them changed.
+    const passkeyDeltaBytes=readFileSync('docs/m0/contracts/passkey-step-up-contract-delta.json');
+    expect(createHash('sha256').update(passkeyDeltaBytes).digest('hex')).toBe('40f85355ed6632898ad6a5d76005d17c21a3f5a43acf9edd89e79276a5db7af4');
+    const passkeyDelta=JSON.parse(passkeyDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;changed_operations:Record<string,{before:string;after:string}>};
+    const passkeyParentBytes=execFileSync('git',['show',passkeyDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(passkeyParentBytes).digest('hex')).toBe('caff97f5b5239ea791bb77d117f0dee725706c853073a68e1ee6b611bf89a964');
+    expect(passkeyDelta.parent_file_sha256).toBe('caff97f5b5239ea791bb77d117f0dee725706c853073a68e1ee6b611bf89a964');
+    const passkeyParent=JSON.parse(passkeyParentBytes.toString('utf8')) as CommercialDocument;
+    function withoutPasskeyRefusal(node:unknown):unknown{
+      if(Array.isArray(node))return node.map(withoutPasskeyRefusal);
+      if(node===null||typeof node!=='object')return node;
+      const object:Record<string,unknown>={};
+      for(const[key,value]of Object.entries(node as Record<string,unknown>)){
+        if(key==='code'&&value!==null&&typeof value==='object'&&Object.keys(value).length===2&&(value as Record<string,unknown>).const==='PASSKEY_REQUIRED'&&(value as Record<string,unknown>).type==='string')continue;
+        object[key]=withoutPasskeyRefusal(value);
+      }
+      if(Array.isArray(object.enum)){
+        const kept=(object.enum as unknown[]).filter(value=>value!=='PASSKEY_REQUIRED'&&value!=='passkey_required');
+        if(kept.length===1&&(object.enum as unknown[]).length>1){Reflect.deleteProperty(object,'enum');object.const=kept[0];}else object.enum=kept;
+      }
+      return object;
+    }
+    function restorePasskeyStepUpBaseline(current:CommercialDocument):void{
+      expect(Object.keys(passkeyDelta.changed_operations)).toHaveLength(10);
+      for(const[key,patch]of Object.entries(passkeyDelta.changed_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(path).toMatch(/^\/(?:accountants|locations\/\{locationId\}\/rates|me\/unscheduled-work|unscheduled-work)(?:\/|$)/u);
+        const item=current.paths[path],before=passkeyParent.paths[path]?.[method];if(item===undefined||before===undefined)throw new Error('Missing passkey step-up operation');
+        expect(operationHash(before),key).toBe(patch.before);expect(operationHash(item[method]),key).toBe(patch.after);
+        expect(JSON.stringify(item[method]),key).toMatch(/PASSKEY_REQUIRED/u);
+        expect(withoutPasskeyRefusal(item[method]),key).toEqual(before);item[method]=structuredClone(before);
+      }
+      expect(current).toEqual(passkeyParent);
     }
     // Review H4 (21 Dec 2026) layers on that: five photo and file downloads take If-None-Match and may answer 304,
     // and the three document file downloads list the 206 they already sent for a part of a file. Nothing else changed.
@@ -549,6 +584,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restorePasskeyStepUpBaseline(current);
       restorePhotoDownloadBaseline(current);
       restorePncNotUsedBaseline(current);
       restoreTransactionsDayBaseline(current);

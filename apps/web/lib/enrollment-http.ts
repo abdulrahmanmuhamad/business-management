@@ -1,4 +1,4 @@
-import { databaseErrorCode, databaseErrorConstraint } from "@bm/database";
+import { databaseErrorCode, databaseErrorConstraint, isPasskeyStepUp, PASSKEY_STEP_UP_MESSAGE } from "@bm/database";
 import { consumeEnrollmentRateLimit, type EnrollmentOperation } from "./business-rate-limit";
 import { enrollmentNetworkKey } from "./auth-environment";
 
@@ -21,6 +21,7 @@ export function enrollmentRateLimit(request: Request, operation: EnrollmentOpera
 }
 
 export function enrollmentMutationError(error: unknown): Response {
+  if (isPasskeyStepUp(error)) return Response.json({ error: "passkey_required", code: "PASSKEY_REQUIRED", message: PASSKEY_STEP_UP_MESSAGE }, { status: 403, headers: enrollmentHeaders });
   const code = databaseErrorCode(error);
   const constraint = databaseErrorConstraint(error);
   if (code === "BM422") return Response.json({ error: "invalid_request" }, { status: 400, headers: enrollmentHeaders });

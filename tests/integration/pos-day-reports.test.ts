@@ -33,7 +33,7 @@ const yesterday = localIso(Date.now() - 86_400_000).slice(0, 10);
 async function session(userId: string): Promise<string> {
   const id = randomUUID();
   await pool.query(`INSERT INTO bm_auth.sessions (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
-    VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours','email_otp',statement_timestamp(),$4)`, [id, userId, randomUUID().replaceAll("-", ""), tenant]);
+    VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`, [id, userId, randomUUID().replaceAll("-", ""), tenant]);
   return id;
 }
 async function person(name: string, role: "manager" | "employee"): Promise<Person> {

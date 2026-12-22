@@ -23,7 +23,7 @@ afterAll(async () => { await Promise.all([pool.end(), inspect.end()]); });
 async function session(userId: string, selectedTenant: string | null = tenant): Promise<string> {
   const id = randomUUID();
   await pool.query(`INSERT INTO bm_auth.sessions (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
-    VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours','email_otp',statement_timestamp(),$4)`, [id, userId, randomUUID().replaceAll("-", ""), selectedTenant]);
+    VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`, [id, userId, randomUUID().replaceAll("-", ""), selectedTenant]);
   return id;
 }
 async function refusedWith(work: Promise<unknown>): Promise<string | undefined> {

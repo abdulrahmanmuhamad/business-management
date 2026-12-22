@@ -28,6 +28,8 @@ export {
   deadlineAwareDatabasePool,
   databaseErrorCode,
   databaseErrorConstraint,
+  isPasskeyStepUp,
+  PASSKEY_STEP_UP_MESSAGE,
   DatabaseDeadlineExceededError,
   databaseIsReady,
   withApplicationTransaction,

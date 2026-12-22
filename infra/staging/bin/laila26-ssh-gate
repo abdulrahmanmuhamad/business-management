@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Forced command for the GitHub staging deploy key (security and performance review M2, 20 Dec 2026).
+# Without it, whoever holds STAGING_SSH_KEY can run any shell command as the deploy user. With it, the key can only:
+#   * run the root release helper with a fixed step and a checked commit (and backup set name);
+#   * upload a new copy of the release helper or of this gate to the deploy user's home (installing it stays a root,
+#     by-hand step);
+#   * run the read-only probe below.
+# Install (as root):   install -o root -g root -m 0755 laila26-ssh-gate /usr/local/sbin/laila26-ssh-gate
+# Then prefix the deploy key's line in ~deploy/.ssh/authorized_keys with:
+#   command="/usr/local/sbin/laila26-ssh-gate",restrict
+set -Eeuo pipefail
+umask 077
+request="${SSH_ORIGINAL_COMMAND:-}"
+refuse() { echo "laila26-ssh-gate: refused" >&2; logger -t laila26-ssh-gate "refused: ${request:0:120}" 2>/dev/null || true; exit 126; }
+
+sha='[0-9a-f]{40}'
+steps='status|recovery-status|backup|prune|build|preflight|deploy|health'
+if [[ "$request" =~ ^sudo\ -n\ /usr/local/sbin/laila26-release\ (receive|$steps)\ ($sha)$ ]]; then
+  exec sudo -n /usr/local/sbin/laila26-release "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+elif [[ "$request" =~ ^sudo\ -n\ /usr/local/sbin/laila26-release\ verify-backup\ ($sha)\ ([A-Za-z0-9._-]{1,120})$ ]]; then
+  exec sudo -n /usr/local/sbin/laila26-release verify-backup "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+elif [[ "$request" =~ ^stage\ (laila26-release|laila26-ssh-gate)$ ]]; then
+  name="${BASH_REMATCH[1]}"
+  cd "$HOME"
+  head -c 1000000 > "$name.new"
+  chmod 0644 "$name.new"
+  sha256sum "$name.new"
+elif [[ "$request" == "probe" ]]; then
+  set +e
+  echo "host: $(hostname)  user: $(whoami)"
+  if sudo -n -l /usr/local/sbin/laila26-release >/dev/null 2>&1; then echo "sudo: release helper allowed"; else echo "sudo: release helper NOT allowed"; fi
+  echo "helper sha256: $(sha256sum /usr/local/sbin/laila26-release 2>/dev/null | cut -d' ' -f1)"
+  echo "gate sha256:   $(sha256sum /usr/local/sbin/laila26-ssh-gate 2>/dev/null | cut -d' ' -f1)"
+  echo "received releases:"; ls -1t /opt/laila26/releases/src 2>/dev/null | grep -E "^$sha$" | head -5
+  ls -d /opt/laila26/secrets /opt/laila26/config /opt/laila26/backups 2>/dev/null
+else
+  refuse
+fi

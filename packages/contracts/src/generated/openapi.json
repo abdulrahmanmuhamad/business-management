@@ -9572,6 +9572,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -9609,6 +9610,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -9646,6 +9648,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -9683,6 +9686,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -9725,6 +9729,7 @@
                         "INVALID_REQUEST",
                         "MONTH_CLOSED",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -9761,6 +9766,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -9798,6 +9804,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -9835,6 +9842,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -20647,6 +20655,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -20684,6 +20693,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -20721,6 +20731,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -20758,6 +20769,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -20800,6 +20812,7 @@
                         "INVALID_REQUEST",
                         "MONTH_CLOSED",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -20836,6 +20849,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -20873,6 +20887,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -20910,6 +20925,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21094,6 +21110,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21131,6 +21148,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21168,6 +21186,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21205,6 +21224,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21247,6 +21267,7 @@
                         "INVALID_REQUEST",
                         "MONTH_CLOSED",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21283,6 +21304,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21320,6 +21342,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21357,6 +21380,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21552,6 +21576,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21589,6 +21614,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21626,6 +21652,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21663,6 +21690,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21705,6 +21733,7 @@
                         "INVALID_REQUEST",
                         "MONTH_CLOSED",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21741,6 +21770,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21778,6 +21808,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -21815,6 +21846,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -22628,6 +22660,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -22665,6 +22698,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -22702,6 +22736,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -22739,6 +22774,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -22781,6 +22817,7 @@
                         "INVALID_REQUEST",
                         "MONTH_CLOSED",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -22817,6 +22854,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -22854,6 +22892,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -22891,6 +22930,7 @@
                         "INVALID_FIELDS",
                         "INVALID_REQUEST",
                         "NOT_FOUND",
+                        "PASSKEY_REQUIRED",
                         "RATE_LIMITED",
                         "STATE_CONFLICT",
                         "UNAUTHENTICATED",
@@ -30818,7 +30858,14 @@
                   "properties": {
                     "error": {
                       "type": "string",
-                      "const": "forbidden"
+                      "enum": [
+                        "forbidden",
+                        "passkey_required"
+                      ]
+                    },
+                    "code": {
+                      "type": "string",
+                      "const": "PASSKEY_REQUIRED"
                     },
                     "message": {
                       "type": "string"
@@ -31005,7 +31052,14 @@
                   "properties": {
                     "error": {
                       "type": "string",
-                      "const": "forbidden"
+                      "enum": [
+                        "forbidden",
+                        "passkey_required"
+                      ]
+                    },
+                    "code": {
+                      "type": "string",
+                      "const": "PASSKEY_REQUIRED"
                     },
                     "message": {
                       "type": "string"
@@ -31193,7 +31247,14 @@
                   "properties": {
                     "error": {
                       "type": "string",
-                      "const": "forbidden"
+                      "enum": [
+                        "forbidden",
+                        "passkey_required"
+                      ]
+                    },
+                    "code": {
+                      "type": "string",
+                      "const": "PASSKEY_REQUIRED"
                     },
                     "message": {
                       "type": "string"
@@ -31372,7 +31433,14 @@
                   "properties": {
                     "error": {
                       "type": "string",
-                      "const": "forbidden"
+                      "enum": [
+                        "forbidden",
+                        "passkey_required"
+                      ]
+                    },
+                    "code": {
+                      "type": "string",
+                      "const": "PASSKEY_REQUIRED"
                     },
                     "message": {
                       "type": "string"
@@ -31592,7 +31660,14 @@
                   "properties": {
                     "error": {
                       "type": "string",
-                      "const": "forbidden"
+                      "enum": [
+                        "forbidden",
+                        "passkey_required"
+                      ]
+                    },
+                    "code": {
+                      "type": "string",
+                      "const": "PASSKEY_REQUIRED"
                     },
                     "message": {
                       "type": "string"

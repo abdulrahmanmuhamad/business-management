@@ -1,6 +1,6 @@
 import { monthClosedResponse } from "./month-closed";
 import { randomUUID } from 'node:crypto';
-import { databaseErrorCode, getLocationAmountLimit, setLocationAmountLimit, listOwnerConfirmations, myPendingOwnerConfirmations, resolveOwnerConfirmation, reverseOwnerConfirmation } from '@bm/database';
+import { databaseErrorCode, isPasskeyStepUp, PASSKEY_STEP_UP_MESSAGE, getLocationAmountLimit, setLocationAmountLimit, listOwnerConfirmations, myPendingOwnerConfirmations, resolveOwnerConfirmation, reverseOwnerConfirmation } from '@bm/database';
 import { authenticatedContext, policyPool } from './server-context';
 import { requireSameOrigin, requireSameOriginRead, uuidString } from './api-security';
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from './business-rate-limit';
@@ -8,9 +8,10 @@ import { posJsonRequest, readPosJson } from './pos-api';
 
 const headers = { 'cache-control': 'no-store, private', pragma: 'no-cache' };
 const response = (value: unknown, status = 200) => Response.json(value, { status, headers });
-const error = (code: string, status: number) =>
-  response({ code, request_id: randomUUID(), message: 'Owner confirmations are unavailable. Please retry.' }, status);
+const error = (code: string, status: number, message = 'Owner confirmations are unavailable. Please retry.') =>
+  response({ code, request_id: randomUUID(), message }, status);
 function failure(e: unknown) {
+  if (isPasskeyStepUp(e)) return error('PASSKEY_REQUIRED', 403, PASSKEY_STEP_UP_MESSAGE);
   const monthClosed = monthClosedResponse(e); if (monthClosed) return monthClosed;
   const code = databaseErrorCode(e);
   return ['BM404', '42501', '23503'].includes(code) ? error('NOT_FOUND', 404)

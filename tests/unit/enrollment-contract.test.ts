@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("b3bf1851abeeae0e55a72587f0f57ae282b60dcb8ef795722dcc6b9c539f47ed");
+      .toBe("3d84f5501a24e5dc3a2ca0af92596a56062de8c6963bf413e84ced2fd94859ee");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -311,6 +311,41 @@ describe("controlled enrollment OpenAPI contract", () => {
         current.components.schemas[name]=structuredClone(unusedParent.components.schemas[name]);
       }
       expect(current).toEqual(unusedParent);
+    }
+    // Review H1 (21 Dec 2026, migration 279) layers on that: ten operations' 403 replies may now say PASSKEY_REQUIRED
+    // (money and access changes need a recent passkey sign-in). Nothing else in them changed.
+    const passkeyDeltaBytes=readFileSync('docs/m0/contracts/passkey-step-up-contract-delta.json');
+    expect(createHash('sha256').update(passkeyDeltaBytes).digest('hex')).toBe('5d336059f49213547d6cfadaeabcbea951aaf7ab841c439f256b3d7b8487c840');
+    const passkeyDelta=JSON.parse(passkeyDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;changed_operations:Record<string,{before:string;after:string}>};
+    const passkeyParentBytes=execFileSync('git',['show',passkeyDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(passkeyParentBytes).digest('hex')).toBe('b3bf1851abeeae0e55a72587f0f57ae282b60dcb8ef795722dcc6b9c539f47ed');
+    expect(passkeyDelta.parent_file_sha256).toBe('b3bf1851abeeae0e55a72587f0f57ae282b60dcb8ef795722dcc6b9c539f47ed');
+    const passkeyParent=JSON.parse(passkeyParentBytes.toString('utf8')) as CommercialDocument;
+    function withoutPasskeyRefusal(node:unknown):unknown{
+      if(Array.isArray(node))return node.map(withoutPasskeyRefusal);
+      if(node===null||typeof node!=='object')return node;
+      const object:Record<string,unknown>={};
+      for(const[key,value]of Object.entries(node as Record<string,unknown>)){
+        if(key==='code'&&value!==null&&typeof value==='object'&&Object.keys(value).length===2&&(value as Record<string,unknown>).const==='PASSKEY_REQUIRED'&&(value as Record<string,unknown>).type==='string')continue;
+        object[key]=withoutPasskeyRefusal(value);
+      }
+      if(Array.isArray(object.enum)){
+        const kept=(object.enum as unknown[]).filter(value=>value!=='PASSKEY_REQUIRED'&&value!=='passkey_required');
+        if(kept.length===1&&(object.enum as unknown[]).length>1){Reflect.deleteProperty(object,'enum');object.const=kept[0];}else object.enum=kept;
+      }
+      return object;
+    }
+    function restorePasskeyStepUpBaseline(current:CommercialDocument):void{
+      expect(Object.keys(passkeyDelta.changed_operations)).toHaveLength(10);
+      for(const[key,patch]of Object.entries(passkeyDelta.changed_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(path).toMatch(/^\/(?:accountants|locations\/\{locationId\}\/rates|me\/unscheduled-work|unscheduled-work)(?:\/|$)/u);
+        const item=current.paths[path],before=passkeyParent.paths[path]?.[method];if(item===undefined||before===undefined)throw new Error('Missing passkey step-up operation');
+        expect(operationHash(before),key).toBe(patch.before);expect(operationHash(item[method]),key).toBe(patch.after);
+        expect(JSON.stringify(item[method]),key).toMatch(/PASSKEY_REQUIRED/u);
+        expect(withoutPasskeyRefusal(item[method]),key).toEqual(before);item[method]=structuredClone(before);
+      }
+      expect(current).toEqual(passkeyParent);
     }
     function restoreTransactionsDayBaseline(current:CommercialDocument):void{
       expect(Object.keys(dayDelta.new_operations)).toEqual(["get /locations/{locationId}/transactions-day"]);
@@ -525,6 +560,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restorePasskeyStepUpBaseline(current);
       restorePncNotUsedBaseline(current);
       restoreTransactionsDayBaseline(current);
       restorePncDayBaseline(current);

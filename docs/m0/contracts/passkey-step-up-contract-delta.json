@@ -1,0 +1,47 @@
+{
+  "review": "H1 passkey step-up (21 Dec 2026, migration 279): money and access changes may answer 403 with code PASSKEY_REQUIRED.",
+  "parent_blob": "a382bc6a699d420441bcb91416328feabaf210e2:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "b3bf1851abeeae0e55a72587f0f57ae282b60dcb8ef795722dcc6b9c539f47ed",
+  "changed_operations": {
+    "post /locations/{locationId}/rates": {
+      "before": "196a1ca660baab0db68fcdfa394f68b3d6250a0597ec18d477f5893c4821a316",
+      "after": "74b2b7d39cd722be0e7fa1ac9cce2dd7e315d63647dec6c98f89feb7832bbd9e"
+    },
+    "get /me/unscheduled-work": {
+      "before": "c0ac892af7fc18fc4f6d9725a8f7c9551f5d91fafcdec23f4093c8e6e5ab6a72",
+      "after": "f657fd1b8531525fd8698492a479963fd9427fa92b752c6cfe1a6e278c54e8c2"
+    },
+    "get /me/unscheduled-work/{exceptionId}": {
+      "before": "1c93d02232e867c97256c7488cb2ca71b28a4413db8ae379d41fb5b6efc205f7",
+      "after": "fbbfd0120c437dd4f73ef4173fc166c5ed2a80b9f7c2da8ee29771afe39df31b"
+    },
+    "post /me/unscheduled-work/{exceptionId}/corrections": {
+      "before": "f2599bb4cf7cf40e4cff488dbfc2e9a47276d2246e21c850e332cd25a3eb3d2b",
+      "after": "e324f869c28221db6e784ba073fd9f867fa8b26fc73a9c57d64a2dbf00cc4fed"
+    },
+    "post /unscheduled-work/{exceptionId}/corrections": {
+      "before": "0281095223806fa5e5553fc67bd6f75d55641187ac734d0f5673386b4e0dc493",
+      "after": "2078d0a27ab787116d662a1299753c95fcda6c8c53d3612e4bc236700e161a56"
+    },
+    "get /accountants/{id}/activity": {
+      "before": "a7a1e7a47b2d0caa3ca8d12fc1bd7279e41592b161d54edfd07ced9a5066681c",
+      "after": "70cc5cb37de9eddcb0e78bcf16dde5696aef199c3512499224a0536f37470ac8"
+    },
+    "patch /accountants/{id}": {
+      "before": "dcc6301e9bfd3d96a5c9ca3a95f6a6833488b7627a21fabc3fce966cf297c65a",
+      "after": "a74b70a4f336226316fec20ce0a113f7e7a16c4cdc830d640d5cea81574d96dc"
+    },
+    "delete /accountants/{id}": {
+      "before": "f525f20fed8cb8ab46e8ab5deb901a9762f11451c4fe2f1acf5b83c77ddc1842",
+      "after": "5cc7df1728d1717e44c44e6b1df066dd0618d3dfe4b4676ccf02bc71973108a2"
+    },
+    "get /accountants": {
+      "before": "6460d026b6d31046805d24cb59138ea26271d6185ed0925dfb5db105630a9793",
+      "after": "7d0686715abbe9b22a0824a52f1985e377ce57cd289c22e98f9a74bcdbae2997"
+    },
+    "post /accountants": {
+      "before": "a82b0950807ff36c397717778293e518be55c0dedb43b9f188b84f4b3821eb89",
+      "after": "b600fb42723eeca95e2ee371748fbc53f9d2b761f39925b1e3c6992a5f07212d"
+    }
+  }
+}

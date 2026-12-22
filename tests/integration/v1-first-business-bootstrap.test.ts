@@ -286,7 +286,7 @@ describe("V1 controlled user enrollment", () => {
       const ownerSession = randomUUID();
       await runtime.query(
         `INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
-         VALUES($1,$2,$3,transaction_timestamp()+interval '1 hour','email_otp',transaction_timestamp(),$4)`,
+         VALUES($1,$2,$3,transaction_timestamp()+interval '1 hour','passkey',transaction_timestamp(),$4)`,
         [ownerSession, owner.rows[0]?.id, `owner-${randomUUID()}-synthetic-session-token`, business.tenant_id]
       );
       process.env.BETTER_AUTH_SECRET = "bm-local-synthetic-secret-change-me-0000000000000000";
@@ -354,7 +354,7 @@ describe("V1 controlled user enrollment", () => {
           VALUES($1,$2,$3,$4,'active',false,transaction_timestamp())`,[business.tenant_id,membershipId,userId,role]);
         await runtime.query(`INSERT INTO bm_auth.sessions
           (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
-          VALUES($1,$2,$3,transaction_timestamp()+interval '1 hour','email_otp',transaction_timestamp(),$4)`,
+          VALUES($1,$2,$3,transaction_timestamp()+interval '1 hour','passkey',transaction_timestamp(),$4)`,
         [sessionId,userId,`role-only-${role}-${randomUUID()}`,business.tenant_id]);
         await expect(createEnrollmentInvitation(runtime,{sessionId,email:`denied-${role}@example.invalid`,role:"employee",
           expiresInHours:1,idempotencyKey:`role-only-${role}-denied`})).rejects.toMatchObject({code:"BM403"});
@@ -379,7 +379,7 @@ describe("V1 controlled user enrollment", () => {
       const ownerSession=randomUUID();
       await runtime.query(`INSERT INTO bm_auth.sessions
         (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
-        VALUES($1,$2,$3,transaction_timestamp()+interval '1 hour','email_otp',transaction_timestamp(),$4)`,
+        VALUES($1,$2,$3,transaction_timestamp()+interval '1 hour','passkey',transaction_timestamp(),$4)`,
       [ownerSession,owner,`race-owner-${randomUUID()}`,business.tenant_id]);
       process.env.BETTER_AUTH_SECRET="bm-local-synthetic-secret-change-me-0000000000000000";
 

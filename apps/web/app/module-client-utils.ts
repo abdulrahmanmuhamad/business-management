@@ -337,22 +337,34 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
   // FX-07: the original command is recorded before it is sent (never under a support session).
   const intentId = options?.intent !== undefined && authority === undefined ? await prepareIntent(options.intent, method, path, body, retryKey, sendLargeConfirmation) : null;
   // FX-02: each attempt has its own reference; the idempotency key stays the same for the same submission.
-  const requestId = attemptId();
-  try {
-    response = await fetch(path, {
-      method,
-      headers: { "content-type": "application/json; charset=utf-8", "idempotency-key": retryKey, "x-bm-request-id": requestId,...(notificationContext?{'x-bm-notification-context':notificationContext}:{}), ...(sendLargeConfirmation?{'x-bm-confirm-large-amount':'yes'}:{}) },
-      body: serialized,
-      ...(authority ? { signal: authority.signal } : {})
-    });
-  } catch (error) {
-    // No answer: the outcome is unknown. The key stays reserved for this exact submission (never a new one).
-    if (intentId !== null && typeof window !== "undefined") window.dispatchEvent(new Event(intentOpenedEvent));
-    throw transportError(error, method, requestId, retryKey);
+  let requestId = attemptId();
+  let payload: unknown;
+  // Review H1: a refused money or access change asks for the passkey once, then the same request goes again.
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      response = await fetch(path, {
+        method,
+        headers: { "content-type": "application/json; charset=utf-8", "idempotency-key": retryKey, "x-bm-request-id": requestId,...(notificationContext?{'x-bm-notification-context':notificationContext}:{}), ...(sendLargeConfirmation?{'x-bm-confirm-large-amount':'yes'}:{}) },
+        body: serialized,
+        ...(authority ? { signal: authority.signal } : {})
+      });
+    } catch (error) {
+      // No answer: the outcome is unknown. The key stays reserved for this exact submission (never a new one).
+      if (intentId !== null && typeof window !== "undefined") window.dispatchEvent(new Event(intentOpenedEvent));
+      throw transportError(error, method, requestId, retryKey);
+    }
+    authority?.response(path, response.status);
+    payload = await response.json().catch(() => ({}));
+    authority?.assertActive();
+    if (attempt > 0 || authority !== undefined || !passkeyRequired(response.status, payload)) break;
+    const confirmed = await confirmWithPasskey();
+    if (!confirmed.ok) {
+      commands.delete(command);
+      if (intentId !== null) void resolveIntent(intentId, "refused", response.status, options?.intent);
+      throw new ApiRequestError(confirmed.message, 403, { requestId, method, serverMessage: confirmed.message, idempotencyKey: retryKey });
+    }
+    requestId = attemptId();
   }
-  authority?.response(path, response.status);
-  const payload = await response.json().catch(() => ({}));
-  authority?.assertActive();
   if (!response.ok) {
     if (response.status < 500) commands.delete(command);
     if (intentId !== null) {
@@ -373,6 +385,33 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
   return payload as T;
 }
 export const savedChangeEvent = "bm:saved-change";
+
+/** Review H1: the server's "confirm with your passkey" refusal (403 PASSKEY_REQUIRED). */
+export function passkeyRequired(status: number, payload: unknown): boolean {
+  if (status !== 403 || payload === null || typeof payload !== "object") return false;
+  const reply = payload as { code?: unknown; error?: unknown };
+  return reply.code === "PASSKEY_REQUIRED" || reply.error === "passkey_required";
+}
+
+export const PASSKEY_MISSING_MESSAGE = "This change needs your passkey (fingerprint or face). If this device has no passkey for your account yet, add one in Account, Security, then try again.";
+
+/** Signs in again with a passkey (the same account), so the next request counts as confirmed for 10 minutes. */
+export async function confirmWithPasskey(): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const { authClient } = await import("../lib/auth-client");
+    const before = await authClient.getSession().catch(() => null);
+    const signed = await authClient.signIn.passkey();
+    if (signed.error !== null) return { ok: false, message: PASSKEY_MISSING_MESSAGE };
+    const was = before?.data?.user?.id, now = (signed.data as { user?: { id?: unknown } } | null)?.user?.id;
+    if (was !== undefined && now !== undefined && was !== now) {
+      if (typeof window !== "undefined") window.setTimeout(() => window.location.reload(), 1500);
+      return { ok: false, message: "That passkey belongs to another account, so nothing was saved. The page will reload signed in as that account." };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, message: PASSKEY_MISSING_MESSAGE };
+  }
+}
 
 export async function uploadEvidenceContent(path: string, file: File, key: string): Promise<unknown> {
   const response = await fetch(path, {

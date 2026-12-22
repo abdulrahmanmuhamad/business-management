@@ -1,6 +1,6 @@
 import { monthClosedResponse } from "./month-closed";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
-import {
+import { isPasskeyStepUp, PASSKEY_STEP_UP_MESSAGE,
   OperationsConflictError,
   TimekeepingAuthorizationError,
   databaseErrorCode,
@@ -151,7 +151,7 @@ export function validListQuery(url: URL): boolean {
     url.searchParams.getAll("cursor").length <= 1 && url.searchParams.getAll("limit").length <= 1;
 }
 export function workforceError(code: "INVALID_REQUEST" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" |
-  "IDEMPOTENCY_CONFLICT" | "STATE_CONFLICT" | "INVALID_FIELDS" | "RATE_LIMITED" | "UNAVAILABLE",
+  "IDEMPOTENCY_CONFLICT" | "STATE_CONFLICT" | "INVALID_FIELDS" | "RATE_LIMITED" | "UNAVAILABLE" | "PASSKEY_REQUIRED",
   status: 400 | 401 | 403 | 404 | 409 | 422 | 429 | 503, message: string,
   headers: Readonly<Record<string, string>> = {}) {
   return Response.json({ code, request_id: randomUUID(), message }, { status, headers: { ...PRIVATE_HEADERS, ...headers } });
@@ -178,6 +178,7 @@ function timeRefusal(error: unknown): Response | null {
 }
 
 export function workforceDatabaseError(error: unknown, detail = false): Response {
+  if (isPasskeyStepUp(error)) return workforceError("PASSKEY_REQUIRED", 403, PASSKEY_STEP_UP_MESSAGE);
   const monthClosed = monthClosedResponse(error); if (monthClosed) return monthClosed;
   const refusal = timeRefusal(error);
   if (refusal !== null) return refusal;

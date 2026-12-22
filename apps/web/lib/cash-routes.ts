@@ -1,5 +1,5 @@
 import {
-  convertCashWeekend, createManagerInvite, databaseErrorCode, readManagerInvites, readSetupChanges, revokeManagerInvite, databaseErrorConstraint, readBankAccounts, readManagerAccess, setManagerAccess, readCash, readCashTransfers, readOwedMatrix, recordCashPickup, recordCashTransfer,
+  convertCashWeekend, createManagerInvite, databaseErrorCode, isPasskeyStepUp, PASSKEY_STEP_UP_MESSAGE, readManagerInvites, readSetupChanges, revokeManagerInvite, databaseErrorConstraint, readBankAccounts, readManagerAccess, setManagerAccess, readCash, readCashTransfers, readOwedMatrix, recordCashPickup, recordCashTransfer,
   saveBankAccount, saveCashManagerAccess, saveCashStart, saveCashWeekendSettings, undoCashMovement,
   type BankAccountType, type CashKind, type CashTarget, type TransferFrom, type TransferTo
 } from "@bm/database";
@@ -47,6 +47,7 @@ const transferFrom = (value: unknown): TransferFrom | undefined => value === "ow
 const transferTo = (value: unknown): TransferTo | undefined => value === "owner" || value === "bank" ? value : target(value);
 
 function refused(value: unknown): Response {
+  if (isPasskeyStepUp(value)) return error("PASSKEY_REQUIRED", 403, PASSKEY_STEP_UP_MESSAGE);
   // [status, message, the request field it is about (FX-02), when it is about one field]
   const plain: Record<string, [number, string, string?]> = {
     cash_access: [404, "You don't have access to cash reconciliation here."],

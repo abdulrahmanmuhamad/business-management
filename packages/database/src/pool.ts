@@ -141,6 +141,16 @@ export function databaseErrorConstraint(error: unknown): string | undefined {
 }
 
 /**
+ * Review H1 (21 Dec 2026, migration 279): bank, pay, payroll, access, limit and invitation changes (and cash transfers
+ * above the large-amount limit) need a passkey sign-in within the last 10 minutes. The database refuses with BM403 and
+ * constraint passkey_step_up; routes answer 403 PASSKEY_REQUIRED and the page asks for the passkey, then sends again.
+ */
+export const PASSKEY_STEP_UP_MESSAGE = "Confirm with your passkey to make this change.";
+export function isPasskeyStepUp(error: unknown): boolean {
+  return databaseErrorCode(error) === "BM403" && databaseErrorConstraint(error) === "passkey_step_up";
+}
+
+/**
  * Station fixes PR 15: keep idle database connections for 5 minutes instead of pg's default 10 seconds. Postgres
  * plans each function the first times it runs on a connection; a closed connection throws those plans away. Measured
  * on staging (25 Nov 2026): all-stations Home took 1.48 s after 20 s without requests and 0.60 s when connections were

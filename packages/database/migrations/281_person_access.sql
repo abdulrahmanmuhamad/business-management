@@ -52,8 +52,6 @@ $$;
 ALTER FUNCTION bm.area_allows(uuid, uuid, uuid, text, text) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.partner_is_limited(uuid, uuid) OWNER TO bm_queue_executor;
 REVOKE ALL ON FUNCTION bm.area_allows(uuid, uuid, uuid, text, text), bm.partner_is_limited(uuid, uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION bm.area_allows(uuid, uuid, uuid, text, text) TO bm_app, bm_worker, bm_bootstrap_owner;
-GRANT EXECUTE ON FUNCTION bm.partner_is_limited(uuid, uuid) TO bm_app, bm_bootstrap_owner;
 
 -- The words on the page and the permission actions they stand for.
 CREATE FUNCTION bm.access_choice_actions(choice text) RETURNS text[]

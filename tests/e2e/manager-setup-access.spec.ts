@@ -1,12 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { actorContext, createHttpTenant, createTenantActor, runtimePool } from './bm013-http-helpers';
+import { openPersonAccess, openRoleAndStores } from './owner-access-helpers';
 
 // Owner, 18 Nov 2026: the manager gets the owner's Operational setup, PNC safe and cash start; every setup box
 // says who changed it last; managers invite people once the owner turns Invite people on; no "Owners only" for managers.
 async function promote(page: Page, location: string, name: string) {
   await page.goto(`/administration?location=${location}&view=people`);
-  await page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: 'Manage access' }).click();
-  const panel = page.getByRole('dialog', { name: 'Manage access' });
+  await openRoleAndStores(page, name);
+  const panel = page.getByRole('dialog', { name: 'Role & stores' });
   await panel.getByLabel('Business role').selectOption('manager');
   await panel.getByRole('button', { name: 'Review membership change' }).click();
   await panel.getByRole('button', { name: 'Save reviewed change' }).click();
@@ -73,10 +74,10 @@ test('A manager has the owner\'s setup pages, change notes show both ways, and i
     await expect(manager.getByRole('heading', { name: 'People & access' })).toBeVisible();
     await expect(manager.getByText(/^Invitations —/u)).toHaveCount(0);
     await owner.goto(`/administration?location=${location}&view=people`);
-    await owner.getByRole('row').filter({ hasText: 'Mohamed' }).getByRole('button', { name: 'Manage access' }).click();
-    const access = owner.getByRole('dialog', { name: 'Manage access' }).getByRole('region', { name: 'Manager access' });
+    const access = await openPersonAccess(owner, 'Mohamed');
     await access.getByRole('switch', { name: 'Invite people' }).click();
-    await expect(access.getByText('Invite people is on for this manager')).toBeVisible();
+    await access.getByRole('button', { name: 'Save changes' }).click();
+    await expect(access.getByRole('status')).toContainText('access is updated');
     await manager.reload();
     await manager.getByText(/^Invitations —/u).click();
     await manager.getByLabel('Exact recipient email').fill(`invited-${Date.now()}@example.test`);

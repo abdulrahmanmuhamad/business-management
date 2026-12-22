@@ -1,12 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { actorContext, createHttpTenant, createTenantActor, runtimePool } from './bm013-http-helpers';
+import { openPersonAccess, openRoleAndStores } from './owner-access-helpers';
 
 // Owner, 17 Nov 2026: a manager has everything the owner has at their store, unless the owner switches it off;
 // the switches stay put; a manager can move people between Employee and Manager.
 async function promote(page: Page, location: string, name: string) {
   await page.goto(`/administration?location=${location}&view=people`);
-  await page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: 'Manage access' }).click();
-  const panel = page.getByRole('dialog', { name: 'Manage access' });
+  await openRoleAndStores(page, name);
+  const panel = page.getByRole('dialog', { name: 'Role & stores' });
   await panel.getByLabel('Business role').selectOption('manager');
   await panel.getByRole('button', { name: 'Review membership change' }).click();
   await panel.getByRole('button', { name: 'Save reviewed change' }).click();
@@ -22,8 +23,9 @@ test('A promoted manager sees what the owner sees, the owner switches areas off 
   const ownerContext = await actorContext(browser, target.owner), owner = await ownerContext.newPage();
   const managerContext = await actorContext(browser, person), manager = await managerContext.newPage();
   try {
-    let panel = await promote(owner, location, 'Mohamed');
-    const switches = panel.getByRole('region', { name: 'Manager access' });
+    const roles = await promote(owner, location, 'Mohamed');
+    await roles.getByRole('button', { name: 'Close', exact: true }).click();
+    const switches = owner.getByRole('region', { name: 'Access', exact: true });
     await expect(switches.getByRole('switch')).toHaveCount(8);
     // Owner, 18 Nov 2026: Invite people stays off until the owner turns it on.
     await expect(switches.getByRole('switch', { name: 'Invite people' })).not.toBeChecked();
@@ -52,16 +54,20 @@ test('A promoted manager sees what the owner sees, the owner switches areas off 
     expect(await teamPay()).toBe(200);
     // The owner switches Pay & payroll off: it stays off after a reload, and the manager loses it.
     await switches.getByRole('switch', { name: 'Pay & payroll' }).click();
-    await expect(switches.getByText('Pay & payroll is off for this manager')).toBeVisible();
+    await expect(switches.getByRole('region', { name: 'Unsaved changes' })).toContainText('Pay & payroll: Off');
+    expect(await teamPay()).toBe(200);
+    await switches.getByRole('button', { name: 'Save changes' }).click();
+    await expect(switches.getByRole('status')).toContainText('access is updated');
     await owner.screenshot({ path: info.outputPath('manager-switches.png'), fullPage: true });
     await owner.reload();
-    await owner.getByRole('row').filter({ hasText: 'Mohamed' }).getByRole('button', { name: 'Manage access' }).click();
-    panel = owner.getByRole('dialog', { name: 'Manage access' });
-    await expect(panel.getByRole('region', { name: 'Manager access' }).getByRole('switch', { name: 'Pay & payroll' })).not.toBeChecked();
-    await expect(panel.getByRole('region', { name: 'Manager access' }).getByRole('switch', { name: 'Daily operations' })).toBeChecked();
+    await openPersonAccess(owner, 'Mohamed');
+    await expect(switches.getByRole('switch', { name: 'Pay & payroll' })).not.toBeChecked();
+    await expect(switches.getByRole('switch', { name: 'Daily operations' })).toBeChecked();
     expect([403, 404]).toContain(await teamPay());
-    await panel.getByRole('region', { name: 'Manager access' }).getByRole('switch', { name: 'Pay & payroll' }).click();
-    await expect(panel.getByRole('region', { name: 'Manager access' }).getByText('Pay & payroll is on for this manager')).toBeVisible();
+    await switches.getByRole('switch', { name: 'Pay & payroll' }).click();
+    await switches.getByRole('button', { name: 'Save changes' }).click();
+    await expect(switches.getByRole('status')).toContainText('access is updated');
+    expect(await teamPay()).toBe(200);
 
     // The manager makes another person a manager at their store.
     await manager.setViewportSize({ width: 390, height: 900 });

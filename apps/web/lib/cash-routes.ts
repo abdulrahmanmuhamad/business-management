@@ -1,5 +1,5 @@
 import {
-  convertCashWeekend, createManagerInvite, databaseErrorCode, isPasskeyStepUp, PASSKEY_STEP_UP_MESSAGE, readManagerInvites, readSetupChanges, revokeManagerInvite, databaseErrorConstraint, readBankAccounts, readManagerAccess, setManagerAccess, readCash, readCashTransfers, readOwedMatrix, recordCashPickup, recordCashTransfer,
+  convertCashWeekend, createManagerInvite, databaseErrorCode, isPasskeyStepUp, PASSKEY_STEP_UP_MESSAGE, readManagerInvites, readSetupChanges, revokeManagerInvite, databaseErrorConstraint, readBankAccounts, readManagerAccess, setManagerAccess, accessAreas, accessChoices, readPersonAccess, setPersonAccess, type PersonAccessChange, readCash, readCashTransfers, readOwedMatrix, recordCashPickup, recordCashTransfer,
   saveBankAccount, saveCashManagerAccess, saveCashStart, saveCashWeekendSettings, undoCashMovement,
   type BankAccountType, type CashKind, type CashTarget, type TransferFrom, type TransferTo
 } from "@bm/database";
@@ -75,6 +75,12 @@ function refused(value: unknown): Response {
     month_closed: [409, "This month is closed. Only the owner can reopen it (Reports, Months)."],
     manager_access: [404, "This person is not an active manager at this location."],
     manager_access_area: [422, "Pick an area to switch."],
+    person_access: [404, "This person's access is not available here. Check their role and store."],
+    person_access_fixed: [403, "This person's access can't be changed here."],
+    person_access_invalid: [422, "Check the choices and try again. See is needed for anything else."],
+    person_access_ceiling: [403, "You can only give access you have yourself."],
+    person_access_changed: [409, "This person's access just changed. Check it and make your change again."],
+    limited_partner: [403, "Your access is limited, so you can't add partners or managers. Ask the owner."],
     setup_changes: [404, "Setup is not available here."],
     manager_invite: [404, "You can't invite people to this location. Ask the owner to turn on Invite people for you."],
     manager_invite_changed: [409, "This invitation changed. Reload and try again."],
@@ -252,6 +258,32 @@ export async function managerAccessPUT(request: Request): Promise<Response> {
   const area = areas.find((value) => value === input.area);
   if (locationId === undefined || membershipId === undefined || area === undefined || typeof input.on !== "boolean") return invalid();
   return run(() => setManagerAccess(policyPool(), { ...who, locationId, membershipId, area, on: input.on as boolean }));
+}
+
+/** GET /api/v1/person-access?membership=<id>&location=<id> — what one person can use. No location for a partner or the owner. */
+export async function personAccessGET(request: Request): Promise<Response> {
+  const who = await session(request, false); if (who instanceof Response) return who;
+  const params = new URL(request.url).searchParams;
+  const membershipId = uid(params.get("membership")), locationId = optionalId(params.get("location"));
+  if (membershipId === undefined || locationId === undefined) return invalid();
+  return run(() => readPersonAccess(policyPool(), { ...who, membershipId, locationId }));
+}
+/** PUT /api/v1/person-access {membership_id, location_id, version, changes: [{area, on, chosen}]} — all of them or none. */
+export async function personAccessPUT(request: Request): Promise<Response> {
+  const who = await session(request, true); if (who instanceof Response) return who;
+  const input = await body(request); if (input === null) return invalid();
+  const membershipId = uid(input.membership_id), locationId = optionalId(input.location_id), version = input.version;
+  if (membershipId === undefined || locationId === undefined || typeof version !== "string" || version.length > 64 ||
+      !Array.isArray(input.changes) || input.changes.length < 1 || input.changes.length > accessAreas.length) return invalid();
+  const changes: PersonAccessChange[] = [];
+  for (const item of input.changes as unknown[]) {
+    if (!record(item) || !Array.isArray(item.chosen)) return invalid();
+    const area = accessAreas.find((value) => value === item.area), picked = item.chosen as unknown[];
+    const chosen = accessChoices.filter((value) => picked.includes(value));
+    if (area === undefined || typeof item.on !== "boolean" || chosen.length !== picked.length) return invalid();
+    changes.push({ area, on: item.on, chosen });
+  }
+  return run(() => setPersonAccess(policyPool(), { ...who, membershipId, locationId, version, changes }));
 }
 
 /** GET /api/v1/locations/{id}/setup-changes — who changed each setup box last (owners, partners, the store's managers). */

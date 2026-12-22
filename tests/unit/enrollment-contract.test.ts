@@ -139,11 +139,12 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(exampleCount).toBeGreaterThanOrEqual(13);
   });
 
-  it("keeps canonical and generated OpenAPI byte-identical", () => {
+  // It replays every contract change since the start, so it needs more than the default 5 seconds.
+  it("keeps canonical and generated OpenAPI byte-identical", { timeout: 30_000 }, () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("1101c46476029a482fb2438d199140c42123b8b01921034ebe5f6c550106ddb9");
+      .toBe("a9a4d84c29ea4b5c2749da1f145b41495daa484648a7679f111b1328415ba64b");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -334,6 +335,27 @@ describe("controlled enrollment OpenAPI contract", () => {
         if(kept.length===1&&(object.enum as unknown[]).length>1){Reflect.deleteProperty(object,'enum');object.const=kept[0];}else object.enum=kept;
       }
       return object;
+    }
+    // People & access (22 Dec 2026, migration 281) adds one read and one save on top of everything below. Nothing else changed.
+    const accessDeltaBytes=readFileSync('docs/m0/contracts/person-access-contract-delta.json');
+    expect(createHash('sha256').update(accessDeltaBytes).digest('hex')).toBe('df6b655b95ca4a30781bc1511bdf540019ef2d69614c188882de59bacb0e9c14');
+    const accessDelta=JSON.parse(accessDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;changed_operations:object;new_schemas:Record<string,string>;changed_schemas:object};
+    const accessParentBytes=execFileSync('git',['show',accessDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(accessParentBytes).digest('hex')).toBe('1101c46476029a482fb2438d199140c42123b8b01921034ebe5f6c550106ddb9');
+    expect(accessDelta.parent_file_sha256).toBe('1101c46476029a482fb2438d199140c42123b8b01921034ebe5f6c550106ddb9');
+    const accessParent=JSON.parse(accessParentBytes.toString('utf8')) as CommercialDocument;
+    function restorePersonAccessBaseline(current:CommercialDocument):void{
+      expect(Object.keys(accessDelta.new_operations)).toEqual(["get /person-access","put /person-access"]);
+      expect(accessParent.paths['/person-access']).toBeUndefined();
+      for(const[key,hash]of Object.entries(accessDelta.new_operations))expect(operationHash(current.paths['/person-access']?.[key.slice(0,3)]),key).toBe(hash);
+      expect(Object.keys(current.paths['/person-access']??{}).sort()).toEqual(['get','put']);Reflect.deleteProperty(current.paths,'/person-access');
+      expect(accessDelta.changed_operations).toEqual({});expect(accessDelta.changed_schemas).toEqual({});
+      expect(Object.keys(accessDelta.new_schemas).sort()).toEqual(["CodePersonAccess","CodePersonAccessArea"]);
+      for(const[name,hash]of Object.entries(accessDelta.new_schemas)){
+        expect(accessParent.components.schemas[name],name).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(current).toEqual(accessParent);
     }
     function restorePasskeyStepUpBaseline(current:CommercialDocument):void{
       expect(Object.keys(passkeyDelta.changed_operations)).toHaveLength(10);
@@ -584,6 +606,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restorePersonAccessBaseline(current);
       restorePasskeyStepUpBaseline(current);
       restorePhotoDownloadBaseline(current);
       restorePncNotUsedBaseline(current);

@@ -2,6 +2,8 @@ import { databaseErrorCode, databaseErrorConstraint, isPasskeyStepUp, PASSKEY_ST
 import { consumeEnrollmentRateLimit, type EnrollmentOperation } from "./business-rate-limit";
 import { enrollmentNetworkKey } from "./auth-environment";
 
+/** Migration 281: a partner with limits cannot add the roles that would have more than they do. */
+export const LIMITED_PARTNER_MESSAGE = "Your access is limited, so you can't add partners or managers. Ask the owner.";
 export const enrollmentHeaders = { "Cache-Control": "private, no-store", Pragma: "no-cache" } as const;
 
 export function enrollmentRateLimit(request: Request, operation: EnrollmentOperation, current?: {
@@ -24,6 +26,7 @@ export function enrollmentMutationError(error: unknown): Response {
   if (isPasskeyStepUp(error)) return Response.json({ error: "passkey_required", code: "PASSKEY_REQUIRED", message: PASSKEY_STEP_UP_MESSAGE }, { status: 403, headers: enrollmentHeaders });
   const code = databaseErrorCode(error);
   const constraint = databaseErrorConstraint(error);
+  if (constraint === "limited_partner") return Response.json({ error: "forbidden", message: LIMITED_PARTNER_MESSAGE }, { status: 403, headers: enrollmentHeaders });
   if (code === "BM422") return Response.json({ error: "invalid_request" }, { status: 400, headers: enrollmentHeaders });
   if (code === "BM409") return Response.json({
     error: constraint === "user_enrollment_idempotency_conflict" ? "idempotency_conflict"

@@ -104,7 +104,7 @@ test("owner delegates bounded setup and manager completes an overnight recurring
 
     await ownerPage.setViewportSize({ width: 1366, height: 820 });
     await ownerPage.goto(`/administration?location=${locationId}&view=people`);
-    await expect(ownerPage.getByRole('row').filter({ hasText: 'ux-location-b-only' })).toHaveCount(1);
+    await expect(ownerPage.locator('.people__row').filter({ hasText: 'ux-location-b-only' })).toHaveCount(1);
     let ownerPanel = await openOwnerPerson(ownerPage, locationId, 'ux-owner-employee');
     await expect(ownerPanel.getByRole('combobox', { name: 'Assignment state', exact: true })).toHaveValue('inactive');
     expect((await inspector.query('SELECT version FROM bm.employee_location_assignments WHERE id=$1', [ownerEmployeeAssignment])).rows).toEqual([{ version: 2 }]);
@@ -304,7 +304,7 @@ test("owner delegates bounded setup and manager completes an overnight recurring
 
     ownerPanel = await openOwnerPerson(ownerPage, locationId, 'ux-bounded-manager');
     for (const label of ['Operations', 'Scheduling']) {
-      const group = ownerPanel.locator('details').filter({ has: ownerPage.locator('summary').filter({ hasText: new RegExp(`^${label}$`, 'u') }) });
+      const group = ownerPanel.locator('details:not(.access-advanced)').filter({ has: ownerPage.locator('summary').filter({ hasText: new RegExp(`^${label}$`, 'u') }) });
       await group.locator('summary').click();
       const grant = label === 'Scheduling' ? group.locator('.owner-grant').filter({ hasText: 'Approve' }) : group.locator('.owner-grant');
       await grant.getByRole('button', { name: 'Review revocation' }).click();

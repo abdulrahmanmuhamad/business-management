@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { createScheduleVersion, publishScheduleVersion } from '../../packages/database/dist/index.js';
 import { actorContext, createHttpTenant, createTenantActor, runtimePool } from './bm013-http-helpers';
+import { openRoleAndStores } from './owner-access-helpers';
 
 // Owner, 17 Nov 2026: an employee made Manager on the Team page saw "failed to fetch" everywhere. Now they keep their
 // store, every page loads, and on a shift they clock in and out from the top of the home page like an employee.
@@ -12,8 +13,8 @@ test('An employee promoted to Manager keeps the store, sees every page and clock
   const owner = await actorContext(browser, target.owner), op = await owner.newPage();
   try {
     await op.goto(`/administration?location=${location}&view=people`);
-    await op.getByRole('row').filter({ hasText: 'Promoted' }).getByRole('button', { name: 'Manage access' }).click();
-    const panel = op.getByRole('dialog', { name: 'Manage access' });
+    await openRoleAndStores(op, 'Promoted');
+    const panel = op.getByRole('dialog', { name: 'Role & stores' });
     await panel.getByLabel('Business role').selectOption('manager');
     await panel.getByRole('button', { name: 'Review membership change' }).click();
     await panel.getByRole('button', { name: 'Save reviewed change' }).click();

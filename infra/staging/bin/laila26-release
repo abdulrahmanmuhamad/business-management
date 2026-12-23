@@ -56,11 +56,16 @@ case "$cmd" in
     sha="${1:-}"; sha_ok "$sha"; set_name="${2:-}"
     [[ "$set_name" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid backup set name"
     in_release "$sha" bash -c 'bash infra/staging/bin/backup-verify.sh "$1" && bash infra/staging/bin/restore-verify.sh "$1"' _ "$set_name" ;;
+  # Hourly off-site backup (23 Dec 2026): "current" is the release that is running now. Started by its systemd timer.
+  offsite-backup)
+    sha="${1:-}"
+    if test "$sha" = current; then sha="$(sed -n 's/^BM_RELEASE_SHA=//p' /opt/laila26/releases/current.env)"; fi
+    sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/offsite-backup.sh ;;
   # Old images and build cache are cleared before every build, so the disk does not fill up (prune.sh keeps rollback).
   build)        sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash -c 'bash infra/staging/bin/prune.sh && bash infra/staging/bin/build.sh' ;;
   prune)        sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/prune.sh ;;
   preflight)    sha="${1:-}"; sha_ok "$sha"; in_release "$sha" env BM_STAGING_SECRETS_FILE="$SECRETS" bash infra/staging/bin/preflight.sh ;;
   deploy)       sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/deploy.sh ;;
   health)       sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash -c 'bash infra/staging/bin/health-check.sh && bash infra/staging/bin/smoke-test.sh && bash infra/staging/bin/status.sh' ;;
-  *) die "usage: laila26-release {receive|status|recovery-status|backup|verify-backup|prune|build|preflight|deploy|health} <sha> [backup-set]" ;;
+  *) die "usage: laila26-release {receive|status|recovery-status|backup|verify-backup|offsite-backup|prune|build|preflight|deploy|health} <sha> [backup-set]" ;;
 esac

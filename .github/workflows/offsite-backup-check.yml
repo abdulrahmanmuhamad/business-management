@@ -1,0 +1,45 @@
+name: Off-site backup check
+
+# Runs every hour on GitHub, not on the server, so it also notices when the server itself is down (owner, 23 Dec 2026).
+# It lists the names of the encrypted backups with a key that can do nothing else. If the newest complete backup is
+# more than 3 hours old the run fails, and GitHub emails the failure to the person who last changed this schedule.
+# Until the secrets exist it does nothing.
+on:
+  schedule:
+    - cron: "37 * * * *"
+  workflow_dispatch:
+    inputs:
+      max_age_minutes:
+        description: Fail when the newest backup is older than this (use 0 to test the alert)
+        default: "180"
+permissions:
+  contents: read
+concurrency:
+  group: offsite-backup-check
+jobs:
+  check:
+    name: Newest off-site backup is recent
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      BM_OFFSITE_ENDPOINT: ${{ secrets.OFFSITE_ENDPOINT }}
+      BM_OFFSITE_REGION: ${{ secrets.OFFSITE_REGION }}
+      BM_OFFSITE_BUCKET: ${{ secrets.OFFSITE_BUCKET }}
+      BM_OFFSITE_KEY_ID: ${{ secrets.OFFSITE_MONITOR_KEY_ID }}
+      BM_OFFSITE_KEY: ${{ secrets.OFFSITE_MONITOR_KEY }}
+      BM_OFFSITE_MAX_AGE_MINUTES: ${{ inputs.max_age_minutes || '180' }}
+    steps:
+      - name: Get the check script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Install Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.21.0'
+          package-manager-cache: false
+      - name: Check the newest backup
+        run: |
+          if test -z "$BM_OFFSITE_KEY_ID"; then echo "::notice::Off-site backup is not set up yet."; exit 0; fi
+          node infra/staging/ops/run-offsite-backup.mjs check

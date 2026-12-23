@@ -1,0 +1,16 @@
+[Unit]
+Description=Business Management hourly encrypted off-site backup
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/local/sbin/laila26-release offsite-backup current
+# The first run uploads every stored photo; later runs take about a minute.
+TimeoutStartSec=3h
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=true

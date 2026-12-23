@@ -58,7 +58,7 @@ const xmlText = text => {
  * version deletion, overwrite pointer or DELETE method. Versioning must already
  * be enabled by the owner; provider permission verification remains a live gate.
  */
-export function createVersionedS3BackupClient({ endpoint, region, bucket, prefix, accessKeyId, secretAccessKey, fetcher = fetch, now = Date.now, signal }) {
+export function createVersionedS3BackupClient({ endpoint, region, bucket, prefix, accessKeyId, secretAccessKey, fetcher = fetch, now = Date.now, signal, requestTimeoutMs = 30_000 }) {
   const base = new URL(endpoint);
   if (base.protocol !== "https:" || base.username || base.password || base.pathname !== "/" || base.search || base.hash ||
       !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/u.test(bucket) || /\.\.|^\d+\.\d+\.\d+\.\d+$/u.test(bucket) ||
@@ -69,7 +69,7 @@ export function createVersionedS3BackupClient({ endpoint, region, bucket, prefix
     const target = new URL(base); target.pathname = "/" + bucket + (key === null ? "" : "/" + key);
     for (const [name, value] of Object.entries(query)) target.searchParams.set(name, value);
     const signed = signS3BackupRequest({ method, url: target, region, accessKeyId, secretAccessKey, payloadSha256: sha256, headers: extra, now: now() });
-    const combined = signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
+    const combined = signal ? AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]) : AbortSignal.timeout(requestTimeoutMs);
     let response;
     try { response = await fetcher(signed.url, { method, headers: signed.headers, body, ...(body && !Buffer.isBuffer(body) ? { duplex: "half" } : {}), redirect: "error", signal: combined }); }
     catch { throw new Error("S3_BACKUP_REQUEST_FAILED"); }
@@ -84,7 +84,9 @@ export function createVersionedS3BackupClient({ endpoint, region, bucket, prefix
     },
     async putObject(key, { body, bytes, sha256 }) {
       if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > 268_435_456 || !/^[a-f0-9]{64}$/u.test(sha256)) throw new Error("INVALID_S3_BACKUP_ARTIFACT");
-      const response = await request("PUT", key, {}, body, sha256, { "content-length": String(bytes), "content-type": "application/octet-stream", "x-amz-acl": "private" });
+      const response = await request("PUT", key, {}, body, sha256, { "content-length": String(bytes), "content-type": "application/octet-stream", "x-amz-acl": "private",
+        // Locked (Object Lock) buckets ask for an MD5 as well as the signed SHA-256.
+        ...(Buffer.isBuffer(body) ? { "content-md5": createHash("md5").update(body).digest("base64") } : {}) });
       const versionId = version(response); await response.body?.cancel(); return { key, versionId, bytes, sha256 };
     },
     async getObject(key, versionId) {
@@ -96,6 +98,32 @@ export function createVersionedS3BackupClient({ endpoint, region, bucket, prefix
     async currentVersion(key) {
       const response = await request("HEAD", key);
       const versionId = version(response); await response.body?.cancel(); return versionId;
+    },
+    /** Every key below one folder of this backup, in name order. */
+    async listKeys(folder, { maximum = 100_000 } = {}) {
+      const scope = prefix + "/" + folder;
+      if (!keyAllowed(scope) || !scope.endsWith("/")) throw new Error("S3_BACKUP_KEY_OUTSIDE_SCOPE");
+      const keys = []; let token;
+      do {
+        const response = await request("GET", null, { "list-type": "2", prefix: scope, "max-keys": "1000", ...(token ? { "continuation-token": token } : {}) });
+        const text = (await readS3Body(response, 4_194_304)).toString("utf8"); xmlText(text);
+        const page = [...text.matchAll(/<Contents>([\s\S]*?)<\/Contents>/gu)].map(match => xmlText(match[1].match(/<Key>([^<]*)<\/Key>/u)?.[1] ?? ""));
+        if (page.some(key => !keyAllowed(key) || !key.startsWith(scope))) throw new Error("INVALID_S3_LIST_RESPONSE");
+        keys.push(...page); if (keys.length > maximum) throw new Error("S3_LIST_LIMIT");
+        const next = text.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/u)?.[1];
+        if (/<IsTruncated>\s*true\s*<\/IsTruncated>/u.test(text) && !next) throw new Error("S3_LIST_CONTINUATION_MISSING");
+        token = next ? xmlText(next) : undefined;
+      } while (token);
+      return keys;
+    },
+    /** All stored versions of one object, newest first. A recovery uses them when the newest version is not the right one. */
+    async listVersions(key) {
+      if (!keyAllowed(key)) throw new Error("S3_BACKUP_KEY_OUTSIDE_SCOPE");
+      const response = await request("GET", null, { versions: "", prefix: key, "max-keys": "1000" });
+      const text = (await readS3Body(response, 4_194_304)).toString("utf8"); xmlText(text);
+      return [...text.matchAll(/<Version>([\s\S]*?)<\/Version>/gu)]
+        .filter(match => xmlText(match[1].match(/<Key>([^<]*)<\/Key>/u)?.[1] ?? "") === key)
+        .map(match => xmlText(match[1].match(/<VersionId>([^<]*)<\/VersionId>/u)?.[1] ?? "")).filter(id => id !== "" && id !== "null");
     },
     async listCompletePage({ continuationToken, maximum = 100 } = {}) {
       if (!Number.isSafeInteger(maximum) || maximum < 1 || maximum > 1000 || continuationToken !== undefined && (typeof continuationToken !== "string" || continuationToken.length > 4096)) throw new Error("INVALID_S3_LIST_PAGE");

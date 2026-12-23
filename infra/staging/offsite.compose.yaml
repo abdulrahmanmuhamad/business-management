@@ -1,0 +1,47 @@
+# Hourly off-site backup, capture step. Used only by bin/offsite-backup.sh; never part of a normal deploy.
+services:
+  offsite-capture:
+    image: ${BM_OPS_IMAGE:?set BM_OPS_IMAGE}
+    entrypoint: ["node"]
+    command: ["/opt/bm/infra/staging/ops/run-offsite-capture.mjs"]
+    environment:
+      POSTGRES_ADMIN_DATABASE_URL: ${POSTGRES_ADMIN_DATABASE_URL:?set POSTGRES_ADMIN_DATABASE_URL}
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:?set BACKUP_AGE_RECIPIENT}
+      BM_RELEASE_SHA: ${BM_RELEASE_SHA:?set BM_RELEASE_SHA}
+    read_only: true
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    # The data network has no way out to the internet: this step can read the records but cannot send them anywhere.
+    networks: ["data"]
+    cpus: 1
+    mem_limit: 1g
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    volumes:
+      - type: bind
+        source: ${BM_EVIDENCE_HOST_PATH:?set BM_EVIDENCE_HOST_PATH}
+        target: /evidence
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${BM_OFFSITE_SPOOL:?set BM_OFFSITE_SPOOL}
+        target: /spool
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${BM_OFFSITE_RUN:?set BM_OFFSITE_RUN}/configuration
+        target: /recovery-config
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${BM_OFFSITE_RUN:?set BM_OFFSITE_RUN}/runtime
+        target: /runtime
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${BM_OFFSITE_SIGNING_KEY:?set BM_OFFSITE_SIGNING_KEY}
+        target: /run/secrets/offsite-signing-key
+        read_only: true
+        bind: { create_host_path: false }
+    restart: "no"
+    logging: { driver: "json-file", options: { max-size: "10m", max-file: "5" } }

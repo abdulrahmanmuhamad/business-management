@@ -17,7 +17,7 @@ echo "Recovery position report (read-only) at $(date -u +%Y-%m-%dT%H:%M:%SZ) on 
 echo "Targets: RPO <= 15 min, full-service RTO <= 4 h (D-11)"
 echo
 echo "== Schedules"
-for unit in laila26-staging-backup.timer laila26-staging-alert.timer; do
+for unit in laila26-offsite-backup.timer laila26-staging-backup.timer laila26-staging-alert.timer; do
   if systemctl cat "$unit" >/dev/null 2>&1; then
     echo "$unit: installed, enabled=$(systemctl is-enabled "$unit" 2>/dev/null || echo unknown), active=$(systemctl is-active "$unit" 2>/dev/null || echo unknown)"
     systemctl show "$unit" -p LastTriggerUSec -p NextElapseUSecRealtime 2>/dev/null | sed 's/^/  /'
@@ -25,6 +25,15 @@ for unit in laila26-staging-backup.timer laila26-staging-alert.timer; do
     echo "$unit: NOT installed (no scheduled run exists)"
   fi
 done
+echo
+echo "== Hourly off-site backup"
+offsite_status="${BM_OFFSITE_STATE:-/opt/laila26/offsite/state}/status.json"
+if [ -r "$offsite_status" ]; then
+  # Written only after every file and the set itself were uploaded, read back and compared.
+  node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(`newest complete: ${s.id}  age=${Math.floor((Date.now()-Date.parse(s.boundary))/60000)}min  files=${s.fileCount}  kept as ${s.tier}`)' "$offsite_status" || echo "status file could not be read"
+else
+  echo "no complete off-site backup recorded on this host"
+fi
 echo
 echo "== Coordinated backup sets in $root (newest 10)"
 if [ -d "$root" ]; then

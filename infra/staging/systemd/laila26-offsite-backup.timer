@@ -1,0 +1,11 @@
+[Unit]
+Description=Business Management off-site backup every hour
+
+[Timer]
+OnCalendar=*-*-* *:07:00
+RandomizedDelaySec=60
+Persistent=true
+Unit=laila26-offsite-backup.service
+
+[Install]
+WantedBy=timers.target

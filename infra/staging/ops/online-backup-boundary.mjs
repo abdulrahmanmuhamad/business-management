@@ -12,7 +12,7 @@ const beneath = (root, path) => { const child = relative(root, path); return chi
  * publication before advancing freshness. Application files must remain immutable;
  * file GC and control-plane/config changes must be excluded by the approved operator policy.
  */
-export async function captureOnlineBoundary({ client, dumpSnapshot, copyObject, maximumReferences = 100_000, signal }) {
+export async function captureOnlineBoundary({ client, dumpSnapshot, copyObject, maximumReferences = 100_000, includeCustomerExports = true, signal }) {
   if (!Number.isSafeInteger(maximumReferences) || maximumReferences < 1 || maximumReferences > 100_000) throw new Error("REFERENCE_LIMIT_INVALID");
   const checkDeadline = () => { if (signal?.aborted) throw new Error("CAPTURE_DEADLINE_EXCEEDED"); };
   let started = false;
@@ -28,7 +28,8 @@ export async function captureOnlineBoundary({ client, dumpSnapshot, copyObject, 
     // Documents (migration 148) share the private store but have independent
     // authoritative object rows. Omitting them yields an incomplete recovery set.
     const documentsPresent = (await client.query("SELECT to_regclass('bm.document_objects') IS NOT NULL AS present")).rows[0]?.present === true;
-    const exportsPresent = (await client.query("SELECT to_regclass('bm.customer_export_requests') IS NOT NULL AS present")).rows[0]?.present === true;
+    // The hourly off-site copy leaves customer exports out: they are rebuilt from the same records and photos.
+    const exportsPresent = includeCustomerExports && (await client.query("SELECT to_regclass('bm.customer_export_requests') IS NOT NULL AS present")).rows[0]?.present === true;
     const result = await client.query(`SELECT provider,key,bytes,sha256,kind,version FROM (
       SELECT storage_provider AS provider, storage_key AS key, byte_size::text AS bytes, checksum_sha256 AS sha256,
         'evidence_original' AS kind,object_version::text AS version

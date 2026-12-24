@@ -42,3 +42,26 @@ export const readPersonAccess = (pool: DatabasePool, input: Person): Promise<Per
 export const setPersonAccess = (pool: DatabasePool, input: Person & { readonly version: string; readonly changes: readonly PersonAccessChange[] }): Promise<PersonAccess> =>
   call(pool, "SELECT bm.person_access_set($1,$2,$3,$4::jsonb,$5) AS result",
     [input.sessionId, input.membershipId, input.locationId, JSON.stringify(input.changes), input.version]);
+
+/** Which stores a partner has (owner, 24 Dec 2026, migration 283). Only the owner reads or changes this. */
+export interface PartnerStores {
+  readonly membership_id: string;
+  readonly role: "primary_owner" | "partner" | "manager" | "employee";
+  readonly all_stores: boolean;
+  readonly location_ids: readonly string[];
+  readonly version: string;
+}
+async function partnerStores(pool: DatabasePool, sql: string, values: readonly unknown[]): Promise<PartnerStores> {
+  return withApplicationTransaction(pool, async (client) => {
+    const row = (await client.query<{ result: PartnerStores | null }>(sql, [...values])).rows[0]?.result;
+    if (row === undefined || row === null) throw new Error("Stores unavailable.");
+    return row;
+  });
+}
+export const readPartnerStores = (pool: DatabasePool, input: { readonly sessionId: string; readonly membershipId: string }): Promise<PartnerStores> =>
+  partnerStores(pool, "SELECT bm.partner_stores_read($1,$2) AS result", [input.sessionId, input.membershipId]);
+/** Makes the person a partner: for every store, or only for the ones listed. */
+export const setPartnerStores = (pool: DatabasePool, input: { readonly sessionId: string; readonly membershipId: string; readonly allStores: boolean;
+  readonly locationIds: readonly string[]; readonly version: string }): Promise<PartnerStores> =>
+  partnerStores(pool, "SELECT bm.partner_stores_set($1,$2,$3,$4::uuid[],$5) AS result",
+    [input.sessionId, input.membershipId, input.allStores, [...input.locationIds], input.version]);

@@ -8,6 +8,8 @@ export interface CashSide { readonly location_id: string | null; readonly locati
 /** "Owner" or "Station A · 1's and 5's" for one end. */
 export const sideName = (side: CashSide | null): string => side === null ? "" : side.type === "owner" ? "Owner" : `${side.location ?? ""} · ${side.type_name}`;
 export interface CashMovement {
+  /** One side is a store this partner does not have (migration 283); only the owner can undo it. */
+  readonly other_store?: true;
   readonly id: string; readonly kind: "pickup" | "convert" | "transfer"; readonly side: "out" | "in"; readonly cents: number;
   readonly at: string; readonly on: string; readonly saved_at: string; readonly by: string; readonly auto: boolean; readonly full: boolean;
   readonly note: string | null; readonly photo: string | null; readonly pnc_date: string | null; readonly before: number | null; readonly after: number | null;

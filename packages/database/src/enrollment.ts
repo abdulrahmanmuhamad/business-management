@@ -39,6 +39,8 @@ export interface EnrollmentInvitationItem {
   readonly invited_by?: string | null;
   readonly invited_by_role?: string | null;
   readonly location?: string | null;
+  /** A partner invitation for only the stores named in `location` (migration 283). */
+  readonly some_stores?: boolean;
 }
 
 export async function createEnrollmentInvitation(pool: DatabasePool, input: {
@@ -47,10 +49,18 @@ export async function createEnrollmentInvitation(pool: DatabasePool, input: {
   readonly role: EnrollmentRole;
   readonly expiresInHours: number;
   readonly idempotencyKey: string;
+  /** For a partner: only these stores (migration 283). Left out: every store. */
+  readonly locationIds?: readonly string[];
 }): Promise<{ readonly id: string; readonly version: number; readonly expires_at: string; readonly secret: string }> {
-  const secret = commandEnrollmentSecret(input);
+  const { locationIds, ...plain } = input;
+  if (locationIds !== undefined && input.role !== "partner") throw new TypeError("Only a partner invitation lists stores.");
+  const stores = locationIds === undefined ? undefined : [...new Set(locationIds)].sort();
+  const secret = commandEnrollmentSecret(stores === undefined ? plain : { ...plain, role: `partner@${stores.join(",")}` });
   const result = await withApplicationTransaction(pool, async (client) => {
-    const query = await client.query<{ value: { id: string; version: number; expires_at: string } }>(
+    const query = stores !== undefined ? await client.query<{ value: { id: string; version: number; expires_at: string } }>(
+      "SELECT bm.create_store_partner_invitation($1::uuid,$2::text,$3::integer,$4::text,$5::text,$6::uuid[]) AS value",
+      [input.sessionId, input.email, input.expiresInHours, hashEnrollmentSecret(secret), input.idempotencyKey, stores]
+    ) : await client.query<{ value: { id: string; version: number; expires_at: string } }>(
       "SELECT bm.create_user_enrollment_invitation($1::uuid,$2::text,$3::text,$4::integer,$5::text,$6::text) AS value",
       [input.sessionId, input.email, input.role, input.expiresInHours, hashEnrollmentSecret(secret), input.idempotencyKey]
     );

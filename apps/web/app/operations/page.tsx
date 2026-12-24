@@ -76,7 +76,7 @@ async function OperationsForLocation({ query, current, locationId, locationName 
   const reportDuties = employee && current.policy.supportGrantId === undefined ? await employeeReportDuties(current.session.session.id, [locationId]) : undefined;
   return <DailyWorkspace key={locationId} notice={shift?.shift_only === true && shift.current_shift !== null ? <ShiftWindowNotice status={shift} timezone={timezone} /> : undefined} initialPncDay={query.day ?? ""} initialDate={dailyDate(query.date, defaultDate)} initialModule={dailyModule(query.module)}
     restaurant={about?.location_type === "restaurant"} reportDuties={reportDuties}
-    actorId={current.session.user.id} fuelLateCorrection={current.policy.membership?.role === "primary_owner" || current.policy.membership?.role === "partner" || current.policy.support?.mode === "FULL"}
+    actorId={current.session.user.id} fuelLateCorrection={current.policy.membership?.storePartner === true || current.policy.membership?.role === "primary_owner" || current.policy.membership?.role === "partner" || current.policy.support?.mode === "FULL"}
     canApprove={baseAllows("approve")} fuelCreate={canCreate && (!employee || live?.allowed === true && live.authority === "published_assignment")}
     fuelShift={live?.authority === "published_assignment" ? live.authorityId : null} ebtAvailable={!("error" in ebt)}
     operations={{ lotteryAvailable: lottery !== null, lotteryEnabled: lottery?.enabled ?? false,

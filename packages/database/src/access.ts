@@ -25,6 +25,11 @@ export interface TenantMembershipSummary {
   readonly membershipId: string;
   readonly role: TenantRole;
   readonly protectedPrimary: boolean;
+  /**
+   * A partner who has only some of the stores (owner, 24 Dec 2026, migration 283). `role` stays "manager", so every
+   * rule keeps him inside his own stores; at those stores he does what a partner does.
+   */
+  readonly storePartner?: true;
 }
 
 export interface LocationAssignmentSummary {
@@ -69,9 +74,9 @@ export async function listAccessibleMemberships(
 ): Promise<readonly TenantMembershipSummary[]> {
   return withPolicyTransaction(pool, { actorId: userId }, async (client) => {
     const result = await client.query<{
-      tenant_id: string; id: string; role: TenantRole; protected_primary: boolean;
+      tenant_id: string; id: string; role: TenantRole; protected_primary: boolean; store_partner?: boolean;
     }>(
-      `SELECT tenant_id, id, role, protected_primary FROM bm.tenant_memberships
+      `SELECT tenant_id, id, role, protected_primary, (to_jsonb(tenant_memberships)->>'store_partner')::boolean AS store_partner FROM bm.tenant_memberships
        WHERE user_id = $1 AND status = 'active' ORDER BY created_at, id`,
       [userId]
     );
@@ -104,7 +109,7 @@ export async function resolvePolicyContext(
     const tenantId = options.selectedTenantId;
     return withPolicyTransaction(pool, { actorId: userId, tenantId }, async (client) => {
       const current = await client.query<{ tenant_id: string; id: string; role: TenantRole; protected_primary: boolean }>(
-        `SELECT tenant_id, id, role, protected_primary FROM bm.tenant_memberships
+        `SELECT tenant_id, id, role, protected_primary, (to_jsonb(tenant_memberships)->>'store_partner')::boolean AS store_partner FROM bm.tenant_memberships
          WHERE tenant_id = $1 AND user_id = $2 AND status = 'active' FOR SHARE`,
         [tenantId, userId]
       );
@@ -122,9 +127,9 @@ export async function resolvePolicyContext(
 
   return withPolicyTransaction(pool, { actorId: userId, tenantId: selected.tenantId }, async (client) => {
     const current = await client.query<{
-      tenant_id: string; id: string; role: TenantRole; protected_primary: boolean;
+      tenant_id: string; id: string; role: TenantRole; protected_primary: boolean; store_partner?: boolean;
     }>(
-      `SELECT tenant_id, id, role, protected_primary FROM bm.tenant_memberships
+      `SELECT tenant_id, id, role, protected_primary, (to_jsonb(tenant_memberships)->>'store_partner')::boolean AS store_partner FROM bm.tenant_memberships
        WHERE id = $1 AND user_id = $2 AND status = 'active' FOR SHARE`,
       [selected.membershipId, userId]
     );
@@ -164,11 +169,11 @@ async function membershipContext(
 }
 
 function mapMembership(row: {
-  tenant_id: string; id: string; role: TenantRole; protected_primary: boolean;
+  tenant_id: string; id: string; role: TenantRole; protected_primary: boolean; store_partner?: boolean;
 }): TenantMembershipSummary {
   return {
     tenantId: row.tenant_id, membershipId: row.id, role: row.role,
-    protectedPrimary: row.protected_primary
+    protectedPrimary: row.protected_primary, ...(row.store_partner === true ? { storePartner: true as const } : {})
   };
 }
 
@@ -350,9 +355,9 @@ async function lockAndLoadActor(
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended(bm.current_tenant_id()::text, 0))");
   }
   const current = await client.query<{
-    tenant_id: string; id: string; role: TenantRole; protected_primary: boolean;
+    tenant_id: string; id: string; role: TenantRole; protected_primary: boolean; store_partner?: boolean;
   }>(
-    `SELECT tenant_id, id, role, protected_primary FROM bm.tenant_memberships
+    `SELECT tenant_id, id, role, protected_primary, (to_jsonb(tenant_memberships)->>'store_partner')::boolean AS store_partner FROM bm.tenant_memberships
      WHERE tenant_id = bm.current_tenant_id() AND user_id = $1 AND status = 'active' FOR SHARE`,
     [userId]
   );
@@ -496,7 +501,8 @@ export async function assignLocation(pool: DatabasePool, input: AssignLocationIn
       mutation: true, protectedOwnerMutation: actor.membership.membershipId === input.membershipId
     });
     if (actor.membership.membershipId === input.membershipId) throw new Error("Managers cannot assign themselves.");
-    if (actor.membership.role === "manager" && input.role !== "employee") {
+    const partner = actor.membership.storePartner === true;
+    if (actor.membership.role === "manager" && input.role !== "employee" && !partner) {
       throw new Error("Manager delegation cannot create another manager.");
     }
     if (actor.membership.role === "manager" && !hasManagerSetupAuthority(actor.grants, input.locationId)) {
@@ -517,7 +523,7 @@ export async function assignLocation(pool: DatabasePool, input: AssignLocationIn
       if (input.role === "manager" && subjectRow.role !== "manager") {
         throw new Error("Only manager memberships can receive manager assignments.");
       }
-      if (actor.membership.role === "manager" && subjectRow.role !== "employee") {
+      if (actor.membership.role === "manager" && subjectRow.role !== "employee" && !(partner && subjectRow.role === "manager" && input.role === "manager")) {
         throw new Error("Managers can assign only employee memberships.");
       }
       const assignmentId = randomUUID();
@@ -581,8 +587,8 @@ export async function changeMembership(
       tenantId: input.tenantId, actorId: input.actorUserId, operation: "membership.change",
       idempotencyKey: input.idempotencyKey, payload: input
     }, async () => {
-      const current = await client.query<{ version: number; role: TenantRole; status: string; protected_primary: boolean }>(
-        "SELECT version, role, status, protected_primary FROM bm.tenant_memberships WHERE id = $1 FOR UPDATE",
+      const current = await client.query<{ version: number; role: TenantRole; status: string; protected_primary: boolean; store_partner: boolean | null }>(
+        "SELECT version, role, status, protected_primary, (to_jsonb(tenant_memberships)->>'store_partner')::boolean AS store_partner FROM bm.tenant_memberships WHERE id = $1 FOR UPDATE",
         [input.membershipId]
       );
       const row = current.rows[0];
@@ -591,22 +597,28 @@ export async function changeMembership(
       if (row.version !== input.expectedVersion) {
         throw new OptimisticConflictError(input.expectedVersion, row.version);
       }
+      // A partner with only some stores is kept as a manager of those stores (migration 283). Suspending him and
+      // bringing him back never makes him a partner for every store: he comes back with no stores until the owner
+      // chooses them again. Any other role ends that.
+      const storePartner = row.store_partner === true;
+      if (storePartner && input.role !== "partner") await client.query("SELECT bm.store_partner_end($1)", [input.membershipId]);
+      const nextRole = storePartner && input.role === "partner" ? "manager" : input.role;
       const result = await client.query<{ version: number }>(
         `UPDATE bm.tenant_memberships SET role = $2, status = $3,
            revoked_at = CASE WHEN $3 = 'revoked' THEN transaction_timestamp() ELSE NULL END,
            version = version + 1, updated_at = transaction_timestamp()
          WHERE id = $1 RETURNING version`,
-        [input.membershipId, input.role, input.status]
+        [input.membershipId, nextRole, input.status]
       );
       const version = result.rows[0]?.version;
       if (version === undefined) throw new Error("Membership mutation did not persist.");
       // Employee <-> Manager while staying active: the database keeps the person at their locations with the
       // new role and the standard preset for it (migration 153), so nothing is deactivated here.
-      const carriedOver = row.status === "active" && input.status === "active" && row.role !== input.role &&
-        (row.role === "employee" || row.role === "manager") && (input.role === "employee" || input.role === "manager");
+      const carriedOver = row.status === "active" && input.status === "active" && row.role !== nextRole &&
+        (row.role === "employee" || row.role === "manager") && (nextRole === "employee" || nextRole === "manager");
       // A suspended or revoked partner lost every grant, so coming back needs them again (migration 280).
-      const partnerReturns = input.role === "partner" && input.status === "active" && row.status !== "active";
-      if (!carriedOver && (row.role !== input.role || input.status !== "active" || partnerReturns)) {
+      const partnerReturns = nextRole === "partner" && input.status === "active" && row.status !== "active";
+      if (!carriedOver && (row.role !== nextRole || input.status !== "active" || partnerReturns)) {
         await client.query(
           `UPDATE bm.permission_grants AS grant_row
            SET revoked_at = transaction_timestamp(), version = grant_row.version + 1
@@ -620,7 +632,7 @@ export async function changeMembership(
            WHERE employee_membership_id = $1 AND status = 'active'`,
           [input.membershipId]
         );
-        if (input.status === "active" && input.role === "partner") {
+        if (input.status === "active" && nextRole === "partner") {
           await insertGrantRows(client, input.tenantId, input.membershipId, actor.membership.membershipId,
             partnerGrants(actor.grants), "owner_delegation");
         }

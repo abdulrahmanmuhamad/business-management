@@ -16,6 +16,8 @@ export interface CashMovement {
   readonly note: string | null; readonly photo: string | null; readonly pnc_date: string | null; readonly before: number | null; readonly after: number | null;
   readonly from: CashSide; readonly to: CashSide | null; readonly state: "active" | "undone";
   readonly undone_by: string | null; readonly undone_at: string | null; readonly undo_reason: string | null;
+  /** One side is a store this partner does not have (migration 283): it is named "Another store", and only the owner can undo it. */
+  readonly other_store?: true;
 }
 export interface CashBook {
   readonly balance: number; readonly last_pickup: CashMovement | null; readonly drop_count: number;

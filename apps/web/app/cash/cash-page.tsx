@@ -210,7 +210,7 @@ export function MovementSheet({ movement, tz, owner, busy, onClose, onUndo }: {
   return <Sheet label={transfer ? 'Transfer' : label} onClose={onClose}>
     <dl className="cr-details">{rows.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
     {movement.photo && <div className="cr-photo"><span className="cr-label">Photo</span><EntryPhotoGallery evidenceIds={[movement.photo]} canView /></div>}
-    {owner && movement.state === 'active' && !asking && <button type="button" className="dc-btn dc-btn--outline dc-btn--danger" onClick={() => setAsking(true)}>{transfer ? 'Cancel transfer' : 'Undo'}</button>}
+    {owner && movement.other_store !== true && movement.state === 'active' && !asking && <button type="button" className="dc-btn dc-btn--outline dc-btn--danger" onClick={() => setAsking(true)}>{transfer ? 'Cancel transfer' : 'Undo'}</button>}
     {asking && <KeptForm kind="cash.undo-reason" locationId="" record={movement.id} label={transfer ? 'Transfer cancellation' : 'Undo reason'} className="cr-form" onSubmit={(event) => { event.preventDefault(); if (reason.trim()) onUndo(reason.trim()); }}>
       <label className="cr-field" htmlFor={field}>Reason (required)</label>
       <input id={field} name="reason" className="dc-input" value={reason} maxLength={500} placeholder={transfer ? 'e.g. Wrong amount' : 'e.g. Counted twice'} onChange={(event) => setReason(event.target.value)} />

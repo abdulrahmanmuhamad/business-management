@@ -1,0 +1,31 @@
+{
+  "parent_blob": "2c274c479c325f3ff08df5cf1481b7affa4e8977:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "0a1ba24e540c5323923c8d61555a324b2e32e157e85aa8d1ef48d583ddb6a1f9",
+  "new_operations": {
+    "get /partner-stores": "318aed6052c7aa6f9690ddf2ff8fffa0fa09bbbe1e779bb6530df84abf3744fe",
+    "put /partner-stores": "989587dcb15c29249e8d9625f76c8d58fd8f8dbb4a0bea548abdbb9af3b88c3a"
+  },
+  "changed_operations": {
+    "post /enrollment-invitations": {
+      "before": "73da7288bc92d1e67c8d397c2a45781369b228b844e0de256dc4fb0ad6242ca7",
+      "after": "1da95bd234cab46dd70dd36a9d6589734b87ff56e88bb3b833f92b5062d7ec1a"
+    }
+  },
+  "new_schemas": {
+    "CodePartnerStores": "f3b121d250d8127e3597b796a92226d8adcb53954f2a5041ca0c3546275e3022"
+  },
+  "changed_schemas": {
+    "CodeCashMovement": {
+      "before": "c7db109776d81ce37425fd0a67056de0b91284d30b44f35982768ec2318f1a52",
+      "after": "7e43eec2124fa360c490836a869d733a26a45bede05e986d1c3b6cfb4a392e29"
+    },
+    "CodeTenantMembershipSummary": {
+      "before": "47a9358f2879f9101acdf457bdae81ebbbf31c52232cb9fa15ee4c75a9a243e6",
+      "after": "ca4c026cbb45fa939cdd5fbf8f31acc8814bb7c218867ee3e3be062275ab7526"
+    },
+    "UserEnrollmentInvitation": {
+      "before": "1d6133fa4c76d6de49fcc433bf09a6e9adf1c990bc387aba10c5a1cf6301748c",
+      "after": "c41073a9811f16191c28f7ba2d2a006a8e5edd46f7dc763db17c20845fccb4e7"
+    }
+  }
+}

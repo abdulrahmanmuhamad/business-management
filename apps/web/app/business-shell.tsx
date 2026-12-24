@@ -38,6 +38,8 @@ import { SupportBoundary, SupportDetails } from './support-boundary';
 export interface BusinessShellState {
   readonly current: NonNullable<Awaited<ReturnType<typeof authenticatedContext>>>;
   readonly role: ShellRole;
+  /** A partner with only some stores (migration 283). `role` is "manager"; every location he can pick is his. */
+  readonly storePartner: boolean;
   readonly roleLabel: string;
   readonly userName: string;
   readonly selection: LocationSelection;
@@ -75,7 +77,8 @@ export async function BusinessShell({ active, searchParams, children }: Business
   if (role === undefined) redirect("/pending");
 
   const userName = current.session.user.name || current.session.user.email;
-  const humanRole = roleLabel(role);
+  const storePartner = !supportActive && current.policy.membership?.storePartner === true;
+  const humanRole = storePartner ? "Partner" : roleLabel(role);
   const selectedLabel = selection.kind === "all"
     ? "All Managed Locations"
     : selection.kind === "location" ? selection.location.name : "No active location";
@@ -95,7 +98,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
         .then(value => ({ ok: true as const, cash: new Set(value.items.filter(item => item.cash).map(item => item.location_id)) }))
         .catch(() => ({ ok: false as const, cash: null }))
   ]);
-  const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy, selectedLocationIds, duties, capabilities?.cash ?? null);
+  const navigation = authorizedNavigation(shellNavigation(role, selection.value, storePartner), role, current.policy, selectedLocationIds, duties, capabilities?.cash ?? null);
   const capabilitiesUnavailable = capabilities !== null && !capabilities.ok;
   const owner = role === 'primary_owner' || role === 'partner';
   // Owners and managers: every destination in the sidebar, grouped; notifications live in the top bar.
@@ -165,14 +168,14 @@ export async function BusinessShell({ active, searchParams, children }: Business
           <ThemeToggle />
           {hasNotifications ? <NotificationBell {...(unread === undefined ? {} : { initial: unread })} /> : null}
           <AccountMenu userName={userName} initials={initials(userName)} role={humanRole}
-            businesses={businesses.map(business => ({ tenantId: business.tenant_id, name: business.name, role: roleLabel(business.role) }))}
+            businesses={businesses.map(business => ({ tenantId: business.tenant_id, name: business.name, role: business.tenant_id === current.policy.tenantId ? humanRole : roleLabel(business.role) }))}
             selectedTenant={current.policy.tenantId ?? ''} support={supportActive} />
         </>
       }
     />
   );
 
-  const content = children({ current, role, roleLabel: humanRole, userName, selection, selectedLabel, locations, supportActive });
+  const content = children({ current, role, storePartner, roleLabel: humanRole, userName, selection, selectedLabel, locations, supportActive });
   const shell = (
     <>
       <a className="skip-link" href="#main-content">Skip to main content</a>
@@ -190,7 +193,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
         ) : null}
         {supportActive && supportExpiry ? <SupportDetails mode={current.policy.support?.mode ?? 'READ_ONLY'} expiresAt={supportExpiry} names={locations.map(location => location.name)} /> : null}
         {supportActive ? null : <OutstandingSaves />}
-        <Suspense fallback={null}><PageReturn role={role} homeHref={locationHref(selection.value)} scope={`${current.session.user.id}:${current.policy.tenantId ?? ''}:${role}`} /></Suspense>
+        <Suspense fallback={null}><PageReturn role={storePartner ? "partner" : role} homeHref={locationHref(selection.value)} scope={`${current.session.user.id}:${current.policy.tenantId ?? ''}:${role}`} /></Suspense>
         {role === 'employee' ? <div className="employee-surface">{content}</div> : role === 'manager' ? <div className="manager-surface">
           {['schedule', 'workforce', 'pay'].includes(active) && <nav className="daily-navigation" aria-label="Team workspace">{navigation.filter(item => ['schedule', 'workforce', 'pay'].includes(item.id)).map(item => <a key={item.id} href={item.href} className="module-button module-button--secondary" aria-current={item.id === active ? 'page' : undefined}>{item.id === 'schedule' ? 'Team schedule' : item.label}</a>)}</nav>}
           {content}

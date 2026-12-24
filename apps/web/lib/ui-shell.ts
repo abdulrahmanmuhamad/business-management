@@ -78,7 +78,7 @@ export function moduleHref(path: string, selection: string): string {
   return `${path}?${query.toString()}`;
 }
 
-export function shellNavigation(role: ShellRole, selection = ""): readonly ShellNavigationItem[] {
+export function shellNavigation(role: ShellRole, selection = "", storePartner = false): readonly ShellNavigationItem[] {
   const home: ShellNavigationItem = { id: "home", label: role === "employee" ? "Home" : role === "support" ? "Scoped overview" : "Overview", href: locationHref(selection) };
   const operations: ShellNavigationItem = { id: "operations", label: role === "employee" ? "Transactions" : "Operations", href: moduleHref("/operations", selection) };
   const schedule: ShellNavigationItem = { id: "schedule", label: role === "employee" ? "My schedule" : "Schedule", href: moduleHref("/schedule", selection) };
@@ -125,14 +125,17 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
   // Cash reconciliation and Money transfers (owner, 16 Nov 2026): owners and the managers the owner allows.
   const cash: ShellNavigationItem = { id: 'cash', label: 'Cash reconciliation', href: moduleHref('/cash', selection) };
   const transfers: ShellNavigationItem = { id: 'transfers', label: 'Money transfers', href: '/transfers' };
+  const locations = grouped('Settings', { id: 'locations', label: 'Locations', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=locations` });
   if (role === 'manager') return [
     grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
     grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay), grouped('Team', guests),
     // Owner, 18 Nov 2026: managers reach People (roles, Manage access, Invitations) from the menu.
-    grouped('Team', { id: 'people', label: 'People & invites', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
+    grouped('Team', { id: 'people', label: storePartner ? 'People & access' : 'People & invites', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
     // FX-10: Today, Team, Money, Reports, Settings (owner/manager); every old address still works.
     grouped('Money', cash), grouped('Money', transfers), grouped('Money', vendors),
     grouped('Reports', reports), grouped('Reports', documents),
+    // A partner with only some stores can open a store (owner, 24 Dec 2026).
+    ...(storePartner ? [locations] : []),
     grouped('Settings', settings), grouped('Settings', administration),
     grouped('Me', workspace),
     notifications
@@ -143,7 +146,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
     grouped('Team', { id: 'people', label: 'People & access', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
     grouped('Money', cash), grouped('Money', transfers), grouped('Money', vendors),
     grouped('Reports', reports), grouped('Reports', documents),
-    grouped('Settings', { id: 'locations', label: 'Locations', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=locations` }),
+    locations,
     grouped('Settings', settings), grouped('Settings', administration),
     grouped('Me', workspace),
     notifications

@@ -60,7 +60,7 @@ async function context(request: Request, params: Params["params"]) {
     || (recordId !== undefined && uuidString(recordId) === null)) return failure({ code: "BM404" });
   if (value.policy.supportGrantId !== undefined) return failure({ code: "BM404" });
   const role = value.policy.membership?.role;
-  return { sessionId: value.session.session.id, userId: value.session.user.id, tenantId: value.policy.tenantId, locationId, deliveryId, photoId, recordId, owner: role === "primary_owner" || role === "partner" };
+  return { sessionId: value.session.session.id, userId: value.session.user.id, tenantId: value.policy.tenantId, locationId, deliveryId, photoId, recordId, owner: role === "primary_owner" || role === "partner" || value.policy.membership?.storePartner === true };
 }
 async function body(request: Request): Promise<Record<string, unknown> | null> {
   if (new URL(request.url).searchParams.size !== 0 || !posJsonRequest(request)) return null;

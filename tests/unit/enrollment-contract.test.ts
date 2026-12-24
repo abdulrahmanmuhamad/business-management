@@ -144,7 +144,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("0a1ba24e540c5323923c8d61555a324b2e32e157e85aa8d1ef48d583ddb6a1f9");
+      .toBe("c2eb80f716d9331544e4c934d8180b3450918add30c5e62b346dc3505dec28d5");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -353,6 +353,38 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(createHash('sha256').update(clockParentBytes).digest('hex')).toBe('a9a4d84c29ea4b5c2749da1f145b41495daa484648a7679f111b1328415ba64b');
     expect(clockDelta.parent_file_sha256).toBe('a9a4d84c29ea4b5c2749da1f145b41495daa484648a7679f111b1328415ba64b');
     const clockParent=JSON.parse(clockParentBytes.toString('utf8')) as CommercialDocument;
+    // Partners for some stores (24 Dec 2026, migration 283): read and set a partner's stores, the stores in a partner
+    // invitation, "Another store" on a transfer and the mark on the membership. Nothing else changed.
+    const partnerDeltaBytes=readFileSync('docs/m0/contracts/partner-stores-contract-delta.json');
+    expect(createHash('sha256').update(partnerDeltaBytes).digest('hex')).toBe('11d1a3faac0a965baf244e4809c47aa998067dc485315d888aa5d9d5e8152312');
+    const partnerDelta=JSON.parse(partnerDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;changed_operations:Record<string,{before:string;after:string}>;new_schemas:Record<string,string>;changed_schemas:Record<string,{before:string;after:string}>};
+    const partnerParentBytes=execFileSync('git',['show',partnerDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(partnerParentBytes).digest('hex')).toBe('0a1ba24e540c5323923c8d61555a324b2e32e157e85aa8d1ef48d583ddb6a1f9');
+    expect(partnerDelta.parent_file_sha256).toBe('0a1ba24e540c5323923c8d61555a324b2e32e157e85aa8d1ef48d583ddb6a1f9');
+    const partnerParent=JSON.parse(partnerParentBytes.toString('utf8')) as CommercialDocument;
+    function restorePartnerStoresBaseline(current:CommercialDocument):void{
+      expect(Object.keys(partnerDelta.new_operations)).toEqual(["get /partner-stores","put /partner-stores"]);
+      expect(partnerParent.paths['/partner-stores']).toBeUndefined();
+      for(const[key,hash]of Object.entries(partnerDelta.new_operations))expect(operationHash(current.paths['/partner-stores']?.[key.slice(0,3)]),key).toBe(hash);
+      expect(Object.keys(current.paths['/partner-stores']??{}).sort()).toEqual(['get','put']);Reflect.deleteProperty(current.paths,'/partner-stores');
+      expect(Object.keys(partnerDelta.changed_operations)).toEqual(["post /enrollment-invitations"]);
+      const invite=partnerDelta.changed_operations["post /enrollment-invitations"],path=current.paths['/enrollment-invitations'],old=partnerParent.paths['/enrollment-invitations']?.post;
+      if(invite===undefined||path===undefined||old===undefined)throw new Error('Missing invitation operation');
+      expect(operationHash(old)).toBe(invite.before);expect(operationHash(path.post)).toBe(invite.after);path.post=structuredClone(old);
+      expect(Object.keys(partnerDelta.new_schemas)).toEqual(["CodePartnerStores"]);
+      expect(partnerParent.components.schemas.CodePartnerStores).toBeUndefined();
+      expect(operationHash(current.components.schemas.CodePartnerStores)).toBe(partnerDelta.new_schemas.CodePartnerStores);Reflect.deleteProperty(current.components.schemas,'CodePartnerStores');
+      const added:Record<string,string>={CodeCashMovement:'other_store',CodeTenantMembershipSummary:'storePartner',UserEnrollmentInvitation:'some_stores'};
+      expect(Object.keys(partnerDelta.changed_schemas).sort()).toEqual(Object.keys(added));
+      for(const[name,patch]of Object.entries(partnerDelta.changed_schemas)){
+        expect(operationHash(partnerParent.components.schemas[name]),name).toBe(patch.before);expect(operationHash(current.components.schemas[name]),name).toBe(patch.after);
+        type Props={properties:Record<string,unknown>};
+        const before=partnerParent.components.schemas[name] as Props,after=current.components.schemas[name] as Props;
+        expect(Object.keys(after.properties).filter(key=>!(key in before.properties)),name).toEqual([added[name]]);
+        current.components.schemas[name]=structuredClone(partnerParent.components.schemas[name]);
+      }
+      expect(current).toEqual(partnerParent);
+    }
     function restoreClockApprovalBaseline(current:CommercialDocument):void{
       expect(Object.keys(clockDelta.new_operations)).toEqual(["get /hours/clock-history","post /me/clock/{clockId}/discard"]);
       for(const[key,hash]of Object.entries(clockDelta.new_operations)){
@@ -639,6 +671,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restorePartnerStoresBaseline(current);
       restoreClockApprovalBaseline(current);
       restorePersonAccessBaseline(current);
       restorePasskeyStepUpBaseline(current);
@@ -955,7 +988,12 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(createHash("sha256").update(approved).digest("hex"))
       .toBe("9a58d4d21c12997af23e2d81c1c74fb78489316f16adbe9351123472df09943b");
     const historical = JSON.parse(approved.toString("utf8")) as OpenApiDocument;
-    for (const [path, method] of operations) expect(contract.paths[path]?.[method]).toEqual(historical.paths[path]?.[method]);
+    for (const [path, method] of operations) {
+      const now = structuredClone(contract.paths[path]?.[method]) as { requestBody?: { content: Record<string, { schema: { properties: Record<string, unknown> } }> } } | undefined;
+      // Added on 24 Dec 2026 (partners for some stores): the optional stores of a partner invitation.
+      if (path === "/enrollment-invitations" && method === "post") Reflect.deleteProperty(now?.requestBody?.content["application/json"]?.schema.properties ?? {}, "location_ids");
+      expect(now).toEqual(historical.paths[path]?.[method]);
+    }
   });
 
   it("actual shared success, rate-limit and bounded-error responses carry private headers", () => {

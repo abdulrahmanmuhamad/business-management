@@ -20,10 +20,10 @@ async function Overview({ state }: { readonly state: BusinessShellState }) {
   }) : null;
   const initialDate = about?.current_business_date ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   if (role === 'manager' || role === 'primary_owner' || role === 'partner') {
-    const owner = role !== 'manager';
+    const owner = role !== 'manager' || state.storePartner;
     // Owner, 17 Nov 2026: a manager on a shift clocks in and out from the top of the home page, like an employee.
     // The card stays hidden when they have no shift and no running clock.
-    return <>{role === 'manager' ? <ClockReminder /> : null}<LandingPage key={selection.value} selection={selection.value} initialDate={initialDate} owner={owner} userName={state.userName}
+    return <>{role === 'manager' && !state.storePartner ? <ClockReminder /> : null}<LandingPage key={selection.value} selection={selection.value} initialDate={initialDate} owner={owner} userName={state.userName}
       canPickAll={canSelectAllManagedLocations(state.locations)} locations={state.locations.map(location => ({ id: location.locationId, name: location.name }))} /></>;
   }
   if (role === 'employee') {

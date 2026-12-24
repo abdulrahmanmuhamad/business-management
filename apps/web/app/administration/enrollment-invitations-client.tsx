@@ -3,9 +3,13 @@
 import { KeptForm } from "../form-session";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, apiGet, apiSend, idempotencyKey, type ApiRecord } from "../module-client-utils";
+import { StoreChoice } from './partner-stores';
 import { authorityLost } from '../use-authorized-read';
 
-export function EnrollmentInvitationsClient() {
+/** `stores`: the owner's stores, for inviting a partner with only some of them. Left out for everyone else. */
+export function EnrollmentInvitationsClient({ stores }: { readonly stores?: readonly { readonly locationId: string; readonly name: string }[] } = {}) {
+  const [role, setRole] = useState('employee'), [all, setAll] = useState(true), [picked, setPicked] = useState<readonly string[]>([]);
+  const partnerStores = stores !== undefined && role === 'partner', names = (stores ?? []).filter(store => picked.includes(store.locationId)).map(store => store.name);
   const [items, setItems] = useState<readonly ApiRecord[]>([]);
   const [link, setLink] = useState("");
   const [message, setMessage] = useState("");
@@ -23,12 +27,14 @@ export function EnrollmentInvitationsClient() {
   }
   useEffect(() => { alive.current = true; const epoch = generation; const timer = window.setTimeout(() => void load(), 0); return () => { alive.current = false; epoch.current++; window.clearTimeout(timer); }; }, []);
   async function create(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (step < 3) { setStep(step + 1); return; } setBusy(true); setLink(""); setMessage("");
+    event.preventDefault(); if (step === 1) setRole(String(new FormData(event.currentTarget).get("role")));
+    if (step === 2 && partnerStores && !all && names.length === 0) { say("Pick at least one store.", "error"); return; }
+    if (step < 3) { setMessage(""); setStep(step + 1); return; } setBusy(true); setLink(""); setMessage("");
     const form = new FormData(event.currentTarget);
     try {
       const result = await apiSend<ApiRecord>("/api/v1/enrollment-invitations", "POST", {
         email: String(form.get("email") ?? "").trim(), role: String(form.get("role")),
-        expiresInHours: Number(form.get("expiry"))
+        expiresInHours: Number(form.get("expiry")), ...(partnerStores && !all ? { location_ids: picked } : {})
       }, idempotencyKey("user-enrollment-create"));
       setLink(`${window.location.origin}${String(result.redeem_url ?? "")}`);
       say(result.email_sent === true
@@ -70,8 +76,10 @@ export function EnrollmentInvitationsClient() {
       <div hidden={step !== 1 && step !== 3}><label className="form-field"><span>Exact recipient email</span><input name="email" type="email" required maxLength={254} autoComplete="off" readOnly={step === 3} /></label>
       <label className="form-field"><span>Intended tenant role</span><select name="role" aria-readonly={step === 3}><option value="employee">Employee</option><option value="manager">Manager</option><option value="partner">Partner</option></select></label>
       <label className="form-field"><span>Expires after</span><select name="expiry" defaultValue="24"><option value="1">1 hour</option><option value="24">24 hours</option><option value="72">3 days</option><option value="168">7 days</option></select></label></div>
-      {step === 2 && <section><h3>Location & access</h3><p>The invitation backend creates enrollment only. After the recipient verifies their email and redeems the invitation, open the person on this page: Role & stores adds locations, and the switches choose what they can use.</p><p>No location assignment or permission is submitted with this invitation.</p></section>}
-      {step === 3 && <p>Review the recipient, business role and expiry above. Location access will be configured separately after redemption. This creates a private enrollment link using existing delivery behavior.</p>}
+      {step === 2 && partnerStores && <><StoreChoice all={all} picked={picked} stores={stores} onAll={setAll} onPick={setPicked} /><p className="field-note">The stores are ready the first time the partner signs in. You can change them later.</p></>}
+      {step === 2 && !partnerStores && <section><h3>Location & access</h3><p>The invitation backend creates enrollment only. After the recipient verifies their email and redeems the invitation, open the person on this page: Role & stores adds locations, and the switches choose what they can use.</p><p>No location assignment or permission is submitted with this invitation.</p></section>}
+      {step === 3 && partnerStores && <p>Partner with {all ? 'all stores' : `only ${names.join(', ')}`}. Check the email, role and expiry above. This creates a private enrollment link.</p>}
+      {step === 3 && !partnerStores && <p>Review the recipient, business role and expiry above. Location access will be configured separately after redemption. This creates a private enrollment link using existing delivery behavior.</p>}
       <div className="button-cluster">{step > 1 && <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setStep(step - 1)}>Back</button>}<button className="module-button" disabled={busy}>{step < 3 ? 'Continue' : 'Create Invitation'}</button></div>
     </KeptForm>
     {link ? <div className="module-form module-form--inline"><label className="form-field"><span>Private invitation link — copy now</span><input value={link} readOnly /></label><button className="module-button module-button--secondary" type="button" onClick={() => void navigator.clipboard.writeText(link)}>Copy Link</button></div> : null}

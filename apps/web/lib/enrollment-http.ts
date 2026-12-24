@@ -27,6 +27,8 @@ export function enrollmentMutationError(error: unknown): Response {
   const code = databaseErrorCode(error);
   const constraint = databaseErrorConstraint(error);
   if (constraint === "limited_partner") return Response.json({ error: "forbidden", message: LIMITED_PARTNER_MESSAGE }, { status: 403, headers: enrollmentHeaders });
+  if (constraint === "store_partner_owner_only") return Response.json({ error: "forbidden", message: "Only the owner can invite a partner with only some stores." }, { status: 403, headers: enrollmentHeaders });
+  if (constraint === "partner_store_missing") return Response.json({ error: "not_found", message: "One of these stores is no longer here. Reload and try again." }, { status: 404, headers: enrollmentHeaders });
   if (code === "BM422") return Response.json({ error: "invalid_request" }, { status: 400, headers: enrollmentHeaders });
   if (code === "BM409") return Response.json({
     error: constraint === "user_enrollment_idempotency_conflict" ? "idempotency_conflict"

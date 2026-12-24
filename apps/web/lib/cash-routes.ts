@@ -1,5 +1,5 @@
 import {
-  convertCashWeekend, createManagerInvite, databaseErrorCode, isPasskeyStepUp, PASSKEY_STEP_UP_MESSAGE, readManagerInvites, readSetupChanges, revokeManagerInvite, databaseErrorConstraint, readBankAccounts, readManagerAccess, setManagerAccess, accessAreas, accessChoices, readPersonAccess, setPersonAccess, type PersonAccessChange, readCash, readCashTransfers, readOwedMatrix, recordCashPickup, recordCashTransfer,
+  convertCashWeekend, readPartnerStores, setPartnerStores, createManagerInvite, databaseErrorCode, isPasskeyStepUp, PASSKEY_STEP_UP_MESSAGE, readManagerInvites, readSetupChanges, revokeManagerInvite, databaseErrorConstraint, readBankAccounts, readManagerAccess, setManagerAccess, accessAreas, accessChoices, readPersonAccess, setPersonAccess, type PersonAccessChange, readCash, readCashTransfers, readOwedMatrix, recordCashPickup, recordCashTransfer,
   saveBankAccount, saveCashManagerAccess, saveCashStart, saveCashWeekendSettings, undoCashMovement,
   type BankAccountType, type CashKind, type CashTarget, type TransferFrom, type TransferTo
 } from "@bm/database";
@@ -81,6 +81,10 @@ function refused(value: unknown): Response {
     person_access_ceiling: [403, "You can only give access you have yourself."],
     person_access_changed: [409, "This person's access just changed. Check it and make your change again."],
     limited_partner: [403, "Your access is limited, so you can't add partners or managers. Ask the owner."],
+    store_partner_owner_only: [403, "Only the owner can change a partner."],
+    partner_stores_none: [422, "Pick at least one store."],
+    partner_stores_invalid: [422, "Check the stores and try again."],
+    partner_store_missing: [404, "One of these stores is no longer here. Reload and try again."],
     setup_changes: [404, "Setup is not available here."],
     manager_invite: [404, "You can't invite people to this location. Ask the owner to turn on Invite people for you."],
     manager_invite_changed: [409, "This invitation changed. Reload and try again."],
@@ -284,6 +288,23 @@ export async function personAccessPUT(request: Request): Promise<Response> {
     changes.push({ area, on: item.on, chosen });
   }
   return run(() => setPersonAccess(policyPool(), { ...who, membershipId, locationId, version, changes }));
+}
+
+/** GET /api/v1/partner-stores?membership=<id> — which stores a partner has. Only the owner. */
+export async function partnerStoresGET(request: Request): Promise<Response> {
+  const who = await session(request, false); if (who instanceof Response) return who;
+  const membershipId = uid(new URL(request.url).searchParams.get("membership")); if (membershipId === undefined) return invalid();
+  return run(() => readPartnerStores(policyPool(), { ...who, membershipId }));
+}
+/** PUT /api/v1/partner-stores {membership_id, all_stores, location_ids, version} — every store, or only these. Only the owner. */
+export async function partnerStoresPUT(request: Request): Promise<Response> {
+  const who = await session(request, true); if (who instanceof Response) return who;
+  const input = await body(request); if (input === null) return invalid();
+  const membershipId = uid(input.membership_id), allStores = input.all_stores, version = input.version;
+  if (membershipId === undefined || typeof allStores !== "boolean" || typeof version !== "string" || version.length > 64 || !Array.isArray(input.location_ids) || input.location_ids.length > 200) return invalid();
+  const locationIds = (input.location_ids as unknown[]).map(uid).filter((value) => value !== undefined);
+  if (locationIds.length !== input.location_ids.length) return invalid();
+  return run(() => setPartnerStores(policyPool(), { ...who, membershipId, allStores, locationIds, version }));
 }
 
 /** GET /api/v1/locations/{id}/setup-changes — who changed each setup box last (owners, partners, the store's managers). */

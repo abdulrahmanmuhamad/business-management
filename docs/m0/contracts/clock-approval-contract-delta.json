@@ -1,0 +1,23 @@
+{
+  "parent_blob": "38957c72843598f3c6b638e67525985bfa6d01a8:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "a9a4d84c29ea4b5c2749da1f145b41495daa484648a7679f111b1328415ba64b",
+  "new_operations": {
+    "get /hours/clock-history": "510203d36512279e5306d769a266b9e81d9ea344dc1180cff9651f9b7decfb1b",
+    "post /me/clock/{clockId}/discard": "556c3ad8e751f471f86f6052b384af546b46883508d14ab6e4e6150915527506"
+  },
+  "changed_operations": {},
+  "new_schemas": {
+    "CodeClockHistory": "626a6528d0c897843085fa9e99827ad9a1c5a543d99fc29f982595c0e80ba333",
+    "CodeClockHistoryItem": "91cd9abed3a229b6eafa6371b03d5116d9cb5095a320e6ca8e4adbf958092df0"
+  },
+  "changed_schemas": {
+    "CodeHoursRequestItem": {
+      "before": "f54b08283f2fca34be1ebf3e3c15ca493fe435af46d0612c6438059da7ac7a6a",
+      "after": "d3c5bae1a34f1a50e8e92b3d949f5a43b8fc2e021e8eb2dc71bbbdcddce0eea0"
+    },
+    "CodeWorkClock": {
+      "before": "41b596adce023985d7fcf9aedb1aa001e11fbaaa25aef2fcc8533b05df58aefd",
+      "after": "2f96695e776c568243f0fe1c68cf66d1cb5e57ad85a28e41499b1a03a220e506"
+    }
+  }
+}

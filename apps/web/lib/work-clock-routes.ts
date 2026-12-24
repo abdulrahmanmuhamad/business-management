@@ -1,6 +1,6 @@
 import { monthClosedResponse } from "./month-closed";
 import { randomUUID } from 'node:crypto';
-import { databaseErrorCode, forceWorkClock, getMyWorkClock, listClockedIn, startWorkClock, updateWorkClock, type WorkClockAction } from '@bm/database';
+import { databaseErrorCode, discardWorkClock, forceWorkClock, getMyWorkClock, listClockedIn, startWorkClock, updateWorkClock, type WorkClockAction } from '@bm/database';
 import { authenticatedContext, policyPool } from './server-context';
 import { requireSameOrigin, requireSameOriginRead, uuidString } from './api-security';
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from './business-rate-limit';
@@ -51,7 +51,7 @@ export async function myClockRoute(request: Request) {
   } catch (e) { return failure(e); }
 }
 
-const actions: readonly WorkClockAction[] = ['adjust_start', 'break_start', 'break_end', 'stop', 'finish', 'cancel'];
+const actions: readonly WorkClockAction[] = ['adjust_start', 'break_start', 'break_end', 'stop', 'finish'];
 /** POST { action, expected_version, started_at|null } changes my running clock. */
 export async function myClockActionRoute(request: Request, context: { params: Promise<{ clockId: string }> }) {
   const { clockId } = await context.params;
@@ -65,6 +65,21 @@ export async function myClockActionRoute(request: Request, context: { params: Pr
   try {
     return response(await updateWorkClock(policyPool(), { sessionId: c.session.session.id, clockId, expectedVersion: Number(body.expected_version),
       action: body.action as WorkClockAction, startedAt: body.started_at as string | null }));
+  } catch (e) { return failure(e); }
+}
+
+/** POST { expected_version, reason } discards my running clock; the team can see it and the reason. */
+export async function myClockDiscardRoute(request: Request, context: { params: Promise<{ clockId: string }> }) {
+  const { clockId } = await context.params;
+  if (uuidString(clockId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, null); if (c instanceof Response) return c;
+  if (!posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+  const body = await readPosJson(request).catch(() => null);
+  if (!record(body) || Object.keys(body).sort().join(',') !== 'expected_version,reason' || !Number.isSafeInteger(body.expected_version) ||
+      Number(body.expected_version) < 1 || typeof body.reason !== 'string') return error('INVALID_REQUEST', 400);
+  if (body.reason.trim() === '' || body.reason.trim().length > 400) return error('INVALID_FIELDS', 422, 'Say why you are discarding this clock, in at most 400 characters.');
+  try {
+    return response(await discardWorkClock(policyPool(), { sessionId: c.session.session.id, clockId, expectedVersion: Number(body.expected_version), reason: body.reason }));
   } catch (e) { return failure(e); }
 }
 

@@ -6,6 +6,7 @@ import {
   noteAccountantDownload, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readAccountantCash, readAccountantLottery,
   readAccountantPay, readTeamPay, recordPay, redeemEnrollmentInvitation, setPayRate, setPaySchedule, type AccountantArea
 } from "@bm/database";
+import { clockedWhole } from "../support/own-clock.js";
 
 // Owner, 20 Nov 2026: the accountant's Employee pay, Cash & bank and Lottery & EBT pages (migration 171).
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -84,6 +85,7 @@ beforeAll(async () => {
     assignments: [{ employeeLocationId: worker, localDate: day, localStartAt: iso(start).slice(0, 19), localEndAt: iso(start + 8 * hour).slice(0, 19),
       resolvedStartAt: iso(start), resolvedEndAt: iso(start + 8 * hour), startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ["operations"], overlapApproved: false }] });
   const shift = (await inspect.query<{ id: string }>("SELECT id FROM bm.shift_assignments WHERE employee_location_assignment_id=$1", [worker])).rows[0]?.id ?? "";
+  await clockedWhole(inspect, shift);
   await createOwnTimeLog(pool, { sessionId: workerSession, employeeLocationId: worker, shiftAssignmentId: shift, startsAt: iso(start), endsAt: iso(start + 8 * hour), breaks: [], idempotencyKey: randomUUID() });
   // Postgres 18 (CI) runs a deferred check as the role that queued it; Postgres 16 (local) runs it at COMMIT as bm_app,
   // which may not read the payout tables. On older servers, give the deferred check functions Postgres 18's behaviour.

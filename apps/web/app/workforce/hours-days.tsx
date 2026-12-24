@@ -27,7 +27,7 @@ export function DayBadges({ day, onTime }: { readonly day: HoursDay; readonly on
   if (day.auto_stop === "forced") badges.push({ text: "Clocked out by a manager", tone: "info" });
   if (late >= 1) badges.push({ text: `Late ${late}m`, tone: "warn" });
   if (early > onTime) badges.push({ text: `Left ${early}m early`, tone: "warn" });
-  if (day.status === "recorded" && late < 1 && early <= onTime) badges.push({ text: "On time", tone: "ok" });
+  if (day.status === "recorded" && day.recorded_start !== null && late < 1 && early <= onTime) badges.push({ text: "On time", tone: "ok" });
   return <span className="hours-badges">{badges.map((badge) => <span key={badge.text} className={`hours-badge hours-badge--${badge.tone}`}>{badge.text}</span>)}</span>;
 }
 

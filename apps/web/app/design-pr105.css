@@ -1376,3 +1376,11 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .fix-time__preview { border-color: var(--ask-border); background: var(--ask-bg); color: var(--ask-text); }
 .fix-time__total { border-top-color: var(--ask-border); }
 .fix-time__preview > div > :last-child { white-space: nowrap; }
+/* An earlier start is a request (owner, 23 Dec 2026; canvas "Clock changes that need approval"). */
+.clock-start { display: grid; gap: 12px; background: var(--surface); color: var(--text); border-radius: 12px; padding: 14px; }
+.clock-start .field-note { color: var(--muted-text); opacity: 1; font-size: 13px; }
+.clock-start__pressed, .clock-start__ask p { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; opacity: 1; }
+.clock-start__pressed { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
+.clock-start__ask { display: grid; gap: 6px; border: 1px solid var(--ask-border); background: var(--ask-bg); color: var(--ask-text); border-radius: 12px; padding: 12px; }
+.clock-start__ask p > :last-child { text-align: right; }
+.clock-panel p.clock-panel__waiting { background: var(--ask-bg); color: var(--ask-text); border-radius: 10px; padding: 10px 12px; opacity: 1; }

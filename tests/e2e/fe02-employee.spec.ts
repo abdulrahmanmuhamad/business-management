@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { createScheduleVersion, publishScheduleVersion, changeLocationAssignment, createPayout, createSafeDrop, executeFoundationCounterCommand, withTenantTransaction } from '../../packages/database/dist/index.js';
 import { actorContext, createHttpTenant, createTenantActor, grantOperations, inspectionPool, mutationHeaders, runtimePool, type HttpActor, type HttpTenant, grantTemporaryCoverage } from './bm013-http-helpers';
+import { clockedWhole } from '../support/own-clock';
 import { choose, openEntry, openPayout, openSafeDrop } from './transactions-helpers';
 import { monday, moveDate } from '../../apps/web/lib/employee-presentation';
 
@@ -151,13 +152,13 @@ test('FE02 own Hours and private advance request complete through employee perso
     const assignments = await (await context.request.get('/api/v1/me/schedule', { headers })).json() as { items: { id: string; location_id: string; state: string; starts_at: string }[] };
     expect(assignments.items.some(item => item.state !== 'published')).toBe(true);
     await expect(time.getByLabel('Work location')).toHaveValue(employee.employeeLocationIds[0] ?? '');
-    await time.getByLabel('Notes', { exact: true }).fill('Location switch keeps this synthetic draft');
+    await time.getByLabel('Why?', { exact: true }).fill('Location switch keeps this synthetic draft');
     for (const index of [1, 0]) {
       await time.getByLabel('Work location').selectOption(employee.employeeLocationIds[index] ?? '');
       // Owner, 15 Dec 2026: only shifts that have started are listed (time cannot be entered for a shift still to come).
       const expected = assignments.items.filter(item => item.location_id === target.locations[index] && item.state === 'published' && Date.parse(item.starts_at) <= Date.now()).map(item => item.id).sort();
       await expect.poll(() => time.getByLabel('Shift').locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value).filter(Boolean).sort())).toEqual(expected);
-      await expect(time.getByLabel('Notes', { exact: true })).toHaveValue('Location switch keeps this synthetic draft');
+      await expect(time.getByLabel('Why?', { exact: true })).toHaveValue('Location switch keeps this synthetic draft');
     }
     const shift = assignments.items.find(item => item.location_id === loc && item.state === 'published'); if (!shift) throw Error('Missing own published shift');
     await time.getByLabel('Work location').selectOption(employee.employeeLocationIds[0] ?? '');
@@ -167,7 +168,15 @@ test('FE02 own Hours and private advance request complete through employee perso
     const now = Math.floor(Date.now() / 60_000) * 60_000, start = new Date(now - 30 * 60_000).toISOString().slice(0, 16), end = new Date(now).toISOString().slice(0, 16);
     await time.getByLabel('Start', { exact: true }).fill(start); await time.getByLabel('End', { exact: true }).fill(end);
     await time.getByLabel('Break start (optional)').fill(new Date(now - 25 * 60_000).toISOString().slice(0, 16)); await time.getByLabel('Break end (optional)').fill(new Date(now - 20 * 60_000).toISOString().slice(0, 16));
-    const timeSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/time-logs' && response.request().method() === 'POST'); await time.getByRole('button', { name: 'Save my time' }).click(); expect((await timeSaved).status()).toBe(201);
+    const timeSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/unscheduled-work' && response.request().method() === 'POST'); await time.getByRole('button', { name: 'Send for approval' }).click(); expect((await timeSaved).status()).toBe(201);
+    // Owner, 23 Dec 2026: a forgotten shift is a request. The rest of this test works on a record from the clock.
+    await expect(page.getByRole('status').filter({ hasText: 'It is counted once a manager or the owner approves it.' })).toBeVisible();
+    await expect(page.getByRole('button').filter({ hasText: 'Time log' })).toHaveCount(0);
+    const inspect = inspectionPool(); try { await clockedWhole(inspect, shift.id); } finally { await inspect.end(); }
+    const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+    expect((await context.request.post('/api/v1/me/time-logs', { headers: mutationHeaders(), data: { employee_location_id: employee.employeeLocationIds[0], shift_assignment_id: shift.id, starts_at: at(30), ends_at: at(0),
+      breaks: [{ starts_at: at(25), ends_at: at(20) }], notes: '' } })).status()).toBe(201);
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await expect(page.getByRole('button').filter({ hasText: 'Time log' }).first()).toBeVisible(); await page.getByRole('button', { name: 'Show exact times (to the second)' }).click(); await page.getByRole('button', { name: 'Refresh comparison', exact: true }).click();
     const totals = page.getByLabel('Complete filtered weekly totals', { exact: true }); await expect(totals.getByText('30m', { exact: true })).toBeVisible(); await expect(totals.getByText('5m', { exact: true })).toBeVisible(); await expect(totals.getByText('25m', { exact: true })).toBeVisible();
     await page.getByRole('button').filter({ hasText: 'Time log' }).first().click(); const timeProposal = form(page, 'Correct Record'); await timeProposal.getByRole('textbox', { name: 'Notes', exact: true }).fill('Retained synthetic hours proposal');
@@ -383,13 +392,13 @@ test('FE02 5d hours form shows the problem beside the field', async ({ browser }
   try {
     await page.goto(`/workforce?location=${loc}`); await page.getByRole('button', { name: 'I forgot to clock in or out' }).click(); const time = form(page, 'Enter your time');
     await time.getByLabel('Start', { exact: true }).fill('2026-11-07T09:00'); await time.getByLabel('End', { exact: true }).fill('2026-11-07T08:00');
-    await time.getByRole('button', { name: 'Save my time' }).click();
+    await time.getByRole('button', { name: 'Send for approval' }).click();
     const end = time.getByLabel('End', { exact: true });
     await expect(end).toHaveAttribute('aria-invalid', 'true');
     await expect(time.locator('.field-error')).toHaveText('The end must be after the start.');
     await expect(end).toBeFocused();
     await time.getByLabel('End', { exact: true }).fill('2026-11-07T10:00'); await time.getByLabel('Break start (optional)').fill('2026-11-07T09:30');
-    await time.getByRole('button', { name: 'Save my time' }).click();
+    await time.getByRole('button', { name: 'Send for approval' }).click();
     await expect(time.getByLabel('Break end (optional)')).toHaveAttribute('aria-invalid', 'true');
     await expect(time.locator('.field-error')).toHaveCount(1);
   } finally { await context.close(); await pool.end(); }

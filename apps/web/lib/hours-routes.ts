@@ -1,4 +1,4 @@
-import { databaseErrorCode, readHoursRequests, readMyHours, readTeamHours, saveHoursSettings } from "@bm/database";
+import { databaseErrorCode, readClockHistory, readHoursRequests, readMyHours, readTeamHours, saveHoursSettings } from "@bm/database";
 import { randomUUID } from "node:crypto";
 import { requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from "./business-rate-limit";
@@ -56,6 +56,18 @@ export async function hoursRequestsGET(request: Request) {
   const validDate = typeof since === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(since) && !Number.isNaN(Date.parse(`${since}T00:00:00Z`));
   if (!validDate || (raw !== null && raw !== "" && location === null) || [...query.keys()].some((key) => !["since", "location"].includes(key))) return invalid();
   try { return success(await readHoursRequests(policyPool(), { sessionId: ctx.sessionId, locationId: location, decidedSince: since })); }
+  catch (e) { return refused(e); }
+}
+
+/** GET /api/v1/hours/clock-history?from=YYYY-MM-DD&through=YYYY-MM-DD[&location=uuid]: each clock with when it was pressed, later
+ * starts and discards (owner, 23 Dec 2026; migration 282). At most 62 days. */
+export async function clockHistoryGET(request: Request) {
+  const ctx = await context(request, false, "workforce.hours.requests.read"); if (ctx instanceof Response) return ctx;
+  const query = new URL(request.url).searchParams, from = query.get("from"), through = query.get("through"), raw = query.get("location");
+  const location = raw === null || raw === "" ? null : uuidString(raw);
+  const date = (value: string | null): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+  if (!date(from) || !date(through) || (raw !== null && raw !== "" && location === null) || [...query.keys()].some((key) => !["from", "through", "location"].includes(key))) return invalid();
+  try { return success(await readClockHistory(policyPool(), { sessionId: ctx.sessionId, locationId: location, from, through })); }
   catch (e) { return refused(e); }
 }
 

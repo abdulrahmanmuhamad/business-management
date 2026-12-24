@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import { createScheduleVersion, publishScheduleVersion, savePncSetup } from '../../packages/database/dist/index.js';
 import { monday } from '../../apps/web/lib/employee-presentation';
 import { actorContext, createHttpTenant, createTenantActor, inspectionPool, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
+import { pressedAt } from '../support/own-clock';
 import { openEntry, openSafeDrop } from './transactions-helpers';
 import { openRoleAndStores } from './owner-access-helpers';
 
@@ -129,9 +130,18 @@ test('The clock is kept on the server: another device sees it, the start can be 
     await clock.getByRole('button', { name: 'I started earlier' }).click();
     const earlier = new Date(Date.now() - 3600_000).toISOString().slice(0, 16);
     await clock.getByLabel('I started at').fill(earlier);
-    await clock.getByRole('button', { name: 'Clock in', exact: true }).click();
+    // Owner, 23 Dec 2026: the earlier start is a request with a reason; the clock itself starts now.
+    await clock.getByRole('button', { name: 'Clock in and send for approval' }).click();
+    await expect(clock.getByRole('alert')).toHaveText('Say why you are asking for an earlier start.');
+    await clock.getByLabel('Why?').fill('Served customers first');
+    await clock.getByRole('button', { name: 'Clock in and send for approval' }).click();
     await expect(clock.getByText(/On shift ·/u)).toBeVisible();
-    expect((await inspect.query<{ started_at: Date }>('SELECT started_at FROM bm.work_clocks WHERE membership_id=$1', [employee.membershipId])).rows[0]?.started_at.toISOString().slice(0, 16)).toBe(earlier);
+    await expect(clock.getByText(/Waiting for approval: (59m|1h)/u)).toBeVisible();
+    const stored = (await inspect.query<{ id: string; started_at: Date; pressed_at: Date }>('SELECT id,started_at,pressed_at FROM bm.work_clocks WHERE membership_id=$1', [employee.membershipId])).rows[0];
+    expect(stored?.started_at).toEqual(stored?.pressed_at);
+    expect(Date.now() - (stored?.pressed_at.getTime() ?? 0)).toBeLessThan(60_000);
+    // For the later start below: as if Clock in had been pressed an hour ago.
+    await pressedAt(inspect, stored?.id ?? '', new Date(Date.now() - 3600_000).toISOString());
 
     // Another device shows the same running clock.
     const other = await laptop.newPage();
@@ -181,7 +191,7 @@ test('Own time outside the shift is explained on the form; Lottery stays hidden 
     const start = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 16), end = new Date(Date.now() - 1800_000).toISOString().slice(0, 16);
     await time.getByLabel('Start', { exact: true }).fill(start);
     await time.getByLabel('End', { exact: true }).fill(end);
-    await time.getByRole('button', { name: 'Save my time' }).click();
+    await time.getByRole('button', { name: 'Send for approval' }).click();
     await expect(time.locator('.field-error')).toContainText('Enter times inside it; use Ask for extra time for time outside it.');
     await expect(page.getByText('Access denied or revoked')).toHaveCount(0);
 

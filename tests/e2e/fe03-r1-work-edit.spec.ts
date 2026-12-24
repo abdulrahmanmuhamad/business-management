@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { createScheduleVersion, delegatePermission, publishScheduleVersion } from '@bm/database';
 import { actorContext, createHttpTenant, createTenantActor, inspectionPool, mutationHeaders, runtimePool } from './bm013-http-helpers.js';
+import { clockedWhole } from '../support/own-clock';
 import { openEntry } from './transactions-helpers';
 
 function required<T>(value: T | undefined): T { if (value === undefined) throw new Error('Missing fixture value'); return value; }
@@ -74,6 +75,7 @@ for (const browserZone of ['UTC', 'America/Los_Angeles']) {
       starts_at: '2026-10-06T10:15:00Z', ends_at: '2026-10-06T12:30:00Z',
       breaks: [{ starts_at: '2026-10-06T11:00:00Z', ends_at: '2026-10-06T11:15:00Z' }], notes: 'Original' };
     try {
+      await clockedWhole(inspector, published.assignmentIds[0] ?? '');
       const created = await employeeContext.request.post('/api/v1/me/time-logs', { headers: headers(), data: original });
       expect(created.status()).toBe(201);
       const log = await created.json() as { id: string };

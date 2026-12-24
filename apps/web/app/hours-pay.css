@@ -159,3 +159,9 @@ dialog.hp-drawer .hp-two { grid-template-columns: minmax(0, 1fr); }
 /* A wide table scrolls inside its own box and never widens the page (CI 768px, 19 Dec 2026). */
 .hp-page { min-width: 0; max-width: 100%; }
 .hp-table-wrap { max-width: 100%; contain: inline-size; }
+
+/* Clock history: pressed, changed, discarded, clocked out (owner, 23 Dec 2026). */
+.hp-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.hp-steps li { position: relative; padding-left: 20px; display: grid; font-size: 14px; overflow-wrap: anywhere; }
+.hp-steps li::before { content: ""; position: absolute; left: 0; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.hp-steps small { font-size: 12px; color: var(--muted-text); }

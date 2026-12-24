@@ -7,6 +7,7 @@ import {
   databaseErrorConstraint, delegatePermission, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPaySettings, readTeamPay,
   recordPay, recordPayFromOperations, readPayPeriodsForOperations, savePaySettings, setPayRate
 } from "@bm/database";
+import { clockedWhole } from "../support/own-clock.js";
 
 // Audit FIN-A and FIN-B (migration 195; owner decisions 27 Nov 2026): employee pay is paid once, for a real pay period,
 // from Team Pay or Operations through one command; a schedule change starts with the next pay period.
@@ -63,6 +64,7 @@ beforeAll(async () => {
     assignments: [{ employeeLocationId: worker, localDate: shiftDay, localStartAt: iso(start).slice(0, 19), localEndAt: iso(start + 8 * hour).slice(0, 19),
       resolvedStartAt: iso(start), resolvedEndAt: iso(start + 8 * hour), startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ["operations"], overlapApproved: false }] });
   const shift = (await inspect.query<{ id: string }>("SELECT id FROM bm.shift_assignments WHERE employee_location_assignment_id=$1", [worker])).rows[0]?.id ?? "";
+  await clockedWhole(inspect, shift);
   await createOwnTimeLog(pool, { sessionId: workerSession, employeeLocationId: worker, shiftAssignmentId: shift, startsAt: iso(start + 3 * minute),
     endsAt: iso(start + 8 * hour), breaks: [], idempotencyKey: randomUUID() });
 });

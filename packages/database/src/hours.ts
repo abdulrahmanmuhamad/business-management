@@ -92,6 +92,8 @@ export interface HoursRequestItem {
   readonly reviewed_at: string | null;
   readonly reviewed_by_name: string | null;
   readonly reviewed_by_me: boolean;
+  /** When Clock in was pressed, for a request that asks for time just before it (migration 282). */
+  readonly pressed_at?: string | null;
   readonly can_decide: boolean;
   /** The person's time records that overlap the asked range: the part already clocked. */
   readonly recorded: readonly { readonly starts_at: string; readonly ends_at: string }[];
@@ -101,6 +103,25 @@ export interface HoursRequests {
   readonly locations: readonly { readonly id: string; readonly name: string; readonly timezone: string }[];
   readonly requests: readonly HoursRequestItem[];
 }
+
+/** One clock as the team sees it: pressed, the start used, later starts and a discard with its reason (migration 282). */
+export interface ClockHistoryItem {
+  readonly id: string;
+  readonly person_id: string;
+  readonly name: string;
+  readonly location_id: string;
+  readonly location_name: string;
+  readonly timezone: string;
+  readonly kind: "shift" | "coverage";
+  readonly shift_starts_at: string;
+  readonly shift_ends_at: string;
+  readonly pressed_at: string;
+  readonly started_at: string;
+  readonly stopped_at: string | null;
+  readonly status: "open" | "finished" | "cancelled";
+  readonly changes: readonly { readonly kind: "start_changed" | "discarded"; readonly from_at: string; readonly to_at: string | null; readonly reason: string | null; readonly at: string }[];
+}
+export interface ClockHistory { readonly as_of: string; readonly clocks: readonly ClockHistoryItem[] }
 
 async function one<T>(pool: DatabasePool, sql: string, values: readonly unknown[]): Promise<T> {
   return withApplicationTransaction(pool, async (client) => {
@@ -117,6 +138,10 @@ export function readTeamHours(pool: DatabasePool, input: { readonly sessionId: s
 
 export function readHoursRequests(pool: DatabasePool, input: { readonly sessionId: string; readonly locationId: string | null; readonly decidedSince: string }): Promise<HoursRequests> {
   return one(pool, "SELECT bm.hours_requests($1,$2,$3::date) AS result", [input.sessionId, input.locationId, input.decidedSince]);
+}
+
+export function readClockHistory(pool: DatabasePool, input: { readonly sessionId: string; readonly locationId: string | null; readonly from: string; readonly through: string }): Promise<ClockHistory> {
+  return one(pool, "SELECT bm.hours_clock_history($1,$2,$3::date,$4::date) AS result", [input.sessionId, input.locationId, input.from, input.through]);
 }
 
 export function readMyHours(pool: DatabasePool, input: { readonly sessionId: string; readonly weekStart: string }): Promise<HoursWeek> {

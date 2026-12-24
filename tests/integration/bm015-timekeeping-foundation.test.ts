@@ -37,6 +37,7 @@ import {
   type TimeLogCorrectionInput,
   TimekeepingAuthorizationError
 } from "@bm/database";
+import { clockedWhole } from "../support/own-clock.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -294,6 +295,7 @@ async function scheduledLogFixture(
   const published = await publishSchedule(target, [scheduledAssignment(employeeLocationId, assignmentOverrides)], label);
   const assignmentId = published.assignmentIds[0];
   if (assignmentId === undefined) throw new Error("Published assignment missing.");
+  await clockedWhole(inspector, assignmentId);
   const log = await createTimeLog(pool, {
     sessionId: subject.sessionId,
     locationId: target.locationId,
@@ -478,6 +480,7 @@ async function temporaryLogFixture(label: string, options: {
     reason: `Synthetic ${label} temporary work coverage`,
     idempotencyKey: randomUUID()
   });
+  await clockedWhole(inspector, grant.temporaryCoverageGrantId);
   const log = await createTimeLog(pool, {
     sessionId: subject.sessionId,
     locationId: target.locationId,
@@ -1173,7 +1176,7 @@ describe("BM-015 timekeeping foundation", () => {
     const tempSubject = await employee(temporary, "bm015-correct-temporary-employee");
     const tempEmployeeLocationId = requireEmployeeLocationId(tempSubject, "temporary employee");
     await grantOperations(temporary, tempSubject.membershipId, temporary.locationId, ["view", "create", "edit"]);
-    await createTemporaryCoverageGrantForSubject(pool, {
+    const tempGrant = await createTemporaryCoverageGrantForSubject(pool, {
       sessionId: temporary.owner.sessionId,
       locationId: temporary.locationId,
       subjectMembershipId: tempSubject.membershipId,
@@ -1184,6 +1187,7 @@ describe("BM-015 timekeeping foundation", () => {
       reason: "Synthetic BM-015 temporary work coverage",
       idempotencyKey: randomUUID()
     });
+    await clockedWhole(inspector, tempGrant.temporaryCoverageGrantId);
     const tempLog = await createTimeLog(pool, {
       sessionId: tempSubject.sessionId,
       locationId: temporary.locationId,

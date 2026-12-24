@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { createScheduleVersion, delegatePermission, publishScheduleVersion } from "../../packages/database/dist/index.js";
+import { clockedWhole } from '../support/own-clock.js';
 import {
   actorContext, createHttpTenant, createTenantActor, inspectionPool, mutationHeaders, runtimePool
 } from "./bm013-http-helpers.js";
@@ -167,6 +168,12 @@ test("BM-015 exposes all 22 contracted workforce operations over authenticated H
     const wrongLocationCreate = await owner.request.post(`/api/v1/locations/${target.locations[1]}/time-logs`, {
       headers: idempotent(), data: timeBody });
     expect(wrongLocationCreate.status()).toBe(403);
+    // Owner, 23 Dec 2026: a person's own time has to be on their own clock; without one it is refused, not saved.
+    const unclocked = await worker.request.post("/api/v1/me/time-logs", { headers: idempotent(), data: timeBody });
+    expect(unclocked.status()).toBe(422);
+    expect((await unclocked.json() as { message: string }).message).toContain("a manager or the owner has to approve it");
+    const clockPool = inspectionPool();
+    try { await clockedWhole(clockPool, shiftAssignmentId); } finally { await clockPool.end(); }
     const ownCreate = await worker.request.post("/api/v1/me/time-logs", { headers: idempotent(), data: timeBody });
     const ownCreatePayload = await ownCreate.json();
     expect(ownCreate.status(), JSON.stringify(ownCreatePayload)).toBe(201);

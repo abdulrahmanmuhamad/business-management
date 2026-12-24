@@ -17,6 +17,7 @@ import {
   startWorkClock,
   updateWorkClock
 } from "@bm/database";
+import { pressedAt } from "../support/own-clock.js";
 
 // Owner decision, 12 Nov 2026: Clock in is kept on the server, managers see who is clocked in, the start time can be
 // changed before Clock out.
@@ -81,10 +82,16 @@ describe("server-side clock", () => {
     }
   });
 
-  it("clocks in with an earlier start, once, and the manager sees it", async () => {
-    const started = await startWorkClock(pool, { sessionId: workerSession, locationId: location, kind: "shift", sourceId: liveShift, startedAt: iso(liveStart + 600_000) });
+  it("always starts when Clock in is pressed, once, and the manager sees it", async () => {
+    // Owner, 23 Dec 2026: an earlier start is a request, never a start.
+    await expect(startWorkClock(pool, { sessionId: workerSession, locationId: location, kind: "shift", sourceId: liveShift, startedAt: iso(liveStart + 600_000) }))
+      .rejects.toMatchObject({ code: "BM422", constraint: "own_time_needs_approval" });
+    const started = await startWorkClock(pool, { sessionId: workerSession, locationId: location, kind: "shift", sourceId: liveShift, startedAt: null });
     clock = { id: started.clock.id, version: started.clock.version };
-    expect(Date.parse(started.clock.started_at)).toBe(liveStart + 600_000);
+    expect(Math.abs(Date.parse(started.clock.started_at) - Date.now())).toBeLessThan(5_000);
+    expect(started.clock.pressed_at).toBe(started.clock.started_at);
+    // The rest of this file needs a clock that was pressed ten minutes into the shift.
+    await pressedAt(inspect, clock.id, iso(liveStart + 600_000));
     await expect(startWorkClock(pool, { sessionId: workerSession, locationId: location, kind: "shift", sourceId: liveShift, startedAt: null }))
       .rejects.toMatchObject({ code: "BM409" });
     expect((await getMyWorkClock(pool, { sessionId: workerSession })).clock?.id).toBe(clock.id);
@@ -108,9 +115,12 @@ describe("server-side clock", () => {
     };
     await expect(updateWorkClock(pool, { sessionId: workerSession, clockId: clock.id, expectedVersion: clock.version + 3, action: "break_start", startedAt: null }))
       .rejects.toMatchObject({ code: "BM409" });
-    await expect(updateWorkClock(pool, { sessionId: otherSession, clockId: clock.id, expectedVersion: clock.version, action: "cancel", startedAt: null }))
+    await expect(updateWorkClock(pool, { sessionId: otherSession, clockId: clock.id, expectedVersion: clock.version, action: "finish", startedAt: null }))
       .rejects.toMatchObject({ code: "BM404" });
-    expect(Date.parse((await step("adjust_start", iso(liveStart + 300_000))).clock?.started_at ?? "")).toBe(liveStart + 300_000);
+    await expect(step("adjust_start", iso(liveStart + 300_000))).rejects.toMatchObject({ code: "BM422", constraint: "own_time_needs_approval" });
+    expect(Date.parse((await step("adjust_start", iso(liveStart + 900_000))).clock?.started_at ?? "")).toBe(liveStart + 900_000);
+    // Back to the press is still free.
+    expect(Date.parse((await step("adjust_start", iso(liveStart + 600_000))).clock?.started_at ?? "")).toBe(liveStart + 600_000);
     expect((await step("break_start")).clock?.break_started_at).not.toBeNull();
     await new Promise((done) => setTimeout(done, 1100));
     const ended = await step("break_end");

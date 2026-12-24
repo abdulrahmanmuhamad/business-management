@@ -3,10 +3,11 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  addTenantMembership, assignLocation, createDatabasePool, createOwnTimeLog, createScheduleVersion, createTenantFoundation,
+  addTenantMembership, assignLocation, createDatabasePool, createOwnTimeLog, discardWorkClock, createScheduleVersion, createTenantFoundation,
   provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readMyHours, readTeamHours, saveHoursSettings,
   startWorkClock, submitOwnUnscheduledWork, updateWorkClock, type HoursPerson
 } from "@bm/database";
+import { clockedWhole } from "../support/own-clock.js";
 
 // Owner, 14 Nov 2026: Hours redesign. The team week across locations, late is marked even under the on-time minutes, paid time
 // uses the scheduled time within them, settings per location, clock in up to two hours early.
@@ -60,6 +61,7 @@ beforeAll(async () => {
   }
   const log = (name: string, late: number) => createOwnTimeLog(pool, { sessionId: workerSession, employeeLocationId: worker.relation, shiftAssignmentId: shifts[name]?.id ?? "",
     startsAt: iso((shifts[name]?.start ?? 0) + late * minute), endsAt: iso(shifts[name]?.end ?? 0), breaks: [], idempotencyKey: randomUUID() });
+  for (const name of ["late3", "late15"]) await clockedWhole(inspect, shifts[name]?.id ?? "");
   await log("late3", 3); await log("late15", 15);
   await submitOwnUnscheduledWork(pool, { sessionId: workerSession, employeeLocationId: worker.relation, startsAt: iso(shifts.late3?.end ?? 0),
     endsAt: iso((shifts.late3?.end ?? 0) + 30 * minute), breaks: [], reason: "Covered until the next shift", idempotencyKey: randomUUID() });
@@ -107,6 +109,6 @@ describe("Hours redesign", () => {
       .rejects.toMatchObject({ code: "BM422" });
     expect(day(await team("soon"), "soon")).toMatchObject({ status: "on_shift", late_seconds: "0" });
     expect(person(await team("soon"))?.clock).toMatchObject({ kind: "shift", overdue: false });
-    await updateWorkClock(pool, { sessionId: workerSession, clockId: started.clock.id, expectedVersion: started.clock.version, action: "cancel", startedAt: null });
+    await discardWorkClock(pool, { sessionId: workerSession, clockId: started.clock.id, expectedVersion: started.clock.version, reason: "Synthetic mistake" });
   });
 });

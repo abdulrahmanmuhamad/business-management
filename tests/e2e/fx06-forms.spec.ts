@@ -6,6 +6,7 @@ import {
   settlePosReading, type PosReading
 } from '@bm/database';
 import { actorContext, createHttpTenant, createSupportActor, createTenantActor, inspectionPool, mutationHeaders, runtimePool, withInspectionTenant, type HttpActor } from './bm013-http-helpers';
+import { pressedAt } from '../support/own-clock';
 import { closePanel, openEntry } from './transactions-helpers';
 import { openRoleAndStores } from './owner-access-helpers';
 
@@ -518,17 +519,26 @@ test('Clock: the early start and the start change are kept and reopen on return;
     await panel.getByRole('button', { name: 'Cancel' }).click();
     await panel.getByRole('button', { name: 'I started earlier' }).click();
     await expect(panel.getByLabel('I started at')).not.toHaveValue(early);
-    // Clocked in with the earlier start (sent through the same form).
+    // Clocked in now; the earlier start goes to approval (owner, 23 Dec 2026).
     await panel.getByLabel('I started at').fill(early);
-    await panel.getByRole('form', { name: 'Clock in with an earlier start' }).getByRole('button', { name: 'Clock in' }).click();
+    await panel.getByLabel('Why?').fill('Opened for the delivery');
+    await panel.getByRole('button', { name: 'Clock in and send for approval' }).click();
+    await expect(panel.getByText('Waiting for approval:')).toBeVisible();
     await panel.getByRole('button', { name: 'Change start time' }).click();
-    const later = new Date(start - 20 * 60_000).toISOString().slice(0, 16);
-    await panel.getByLabel('I started at').fill(later);
+    const pressed = await panel.getByLabel('I started at').inputValue();
+    await panel.getByLabel('I started at').fill(new Date(start - 20 * 60_000).toISOString().slice(0, 16));
     await expectLeaveAsks(page, true, 'Clock start time', 'My schedule');
     await panel.getByRole('button', { name: 'Cancel' }).click();
     await panel.getByRole('button', { name: 'Change start time' }).click();
-    await expect(panel.getByLabel('I started at')).toHaveValue(early);
+    await expect(panel.getByLabel('I started at')).toHaveValue(pressed);
     await panel.getByRole('button', { name: 'Cancel' }).click();
+    // As if Clock in had been pressed 20 minutes before the shift: those minutes can be asked for after clocking out.
+    const inspect = inspectionPool();
+    try {
+      const open = await inspect.query<{ id: string }>("SELECT id FROM bm.work_clocks WHERE membership_id=$1 AND status='open'", [employee.membershipId]);
+      await pressedAt(inspect, open.rows[0]?.id ?? '', new Date(start - 20 * 60_000).toISOString());
+    } finally { await inspect.end(); }
+    await page.reload();
     // Clock out before the shift: the minutes are extra time; a typed reason is guarded; Cancel puts the default back.
     await panel.getByRole('button', { name: 'Clock out' }).click();
     const extra = page.getByRole('group', { name: 'Extra time' });

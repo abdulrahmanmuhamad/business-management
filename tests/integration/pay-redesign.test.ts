@@ -7,6 +7,7 @@ import {
   delegatePermission, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readMyPay, readPayAdvances, readPayPerson,
   readPaySettings, readTeamPay, recordAdvancePaidBack, recordPay, requestOwnAdvance, savePaySettings, setPayRate, setPaySchedule
 } from "@bm/database";
+import { clockedWhole } from "../support/own-clock.js";
 
 // Owner, 14 Nov 2026: Pay redesign. Hours × rate per pay period, pay schedules, paying all or part with a photo, rates only by
 // the owner or managers the owner allows, advances only by the owner with money paid back by date.
@@ -65,6 +66,7 @@ beforeAll(async () => {
     assignments: [{ employeeLocationId: worker, localDate: shiftDay, localStartAt: iso(start).slice(0, 19), localEndAt: iso(start + 8 * hour).slice(0, 19),
       resolvedStartAt: iso(start), resolvedEndAt: iso(start + 8 * hour), startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ["operations"], overlapApproved: false }] });
   const shift = (await inspect.query<{ id: string }>("SELECT id FROM bm.shift_assignments WHERE employee_location_assignment_id=$1", [worker])).rows[0]?.id ?? "";
+  await clockedWhole(inspect, shift);
   await createOwnTimeLog(pool, { sessionId: workerSession, employeeLocationId: worker, shiftAssignmentId: shift, startsAt: iso(start + 3 * minute),
     endsAt: iso(start + 8 * hour), breaks: [], idempotencyKey: randomUUID() });
 });

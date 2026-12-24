@@ -189,6 +189,10 @@ export function workforceDatabaseError(error: unknown, detail = false): Response
   if (databaseErrorCode(error) === "BM409" && error !== null && typeof error === "object" && "constraint" in error && error.constraint === "extra_time_overlaps_recorded") {
     return workforceError("STATE_CONFLICT", 409, "Some of these hours are already recorded for that day, so they can't be added twice. Only the hours that aren't recorded yet can be sent or approved.");
   }
+  // A person's own time beyond their clock is paid only once approved (owner, 23 Dec 2026; migration 282).
+  if (error !== null && typeof error === "object" && "constraint" in error && error.constraint === "own_time_needs_approval") {
+    return workforceError("INVALID_FIELDS", 422, "This adds time that is not on your clock, so a manager or the owner has to approve it. Use Fix my time or Ask for extra time to send it.");
+  }
   switch (databaseErrorCode(error)) {
     case "BM403": return workforceError("FORBIDDEN", 403, "You can't make this change. Ask the owner if you think you should be able to.");
     case "BM404": case "P0002": case "23503": return workforceError("NOT_FOUND", 404, "This record isn't here any more. Refresh the page.");

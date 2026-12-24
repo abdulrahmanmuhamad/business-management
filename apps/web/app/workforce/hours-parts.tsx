@@ -1,6 +1,6 @@
 "use client";
 
-import type { HoursRecordRef, HoursRequestItem } from "@bm/database";
+import type { ClockHistoryItem, HoursRecordRef, HoursRequestItem } from "@bm/database";
 import { useState, type ReactNode } from "react";
 import { apiGet, apiSend, idempotencyKey, intentAt } from "../module-client-utils";
 import { clockTime, duration } from "./clock-panel";
@@ -142,12 +142,51 @@ export function RequestCard({ item, onDone, onOpenDay }: { readonly item: HoursR
   return <article className="hp-card hp-request hours-ask" aria-label={`${item.name}: extra time`}>
     <div className="hp-request__who"><span className="hp-avatar" aria-hidden="true">{initials(item.name)}</span>
       <span><strong>{item.name} · {item.location_name}</strong><small>{dayLabel(item.starts_at, item.timezone)} · {rangeText(item.starts_at, item.ends_at, item.timezone)}</small></span>
-      <span className="hp-chip hp-chip--wait">Waiting</span></div>
+      <span className="hp-chip hp-chip--wait">{item.pressed_at ? "Earlier start" : "Waiting"}</span></div>
     <Timeline timeZone={item.timezone} rows={[{ label: "Clocked", kind: "clock", spans: recorded }, { label: "Asked to add", kind: "ask", spans: [[ms(item.starts_at), ms(item.ends_at)]] }]} />
+    {item.pressed_at && <div className="hp-facts">
+      <div className="hp-fact"><span>Pressed Clock in</span><strong>{clockTime(item.pressed_at, item.timezone)}</strong></div>
+      <div className="hp-fact"><span>Says the start was</span><strong>{clockTime(item.starts_at, item.timezone)}</strong></div></div>}
     <p className="hp-muted"><strong>{askLine(summary)}</strong>{summary.parts.length === 1 && summary.clockedSeconds >= 60 && summary.parts[0] ? ` — only ${rangeText(summary.parts[0][0], summary.parts[0][1], item.timezone)} is new` : ""}</p>
     <p className="hp-muted">“{item.reason}”</p>
     {item.can_decide ? <AskActions ask={item} summary={summary} who={item.name} onDone={onDone}
       extra={onOpenDay && <button type="button" className="hp-link" onClick={() => onOpenDay(item)}>Open the day</button>} />
       : <p className="hp-muted">You can see this request, but only someone who approves at {item.location_name} can decide it.</p>}
   </article>;
+}
+
+const dayTime = (value: string, timeZone: string) => `${dayLabel(value, timeZone)} ${clockTime(value, timeZone)}`;
+/** A clock that started before it was pressed: possible only before 23 Dec 2026, when that needed no approval. */
+export const startedBeforePress = (clock: ClockHistoryItem) => Date.parse(clock.pressed_at) - Date.parse(clock.started_at) >= 60_000;
+
+/** Later starts, discarded clocks and old earlier starts, newest first (owner, 23 Dec 2026). Nothing here waits for a decision. */
+export function ClockChanges({ clocks }: { readonly clocks: readonly ClockHistoryItem[] }) {
+  const rows = clocks.flatMap((clock) => [
+    ...(startedBeforePress(clock) ? [{ key: `${clock.id}-early`, at: clock.pressed_at, clock, chip: "Earlier, no approval", tone: "bad", text: "moved the start earlier",
+      line: `Pressed ${dayTime(clock.pressed_at, clock.timezone)}, counted from ${clockTime(clock.started_at, clock.timezone)}` }] : []),
+    ...clock.changes.map((change, index) => change.kind === "discarded"
+      ? { key: `${clock.id}-${index}`, at: change.at, clock, chip: "Discarded", tone: "bad", text: "discarded a clock", line: `${dayTime(change.at, clock.timezone)}, started ${clockTime(change.from_at, clock.timezone)} · “${change.reason ?? ""}”` }
+      : { key: `${clock.id}-${index}`, at: change.at, clock, chip: "Start changed", tone: "warn", text: "changed the start", line: `${dayTime(change.from_at, clock.timezone)} to ${clockTime(change.to_at, clock.timezone)}` })
+  ]).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  return <section className="hp-card" aria-label="Clock changes"><h2>Clock changes</h2><p className="hp-muted">For your information. Nothing to approve.</p>
+    {rows.length === 0 ? <p className="field-note">No clock was changed or discarded.</p> : <ul className="hp-list">{rows.map((row) => <li key={row.key}>
+      <span className="hp-avatar" aria-hidden="true">{initials(row.clock.name)}</span>
+      <span><span><strong>{row.clock.name}</strong> {row.text}</span><small>{row.clock.location_name} · {row.line}</small></span>
+      <span className={`hp-chip hp-chip--${row.tone}`}>{row.chip}</span></li>)}</ul>}
+  </section>;
+}
+
+/** One day's clocks, step by step: pressed, start changes, clocked out or discarded. */
+export function ClockSteps({ clocks }: { readonly clocks: readonly ClockHistoryItem[] }) {
+  if (clocks.length === 0) return null;
+  const steps = [...clocks].reverse().flatMap((clock) => {
+    const at = (value: string) => dayTime(value, clock.timezone);
+    return [{ key: `${clock.id}-in`, title: "Pressed Clock in", line: at(clock.pressed_at) },
+      ...(startedBeforePress(clock) ? [{ key: `${clock.id}-early`, title: `Start moved earlier, to ${clockTime(clock.started_at, clock.timezone)}`, line: "Before earlier starts needed approval" }] : []),
+      ...clock.changes.map((change, index) => change.kind === "discarded" ? { key: `${clock.id}-${index}`, title: "Discarded the clock", line: `${at(change.at)} · “${change.reason ?? ""}”` }
+        : { key: `${clock.id}-${index}`, title: `Start changed from ${clockTime(change.from_at, clock.timezone)} to ${clockTime(change.to_at, clock.timezone)}`, line: at(change.at) }),
+      ...(clock.stopped_at && clock.status !== "cancelled" ? [{ key: `${clock.id}-out`, title: "Clocked out", line: at(clock.stopped_at) }] : [])];
+  });
+  return <section className="hp-card" aria-label="Clock history"><h3>Clock history</h3>
+    <ol className="hp-steps">{steps.map((step) => <li key={step.key}><strong>{step.title}</strong><small>{step.line}</small></li>)}</ol></section>;
 }

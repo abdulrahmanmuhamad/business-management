@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useToast } from "../toast";
+import { useConfirm } from "../confirm-dialog";
 import { KeptForm, forgetKept, formScopeKey, unsavedForms } from "../form-session";
 import { locationLocalDateTimeToInstant } from "../../lib/location-local-time";
 import { storeTimeInput } from "../../lib/pnc-review-form";
@@ -53,13 +54,17 @@ export function ExtraTimeAsk({ extras, controls, onDone, locationId = "" }: { re
   </div>;
 }
 
+const clockNow = () => Date.now();
+
 /** The big clock card at the top of My hours. */
-export function ClockPanel({ controls }: { readonly controls: WorkClockControls }) {
-  const toast = useToast();
+export function ClockPanel({ controls, onAsked }: { readonly controls: WorkClockControls; readonly onAsked?: () => void }) {
+  const toast = useToast(), confirm = useConfirm();
   const { now, clock, shifts, coverage, loaded, busy, error } = controls;
   // FX-06: an unsaved start-time edit reopens with its typing when the person comes back.
   const keptStart = (kind: string, locationId: string) => unsavedForms().some((item) => item.key === formScopeKey(`${kind}:new`, { locationId }));
   const [editing, setEditing] = useState(false);
+  // Held here so the typing survives the moment between clocking in and sending the request.
+  const [startAt, setStartAt] = useState(""), [startReason, setStartReason] = useState(""), [startProblem, setStartProblem] = useState<string | null>(null);
   const [extras, setExtras] = useState<readonly ExtraTime[]>([]);
   const target = clockableShift(shifts, now);
   // FX-06: once the clock and shifts are known, an unsaved start-time edit reopens with its typing (the panel mounts before
@@ -69,19 +74,53 @@ export function ClockPanel({ controls }: { readonly controls: WorkClockControls 
     if (!loaded || reopened.current) return;
     reopened.current = true;
     const kept = clock !== null ? keptStart("clock.start-change", clock.location_id) : keptStart("clock.start-earlier", target?.locationId ?? coverage.find((item) => Date.parse(item.startsAt) <= now && now < Date.parse(item.endsAt))?.locationId ?? "");
-    if (kept) queueMicrotask(() => setEditing(true));
-  }, [loaded, clock, target, coverage, now]);
+    if (kept) queueMicrotask(() => { setStartAt(storeTimeInput(clock ? clock.started_at : target?.startsAt, clock ? controls.timezoneOf(clock.location_id) : target?.timezone ?? "UTC")); setEditing(true); });
+  }, [loaded, clock, target, coverage, now, controls]);
   const runningCoverage = coverage.find((item) => Date.parse(item.startsAt) <= now && now < Date.parse(item.endsAt)) ?? null;
   const upcoming = shifts.find((shift) => !shift.recorded && Date.parse(shift.startsAt) - EARLY_CLOCK_IN_MS > now) ?? null;
   const tz = clock ? controls.timezoneOf(clock.location_id) : target?.timezone ?? upcoming?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const onBreak = clock?.break_started_at != null;
   const source = () => target ? { kind: "shift" as const, id: target.id, locationId: target.locationId } : { kind: "coverage" as const, id: runningCoverage?.id ?? "", locationId: runningCoverage?.locationId ?? "" };
 
-  const readStart = (form: HTMLFormElement) => {
-    const value = String(new FormData(form).get("started_at") ?? "").trim();
-    const result = locationLocalDateTimeToInstant(value, tz);
-    if (!result.ok) { controls.setError("Enter a valid start time."); return null; }
-    return result.instant;
+  const minute = (value: number) => Math.floor(value / 60_000);
+  /** What the typed start means: before the press is a request, after it a later start, null when it cannot be read. */
+  const readStart = () => {
+    const result = locationLocalDateTimeToInstant(startAt, tz);
+    if (!result.ok) return null;
+    const at = Date.parse(result.instant), pressed = clock ? Date.parse(clock.pressed_at) : now;
+    return { instant: result.instant, at, pressed, earlier: minute(at) < minute(pressed), same: minute(at) === minute(pressed) };
+  };
+  const openStart = () => {
+    setStartAt(storeTimeInput(clock ? clock.started_at : target?.startsAt ?? runningCoverage?.startsAt, tz)); setStartReason(""); setStartProblem(null); setEditing(true);
+  };
+  const closeStart = () => { setEditing(false); setStartProblem(null); };
+  const saveStart = async () => {
+    const wanted = readStart();
+    setStartProblem(null);
+    if (wanted === null) { setStartProblem("Enter a valid start time."); return; }
+    if (wanted.at > clockNow()) { setStartProblem("The start can't be later than now."); return; }
+    if (!wanted.earlier) {
+      if (clock === null) { setStartProblem("That is not earlier than now. Press Clock in instead."); return; }
+      if (await controls.adjustStart(wanted.same ? clock.pressed_at : wanted.instant) !== undefined) { closeStart(); toast.success("Start time changed."); }
+      return;
+    }
+    if (controls.earlierAsked) { setStartProblem("You already asked for an earlier start. It is waiting for a manager or the owner."); return; }
+    const opens = (clock ? Date.parse(clock.source_starts_at) : Date.parse(target?.startsAt ?? runningCoverage?.startsAt ?? "")) - EARLY_CLOCK_IN_MS;
+    if (wanted.at < opens) { setStartProblem("That is more than two hours before your shift. Use Ask for extra time under the week."); return; }
+    if (startReason.trim() === "") { setStartProblem("Say why you are asking for an earlier start."); return; }
+    const running = clock ?? await controls.clockIn(source());
+    if (!running) return;
+    if (await controls.askEarlier(running, wanted.instant, startReason.trim())) {
+      closeStart(); onAsked?.();
+      toast.success(clock === null ? "Clocked in. Your earlier start was sent for approval." : "Sent for approval.");
+    }
+  };
+  const discard = async () => {
+    if (clock === null) return;
+    const worked = duration(((clock.stopped_at ? Date.parse(clock.stopped_at) : clockNow()) - Date.parse(clock.started_at)) / 1000);
+    const answer = await confirm({ title: "Discard this clock?", tone: "danger", confirmLabel: "Discard it", cancelLabel: "Keep my clock", reason: { label: "Why", required: true },
+      message: `This cancels the clock as if you never clocked in. The ${worked} on it will not be saved or paid. Managers and the owner can see that you discarded it, and why.` });
+    if (answer.confirmed && await controls.discard(answer.reason)) { closeStart(); toast.success("Clock discarded."); }
   };
   const clockOut = async () => {
     const coverageClock = clock?.kind === "coverage";
@@ -90,6 +129,22 @@ export function ClockPanel({ controls }: { readonly controls: WorkClockControls 
     toast.success(coverageClock ? "Clocked out. Your coverage time was sent to a manager for approval." : "Clocked out. Your time is saved.");
     setExtras(result);
   };
+
+  const wanted = editing ? readStart() : null, asks = wanted?.earlier === true;
+  const startForm = <KeptForm key={clock ? "change" : "earlier"} kind={clock ? "clock.start-change" : "clock.start-earlier"} locationId={clock?.location_id ?? source().locationId}
+    label={clock ? "Clock start time" : "Clock-in start time"} className="clock-start" aria-label={clock ? "Change start time" : "Clock in with an earlier start"}
+    onSubmit={(event) => { event.preventDefault(); void saveStart(); }}>
+    {clock && <p className="clock-start__pressed"><span>You pressed Clock in</span><strong>{clockTime(clock.pressed_at, tz)}</strong></p>}
+    <label className="form-field"><span>I started at</span><input name="started_at" type="datetime-local" required value={startAt} onChange={(event) => setStartAt(event.target.value)} /></label>
+    {asks && <>
+      <label className="form-field"><span>Why?</span><input name="reason" maxLength={400} value={startReason} onChange={(event) => setStartReason(event.target.value)} /></label>
+      <div className="clock-start__ask" aria-live="polite"><p><span>Asked, waiting</span><strong>{clockTime(wanted.instant, tz)} – {clockTime(new Date(wanted.pressed).toISOString(), tz)} · {duration((wanted.pressed - wanted.at) / 1000)}</strong></p>
+        <p><span>Counted now</span><span>from {clockTime(new Date(wanted.pressed).toISOString(), tz)}</span></p></div></>}
+    <p className="field-note">Your clock keeps the time you pressed. Earlier time is paid only if a manager or the owner approves it.{clock ? " A later start is saved right away." : ""}</p>
+    {startProblem && <p className="clock-panel__error" role="alert">{startProblem}</p>}
+    <div className="module-toolbar"><button type="submit" className="module-button" disabled={busy}>{clock === null ? "Clock in and send for approval" : asks ? "Send for approval" : "Save start time"}</button>
+      <button type="button" className="module-button module-button--secondary" onClick={() => { forgetKept(clock ? "clock.start-change:new" : "clock.start-earlier:new", { locationId: clock?.location_id ?? source().locationId }, false); closeStart(); }}>Cancel</button></div>
+  </KeptForm>;
 
   return <section className="clock-panel" aria-label="Clock in / Clock out">
     {!loaded ? <p>Checking your clock…</p> : clock !== null ? <>
@@ -100,17 +155,17 @@ export function ClockPanel({ controls }: { readonly controls: WorkClockControls 
         <p>Clocked in {clockTime(clock.started_at, tz)}, {duration((Date.parse(clock.source_starts_at) - Date.parse(clock.started_at)) / 1000)} before your shift. Pay counts from {clockTime(clock.source_starts_at, tz)}; you can ask for the early minutes when you clock out.</p>}
       {!clock.stopped_at && now >= Date.parse(clock.source_ends_at) && <p>Time after {clockTime(clock.source_ends_at, tz)} is paid only if a manager approves it. Clock out, then ask for it.</p>}
       {clock.stopped_at && <p>Your time is not saved yet.</p>}
-      {editing && !clock.stopped_at ? <KeptForm kind="clock.start-change" locationId={clock.location_id} label="Clock start time" className="clock-panel__edit" aria-label="Change start time" onSubmit={(event) => { event.preventDefault(); const value = readStart(event.currentTarget); if (value) void controls.adjustStart(value).then((done) => { if (done !== undefined) { setEditing(false); toast.success("Start time changed."); } }); }}>
-        <label className="form-field"><span>I started at</span><input name="started_at" type="datetime-local" required defaultValue={storeTimeInput(clock.started_at, tz)} /></label>
-        <div className="module-toolbar"><button type="submit" className="module-button" disabled={busy}>Save start time</button><button type="button" className="module-button module-button--secondary" onClick={() => { forgetKept("clock.start-change:new", { locationId: clock.location_id }, false); setEditing(false); }}>Cancel</button></div>
-      </KeptForm> : null}
+      {!clock.stopped_at && <p>You pressed Clock in at {clockTime(clock.pressed_at, tz)}.{minute(Date.parse(clock.started_at)) !== minute(Date.parse(clock.pressed_at)) ? ` Your clock counts from ${clockTime(clock.started_at, tz)}.` : ""}</p>}
+      {controls.earlierAsked && <p className="clock-panel__waiting"><strong>Waiting for approval: {duration((Date.parse(controls.earlierAsked.ends_at) - Date.parse(controls.earlierAsked.starts_at)) / 1000)}</strong><br />
+        {clockTime(controls.earlierAsked.starts_at, tz)} – {clockTime(controls.earlierAsked.ends_at, tz)}. It is not counted yet.</p>}
+      {editing && !clock.stopped_at ? startForm : null}
       <div className="clock-panel__actions">
         {!clock.stopped_at && now < Date.parse(clock.source_ends_at) && now >= Date.parse(clock.source_starts_at) && <button type="button" className="clock-panel__ghost" disabled={busy} onClick={() => void (onBreak ? controls.breakEnd() : controls.breakStart())}>{onBreak ? "End break" : "Start break"}</button>}
         <button type="button" className="clock-panel__main" disabled={busy} onClick={() => void clockOut()}>{clock.stopped_at ? "Save my time" : "Clock out"}</button>
       </div>
       <div className="clock-panel__links">
-        {!clock.stopped_at && !editing && <button type="button" className="text-link" onClick={() => setEditing(true)}>Change start time</button>}
-        <button type="button" className="text-link" disabled={busy} onClick={() => void controls.discard()}>Discard this clock</button>
+        {!clock.stopped_at && !editing && <button type="button" className="text-link" onClick={openStart}>Change start time</button>}
+        <button type="button" className="text-link" disabled={busy} onClick={() => void discard()}>Discard this clock</button>
       </div>
     </> : <>
       <h2>{target ? `${target.locationName} · shift ${clockTime(target.startsAt, target.timezone)} – ${clockTime(target.endsAt, target.timezone)}`
@@ -119,13 +174,10 @@ export function ClockPanel({ controls }: { readonly controls: WorkClockControls 
         : runningCoverage ? "Ready to clock in" : "Not clocked in"}</strong>
       {!target && !runningCoverage && <p>{upcoming ? `Clock in opens two hours before your next shift: ${new Intl.DateTimeFormat("en-US", { timeZone: upcoming.timezone, weekday: "short", hour: "numeric", minute: "2-digit" }).format(new Date(upcoming.startsAt))} at ${upcoming.locationName}.` : "You have no published shift to clock in to right now."}</p>}
       {target && now < Date.parse(target.startsAt) && <p>You can clock in early. Pay counts from {clockTime(target.startsAt, target.timezone)}; ask for the early minutes when you clock out.</p>}
-      {editing && (target || runningCoverage) ? <KeptForm kind="clock.start-earlier" locationId={target?.locationId ?? runningCoverage?.locationId ?? ""} label="Clock-in start time" className="clock-panel__edit" aria-label="Clock in with an earlier start" onSubmit={(event) => { event.preventDefault(); const value = readStart(event.currentTarget); if (value) void controls.clockIn(source(), value).then(() => setEditing(false)); }}>
-        <label className="form-field"><span>I started at</span><input name="started_at" type="datetime-local" required defaultValue={storeTimeInput(target?.startsAt ?? runningCoverage?.startsAt, tz)} /></label>
-        <div className="module-toolbar"><button type="submit" className="module-button" disabled={busy}>Clock in</button><button type="button" className="module-button module-button--secondary" onClick={() => { forgetKept("clock.start-earlier:new", { locationId: target?.locationId ?? runningCoverage?.locationId ?? "" }, false); setEditing(false); }}>Cancel</button></div>
-      </KeptForm> : <div className="clock-panel__actions">
+      {editing && (target || runningCoverage) ? startForm : <div className="clock-panel__actions">
         {(target || runningCoverage) && <button type="button" className="clock-panel__main" disabled={busy} onClick={() => void controls.clockIn(source())}>Clock in</button>}
       </div>}
-      {!editing && (target || runningCoverage) && <div className="clock-panel__links"><button type="button" className="text-link" onClick={() => setEditing(true)}>I started earlier</button></div>}
+      {!editing && (target || runningCoverage) && <div className="clock-panel__links"><button type="button" className="text-link" onClick={openStart}>I started earlier</button></div>}
     </>}
     {extras.length > 0 && <ExtraTimeAsk extras={extras} controls={controls} locationId={clock?.location_id ?? ""} onDone={() => setExtras([])} />}
     {error && <p className="clock-panel__error" role="alert">{error}</p>}

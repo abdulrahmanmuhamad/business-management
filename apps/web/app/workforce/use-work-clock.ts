@@ -15,6 +15,8 @@ export interface ServerClock {
   readonly source_id: string;
   readonly source_starts_at: string;
   readonly source_ends_at: string;
+  /** When Clock in was pressed: the clock never starts before it (migration 282). */
+  readonly pressed_at: string;
   readonly started_at: string;
   readonly break_started_at: string | null;
   readonly breaks: readonly { readonly starts_at: string; readonly ends_at: string }[];
@@ -22,7 +24,7 @@ export interface ServerClock {
 }
 interface HoursLocation { readonly id: string; readonly name: string; readonly timezone: string; readonly clock_in_reminder_minutes: number; readonly clock_out_reminder_minutes: number; readonly on_time_minutes: number }
 interface HoursDayLite { readonly kind: string; readonly shift_id: string | null; readonly planned_start: string | null; readonly planned_end: string | null; readonly status: string }
-interface HoursPersonLite { readonly employee_location_id: string; readonly location_id: string; readonly location_name: string; readonly timezone: string; readonly days: readonly HoursDayLite[] }
+interface HoursPersonLite { readonly employee_location_id: string; readonly location_id: string; readonly location_name: string; readonly timezone: string; readonly days: readonly HoursDayLite[]; readonly requests: readonly { readonly id: string; readonly starts_at: string; readonly ends_at: string }[] }
 interface HoursWeekLite { readonly locations: readonly HoursLocation[]; readonly people: readonly HoursPersonLite[] }
 export interface ExtraTime { readonly employeeLocationId: string; readonly startsAt: string; readonly endsAt: string; readonly why: "early" | "after" }
 export interface Coverage { readonly id: string; readonly locationId: string; readonly startsAt: string; readonly endsAt: string }
@@ -78,6 +80,13 @@ export function useWorkClock(enabled = true) {
     }
     return [...seen.values()].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
   }, [weeks]);
+  /** The earlier start already asked for on the running clock, still waiting. */
+  const earlierAsked = useMemo(() => {
+    if (clock === null) return null;
+    const pressed = Date.parse(clock.pressed_at);
+    return weeks.flatMap((week) => week.people).filter((person) => person.location_id === clock.location_id).flatMap((person) => person.requests)
+      .find((ask) => Math.abs(Date.parse(ask.ends_at) - pressed) < 60_000) ?? null;
+  }, [weeks, clock]);
   const locations = useMemo(() => new Map(weeks.flatMap((week) => week.locations).map((item) => [item.id, item])), [weeks]);
   const settingsFor = useCallback((locationId: string): ReminderMinutes => {
     const item = locations.get(locationId);
@@ -99,15 +108,32 @@ export function useWorkClock(enabled = true) {
     return result.clock;
   }
 
-  const clockIn = (target: { readonly kind: "shift" | "coverage"; readonly id: string; readonly locationId: string }, startedAt: string | null = null) => run(async () => {
+  /** Clock in starts now; an earlier start is asked for with askEarlier (owner, 23 Dec 2026). */
+  const clockIn = (target: { readonly kind: "shift" | "coverage"; readonly id: string; readonly locationId: string }) => run(async () => {
     const result = await apiSend<{ clock: ServerClock }>("/api/v1/me/clock", "POST",
-      { location_id: target.locationId, kind: target.kind, source_id: target.id, started_at: startedAt }, idempotencyKey("clock-in"));
+      { location_id: target.locationId, kind: target.kind, source_id: target.id, started_at: null }, idempotencyKey("clock-in"));
     setClock(result.clock);
+    return result.clock;
   });
   const breakStart = () => run(() => act("break_start"));
   const breakEnd = () => run(() => act("break_end"));
   const adjustStart = (startedAt: string) => run(() => act("adjust_start", startedAt));
-  const discard = () => run(async () => { await act("cancel"); await refresh(); });
+  const discard = (reason: string) => run(async () => {
+    if (clock === null) return;
+    await apiSend(`/api/v1/me/clock/${clock.id}/discard`, "POST", { expected_version: clock.version, reason }, idempotencyKey("clock-discard"));
+    setClock(null);
+    await refresh();
+    return true;
+  });
+  /** Time worked before Clock in was pressed: a request, paid only once a manager or the owner approves it. */
+  const askEarlier = (target: ServerClock, startsAt: string, reason: string) => run(async () => {
+    // A start moved later goes back to the press first, so the request and the clock meet.
+    if (Date.parse(target.started_at) > Date.parse(target.pressed_at)) await act("adjust_start", target.pressed_at, target);
+    await apiSend("/api/v1/me/unscheduled-work", "POST", { employee_location_id: target.employee_location_id, starts_at: startsAt,
+      ends_at: target.pressed_at, breaks: [], reason }, idempotencyKey("earlier-start"));
+    await refresh();
+    return true;
+  });
 
   /** Clock out and save the time. Returns the extra minutes (before the shift, after its end) the person may ask for. */
   const clockOut = () => run(async (): Promise<readonly ExtraTime[]> => {
@@ -138,6 +164,6 @@ export function useWorkClock(enabled = true) {
   });
 
   return { now, clock, shifts, coverage, loaded, busy, error, setError, refresh, settingsFor, timezoneOf,
-    clockIn, breakStart, breakEnd, adjustStart, discard, clockOut, askExtra };
+    clockIn, breakStart, breakEnd, adjustStart, askEarlier, earlierAsked, discard, clockOut, askExtra };
 }
 export type WorkClockControls = ReturnType<typeof useWorkClock>;

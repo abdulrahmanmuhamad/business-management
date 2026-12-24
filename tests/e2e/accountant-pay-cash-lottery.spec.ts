@@ -9,6 +9,7 @@ import {
   recordPay, redeemEnrollmentInvitation, setPayRate, setPaySchedule
 } from '@bm/database';
 import { actorContext, createCleanEvidence, createHttpTenant, inspectionPool, runtimePool, type HttpActor } from './bm013-http-helpers';
+import { clockedWhole } from '../support/own-clock';
 
 const ExcelJS = createRequire(resolve('apps/web/package.json'))('exceljs') as typeof ExcelJSModule;
 const minute = 60_000, hour = 3_600_000;
@@ -51,6 +52,7 @@ test('The accountant reads employee pay with rates, cash and bank with another L
     assignments: [{ employeeLocationId: worker, localDate: day, localStartAt: iso(start).slice(0, 19), localEndAt: iso(start + 8 * hour).slice(0, 19),
       resolvedStartAt: iso(start), resolvedEndAt: iso(start + 8 * hour), startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations'], overlapApproved: false }] });
   const shift = (await inspect.query<{ id: string }>('SELECT id FROM bm.shift_assignments WHERE employee_location_assignment_id=$1', [worker])).rows[0]?.id ?? '';
+  await clockedWhole(inspect, shift);
   await createOwnTimeLog(pool, { sessionId: workerSession, employeeLocationId: worker, shiftAssignmentId: shift, startsAt: iso(start), endsAt: iso(start + 8 * hour), breaks: [], idempotencyKey: randomUUID() });
   await setPayRate(pool, { sessionId: owner.sessionId, employeeLocationId: worker, hourlyRate: '15', effectiveFrom: '2026-01-01' });
   await setPaySchedule(pool, { sessionId: owner.sessionId, employeeLocationIds: [worker], frequency: 'monthly', payWeekday: null, anchor: null });

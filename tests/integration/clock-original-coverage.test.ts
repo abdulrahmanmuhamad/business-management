@@ -7,6 +7,7 @@ import {
   forceWorkClock, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion,
   revokeTemporaryCoverageGrantForSubject, setManagerAccess, startWorkClock
 } from "@bm/database";
+import { pressedAt } from "../support/own-clock.js";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 const runtimeUrl = process.env.TEST_DATABASE_URL, migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;
@@ -60,8 +61,10 @@ async function fixture(options: { published?: boolean; past?: boolean } = {}) {
   }
   const grant = await coverage();
   async function open(kind: "shift" | "coverage" = "coverage") {
-    return (await startWorkClock(pool, { sessionId: subject.session, locationId: location, kind,
-      sourceId: kind === "coverage" ? grant.temporaryCoverageGrantId : shift, startedAt: start })).clock.id;
+    const { id } = (await startWorkClock(pool, { sessionId: subject.session, locationId: location, kind,
+      sourceId: kind === "coverage" ? grant.temporaryCoverageGrantId : shift, startedAt: null })).clock;
+    await pressedAt(inspect, id, start);
+    return id;
   }
   const force = (clock: string, sessionId = owner, endAt = end, locationId = location) => forceWorkClock(pool, {
     sessionId, locationId, clockId: clock, endAt, reason: "Synthetic confirmed end"

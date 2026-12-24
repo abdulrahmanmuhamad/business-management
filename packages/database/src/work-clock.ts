@@ -12,6 +12,8 @@ export interface WorkClock {
   readonly source_id: string;
   readonly source_starts_at: string;
   readonly source_ends_at: string;
+  /** The moment Clock in was pressed (migration 282). The clock never starts before it. */
+  readonly pressed_at: string;
   readonly started_at: string;
   readonly break_started_at: string | null;
   readonly breaks: readonly { readonly starts_at: string; readonly ends_at: string }[];
@@ -20,7 +22,7 @@ export interface WorkClock {
   readonly clocked_out_at?: string | null;
   readonly status: "open";
 }
-export type WorkClockAction = "adjust_start" | "break_start" | "break_end" | "stop" | "finish" | "cancel";
+export type WorkClockAction = "adjust_start" | "break_start" | "break_end" | "stop" | "finish";
 export interface ClockedInPerson {
   readonly id: string;
   readonly person: string;
@@ -56,6 +58,12 @@ export function updateWorkClock(pool: DatabasePool, input: {
 }) {
   return call<{ clock: WorkClock | null; status: string }>(pool, "SELECT bm.work_clock_update($1,$2,$3,$4,$5) AS result",
     [input.sessionId, input.clockId, input.expectedVersion, input.action, input.startedAt]);
+}
+
+/** Discards my own clock. The clock and the reason stay in its history (migration 282). */
+export function discardWorkClock(pool: DatabasePool, input: { sessionId: string; clockId: string; expectedVersion: number; reason: string }) {
+  return call<{ clock: null; status: string }>(pool, "SELECT bm.work_clock_discard($1,$2,$3,$4) AS result",
+    [input.sessionId, input.clockId, input.expectedVersion, input.reason]);
 }
 
 export function listClockedIn(pool: DatabasePool, input: { sessionId: string; locationId: string }) {

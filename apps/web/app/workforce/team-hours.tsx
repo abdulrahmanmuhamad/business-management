@@ -1,14 +1,14 @@
 "use client";
 
 import { KeptNotice, useKeptForm, usePendingFinalization, finalizationUnconfirmed } from "../form-session";
-import type { HoursDay, HoursLocation, HoursPerson, HoursRecordRef, HoursRequest, HoursRequestItem, HoursRequests, HoursWeek } from "@bm/database";
+import type { ClockHistory, HoursDay, HoursLocation, HoursPerson, HoursRecordRef, HoursRequest, HoursRequestItem, HoursRequests, HoursWeek } from "@bm/database";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ModalDialog } from "../modal-dialog";
 import { apiGet, apiSend, idempotencyKey, intentAt } from "../module-client-utils";
 import { useToast } from "../toast";
 import { clockTime, duration } from "./clock-panel";
 import { DayBadges, DayList, dayLabel, dayViews, earlyLeaveMinutes, lateMinutes, type DayView } from "./hours-days";
-import { AskActions, ChangeClockTimes, RequestCard, Timeline, askLine, askSummary, firstName, initials, rangeText, type Span } from "./hours-parts";
+import { AskActions, ChangeClockTimes, ClockChanges, ClockSteps, RequestCard, Timeline, askLine, askSummary, firstName, initials, rangeText, type Span } from "./hours-parts";
 import "../hours-pay.css";
 import { mondayOf } from "./use-work-clock";
 import { zonedInstant } from "../cash/cash-format";
@@ -145,6 +145,13 @@ function DayPanel({ person, date, cell, onClose, onChanged, onFix }: { readonly 
   const asked = cell.waiting.map((ask) => [Date.parse(ask.starts_at), Date.parse(ask.ends_at)] as Span);
   const paid = cell.views.reduce((sum, view) => sum + (view.day.recorded_start || view.approved.length > 0 ? view.totalSeconds ?? 0 : 0), 0);
   const done = (text: string) => { toast.success(text); onChanged(); };
+  const [history, setHistory] = useState<ClockHistory | null>(null), [historyError, setHistoryError] = useState(false);
+  useEffect(() => {
+    let live = true;
+    apiGet<ClockHistory>(`/api/v1/hours/clock-history?from=${date}&through=${date}&location=${person.location_id}`)
+      .then((value) => { if (live) { setHistory(value); setHistoryError(false); } }).catch(() => { if (live) setHistoryError(true); });
+    return () => { live = false; };
+  }, [date, person.location_id]);
   const records = cell.views.flatMap((view) => view.day.records.map((record) => ({ record, day: view.day })));
   return <ModalDialog panel title={`${person.name} · ${dayLabel(`${date}T12:00:00Z`, "UTC")}`} sub={person.location_name} onClose={onClose}>
     <Timeline timeZone={tz} rows={[{ label: "Scheduled", kind: "plan", spans: plan }, { label: "Clocked", kind: "clock", spans: clocked }, { label: "Asked to add", kind: "ask", spans: asked }]} />
@@ -162,6 +169,7 @@ function DayPanel({ person, date, cell, onClose, onChanged, onFix }: { readonly 
         <span>“{ask.reason}”</span>
         <AskActions ask={{ ...ask, location_id: person.location_id }} summary={summary} who={person.name} onDone={done} />
       </div>; })}
+    {historyError ? <p className="hp-muted" role="status">The clock history could not be loaded.</p> : history && <ClockSteps clocks={history.clocks.filter((clock) => clock.person_id === person.person_id)} />}
     {records.map(({ record, day }) => <div key={record.id} className="module-stack">
       <ChangeClockTimes locationId={person.location_id} record={record} timeZone={tz} onSaved={done} />
       {onFix && <button type="button" className="hp-link" onClick={() => { onClose(); onFix(person.location_id, record, day); }}>Breaks and history</button>}
@@ -173,6 +181,14 @@ function DayPanel({ person, date, cell, onClose, onChanged, onFix }: { readonly 
 function RequestsView({ week, location, onChanged, onOpenDay }: { readonly week: string; readonly location: string; readonly onChanged: () => void; readonly onOpenDay: (item: HoursRequestItem) => void }) {
   const toast = useToast();
   const [data, setData] = useState<HoursRequests | null>(null), [error, setError] = useState<string | null>(null), [reload, setReload] = useState(0);
+  const [history, setHistory] = useState<ClockHistory | null>(null), [historyError, setHistoryError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    apiGet<ClockHistory>(`/api/v1/hours/clock-history?from=${shiftWeek(week, -28)}&through=${shiftWeek(week, 6)}${location ? `&location=${location}` : ""}`)
+      .then((value) => { if (live) { setHistory(value); setHistoryError(null); } })
+      .catch((problem: unknown) => { if (live) setHistoryError(problem instanceof Error ? problem.message : "Clock changes could not be loaded."); });
+    return () => { live = false; };
+  }, [week, location, reload]);
   useEffect(() => {
     let live = true;
     apiGet<HoursRequests>(`/api/v1/hours/requests?since=${shiftWeek(week, -28)}${location ? `&location=${location}` : ""}`).then((value) => { if (live) { setData(value); setError(null); } })
@@ -196,6 +212,7 @@ function RequestsView({ week, location, onChanged, onOpenDay }: { readonly week:
           <td><span className={`hp-chip ${item.state === "approved" ? "hp-chip--ok" : "hp-chip--bad"}`}>{item.state === "approved" ? "Approved" : "Declined"}</span></td>
           <td>{item.reviewed_by_me ? "You" : item.reviewed_by_name ?? "—"}{item.reviewed_at ? `, ${dayLabel(item.reviewed_at, item.timezone)}` : ""}</td></tr>)}</tbody>
       </table></div>}
+      {historyError ? <p role="alert" className="module-message module-message--error">{historyError}</p> : history && <ClockChanges clocks={history.clocks} />}
     </section>
   </div>;
 }

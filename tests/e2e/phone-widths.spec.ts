@@ -5,6 +5,7 @@ import {
   redeemEnrollmentInvitation, setPayRate, setPaySchedule
 } from '@bm/database';
 import { actorContext, createHttpTenant, inspectionPool, runtimePool, type HttpActor } from './bm013-http-helpers';
+import { clockedWhole } from '../support/own-clock';
 
 // Audit UX-04 / UX-05 (22 Nov 2026): no page may scroll sideways. Long station and LLC names made the accountant's
 // Where select wider than a phone; the owner's Pay table pushed the page 40px at tablet width.
@@ -44,6 +45,7 @@ test('Accountant pages fit 320 and 390px phones; the owner Pay page fits a 768px
     assignments: [{ employeeLocationId: worker, localDate: day, localStartAt: iso(start).slice(0, 19), localEndAt: iso(start + 8 * hour).slice(0, 19),
       resolvedStartAt: iso(start), resolvedEndAt: iso(start + 8 * hour), startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations'], overlapApproved: false }] });
   const shift = (await inspect.query<{ id: string }>('SELECT id FROM bm.shift_assignments WHERE employee_location_assignment_id=$1', [worker])).rows[0]?.id ?? '';
+  await clockedWhole(inspect, shift);
   await createOwnTimeLog(pool, { sessionId: workerSession, employeeLocationId: worker, shiftAssignmentId: shift, startsAt: iso(start), endsAt: iso(start + 8 * hour), breaks: [], idempotencyKey: randomUUID() });
   await setPayRate(pool, { sessionId: owner.sessionId, employeeLocationId: worker, hourlyRate: '15', effectiveFrom: '2026-01-01' });
   await setPaySchedule(pool, { sessionId: owner.sessionId, employeeLocationIds: [worker], frequency: 'monthly', payWeekday: null, anchor: null });

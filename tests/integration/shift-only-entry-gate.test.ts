@@ -26,6 +26,7 @@ import {
   publishScheduleVersion,
   type SafeDropCorrectionInput
 } from "@bm/database";
+import { clockedWhole } from "../support/own-clock.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -193,6 +194,7 @@ describe("shift-only entry gate (Phase 2c part 1, D-44)", () => {
   });
 
   it("leaves hours and pay alone: an off-shift employee can record hours for a past shift and see their own pay", async () => {
+    await clockedWhole(inspect, pastShiftId);
     const log = await createTimeLog(pool, {
       sessionId: p("pastShift").session, locationId: location, employeeLocationId: p("pastShift").relation, shiftAssignmentId: pastShiftId,
       startsAt: new Date(publishedAt - 300 * minute).toISOString().slice(0, 19) + "Z", endsAt: new Date(publishedAt - 180 * minute).toISOString().slice(0, 19) + "Z",

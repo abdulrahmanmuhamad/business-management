@@ -21,6 +21,7 @@ import {
   classifyTimekeepingError,
   type DatabasePool, type PublishedAssignmentInput, type TenantClient
 } from "@bm/database";
+import { clockedWhole } from "../support/own-clock.js";
 
 import { createOwnedDatabasePool, endOwnedDatabasePool, awaitOwnedPoolDisconnects } from "../support/owned-database-pool";
 
@@ -453,6 +454,7 @@ describe("BM-015 Foundation application bridge", () => {
     const bob=await employee(target,"bridge-bob");
     await grantOperations(target,alice.membershipId);
     const shiftAssignmentId=await scheduled(target,alice);
+    await clockedWhole(migration(),shiftAssignmentId);
     const createKey=randomUUID();
     const creation={sessionId:alice.sessionId,employeeLocationId:requireRelationship(alice),
       shiftAssignmentId,startsAt:"2026-09-17T11:00:00Z",endsAt:"2026-09-17T15:00:00Z",
@@ -600,6 +602,7 @@ describe("BM-015 Foundation application bridge", () => {
         fields:["operations.*"],canDelegate:false},idempotencyKey:randomUUID()
     });
     const shiftAssignmentId=await scheduled(target,alice);
+    await clockedWhole(migration(),shiftAssignmentId);
     const log=await createOwnTimeLog(runtime(),{
       sessionId:alice.sessionId,employeeLocationId:requireRelationship(alice),shiftAssignmentId,
       startsAt:"2026-09-17T11:00:00Z",endsAt:"2026-09-17T15:00:00Z",
@@ -755,6 +758,7 @@ describe("BM-015 Foundation application bridge", () => {
     const alice=await employee(target,"bridge-log-pages-alice");
     await grantOperations(target,alice.membershipId);
     const shiftAssignmentId=await scheduled(target,alice);
+    await clockedWhole(migration(),shiftAssignmentId);
     const logs=[];
     for (let index=0;index<3;index++) {
       logs.push(await createOwnTimeLog(runtime(),{
@@ -941,6 +945,7 @@ describe("BM-015 Foundation application bridge", () => {
     const alice=await employee(target,"bridge-replay-race-alice");
     await grantOperations(target,alice.membershipId);
     const shiftAssignmentId=await scheduled(target,alice);
+    await clockedWhole(migration(),shiftAssignmentId);
     const log=await createOwnTimeLog(runtime(),{
       sessionId:alice.sessionId,employeeLocationId:requireRelationship(alice),shiftAssignmentId,
       startsAt:"2026-09-17T11:00:00Z",endsAt:"2026-09-17T15:00:00Z",

@@ -242,6 +242,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     } finally { setBusy(false); }
   }
 
+  const [ownTimeReason, setOwnTimeReason] = useState<string | undefined>();
   const [timeErrors, setTimeErrors] = useState<Record<string, WorkTimeErrors>>({});
   const [extraErrors, setExtraErrors] = useState<Record<string, DayWorkTimeErrors & { reason?: string }>>({});
   const [fixing, setFixing] = useState<{ day: HoursDay | null; person: HoursPerson | null; people: readonly HoursPerson[] } | null>(null);
@@ -280,7 +281,11 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         return;
       }
     }
-    const body = {
+    // The person's own forgotten shift is a request: paid only once approved (owner, 23 Dec 2026).
+    const reason = String(form.get("reason") ?? "").trim();
+    if (scope === "own" && reason === "") { setOwnTimeReason("Say why you could not clock in or out."); focusFirstInvalid(formElement, { reason: "missing" }); return; }
+    setOwnTimeReason(undefined);
+    const body = scope === "own" ? { employee_location_id: String(form.get("employee_location_id") ?? ""), starts_at: times.startsAt, ends_at: times.endsAt, breaks: times.breaks, reason } : {
       employee_location_id: String(form.get("employee_location_id") ?? ""),
       shift_assignment_id: String(form.get("shift_assignment_id") ?? ""),
       starts_at: times.startsAt,
@@ -290,10 +295,10 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     };
     setBusy(true);
     try {
-      await apiSend(scope === "own" ? "/api/v1/me/time-logs" : endpoints.timeLogs, "POST", body, idempotencyKey(`${scope}-time-log`), undefined, undefined, intentAt('hours.time-log', locationId));
+      await apiSend(scope === "own" ? "/api/v1/me/unscheduled-work" : endpoints.timeLogs, "POST", body, idempotencyKey(`${scope}-time-log`), undefined, undefined, intentAt(scope === "own" ? 'hours.unscheduled' : 'hours.time-log', locationId));
       const reset = resetSubmittedForm(formElement, form);
       await load();
-      setStatus({ tone: "success", message: scope === "own" ? "Own time log submitted." : "Selected-employee time log submitted." });
+      setStatus({ tone: "success", message: scope === "own" ? "Sent for approval. It is counted once a manager or the owner approves it." : "Selected-employee time log submitted." });
       if (scope === "own") { if (reset) setOwnDialog(null); setWeekKey((key) => key + 1); void clockControls.refresh(); }
     } catch (error) {
       submitRefused(error, scope === "own"); setStatus({ tone: "error", message: refusedText(error, "Time log was not submitted.") });
@@ -406,14 +411,15 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   const ownTimeForm = (
         <KeptForm kind="hours.own-time" locationId={locationId} label="Time entry" className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "own")}>
           <h2>{personal ? 'Enter your time' : 'Own Time Log'}</h2>
-          {personal && <p className="field-note">Choose your shift, then enter when you started and finished and any break.</p>}
+          {personal && <p className="field-note">Choose your shift, then enter when you started and finished and any break. If you clocked in and only the start is wrong, use Fix my time on that day.</p>}
           <Field label="Work location"><select name="employee_location_id" value={personal ? String(ownTimeLocation?.id ?? '') : undefined} onChange={event => { if (personal) setOwnTimeLocationSelection(event.target.value); }}>{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
           <ShiftSelect label={personal ? 'Shift' : 'Shift assignment'} choices={ownChoices} required={personal} formKey={personal ? String(ownTimeLocation?.id ?? '') : 'management-own-time'}
             onShowEarlier={() => setShowEarlierOwn(true)} startError={timeErrors["time-own"]?.starts_at} endError={timeErrors["time-own"]?.ends_at} />
           {personal && ownChoices.total === 0 && <p className="field-note">You have no shift to log right now. For time outside your shifts, use Ask for extra time.</p>}
           <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["time-own"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["time-own"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
-          <Field label="Notes"><textarea name="notes" rows={3} /></Field>
-          <button className="module-button" disabled={busy || personal && ownTimeAssignments.length === 0} type="submit">{personal ? 'Save my time' : 'Submit Own Time'}</button>
+          <Field label="Why?" error={ownTimeReason} required><textarea name="reason" rows={2} maxLength={4000} placeholder="For example: my phone was dead" /></Field>
+          <p className="field-note">This time is counted only if a manager or the owner approves it.</p>
+          <button className="module-button" disabled={busy || personal && ownTimeAssignments.length === 0} type="submit">Send for approval</button>
         </KeptForm>
   );
   const managerTimeForm = (
@@ -477,7 +483,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       ) : null}
 
       {personal && !teamOnly && <>
-        <ClockPanel controls={clockControls} />
+        <ClockPanel controls={clockControls} onAsked={() => { setWeekKey((key) => key + 1); void load(true); }} />
         <MyWeek reloadKey={weekKey + (clockControls.clock === null ? 0 : 1000)} onAskExtra={askExtra} onForgot={() => setOwnDialog('time')} />
         <div className="my-week__tools"><button type="button" className="text-link pnc-days__csv my-week__exact" aria-expanded={exactOpen} onClick={() => setExactOpen((open) => !open)}>{exactOpen ? 'Hide exact times' : 'Show exact times (to the second)'}</button>
           <button className="module-button module-button--secondary" type="button" onClick={() => { void load(true); setWeekKey((key) => key + 1); void clockControls.refresh(); }}>Refresh</button></div>

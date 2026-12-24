@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { createOwnTimeLog, createScheduleVersion, publishScheduleVersion } from '../../packages/database/dist/index.js';
 import { actorContext, createHttpTenant, createTenantActor, runtimePool, inspectionPool } from './bm013-http-helpers';
+import { clockedWhole } from '../support/own-clock';
 
 // Owner, 14 Nov 2026: Pay redesign. Usual pay schedule, rate from the person's pop-up, pay part with the required photo,
 // the employee sees hours × rate and what is still due.
@@ -19,6 +20,7 @@ test('Pay redesign: set the usual schedule and a rate, pay part with a photo, th
     assignments: [{ employeeLocationId: worker.employeeLocationIds[0] ?? '', localDate: iso(start).slice(0, 10), localStartAt: iso(start).slice(0, 19), localEndAt: iso(start + 8 * 3600_000).slice(0, 19),
       resolvedStartAt: iso(start), resolvedEndAt: iso(start + 8 * 3600_000), startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations'], overlapApproved: false }] } as never);
   const shift = (await inspect.query<{ id: string }>('SELECT id FROM bm.shift_assignments WHERE employee_location_assignment_id=$1', [worker.employeeLocationIds[0]])).rows[0]?.id ?? '';
+  await clockedWhole(inspect, shift);
   await createOwnTimeLog(pool, { sessionId: worker.sessionId, employeeLocationId: worker.employeeLocationIds[0] ?? '', shiftAssignmentId: shift, startsAt: iso(start), endsAt: iso(start + 8 * 3600_000), breaks: [], idempotencyKey: randomUUID() });
   const payDay = String(((new Date().getUTCDay() + 6) % 7) + 1);
   try {

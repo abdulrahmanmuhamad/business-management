@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { expect, test, type APIResponse } from '@playwright/test';
 import { changeLocationAssignment, changeMembership, createScheduleVersion, delegatePermission, publishScheduleVersion } from '@bm/database';
+import { clockedWhole } from '../support/own-clock';
 import { actorContext, createHttpTenant, createTenantActor, inspectionPool, mutationHeaders, runtimePool, withInspectionTenant } from './bm013-http-helpers';
 
 const migration = '094_retained_personal_timekeeping.sql';
@@ -52,6 +53,7 @@ test('FE03-R2-QA-01 record-bound personal Hours survives assignment loss without
     const published = await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version,
       assignments: [{ employeeLocationId: coworker.employeeLocationIds[0], localDate: '2026-10-06', localStartAt: '2026-10-06T08:00:00', localEndAt: '2026-10-06T16:00:00',
         resolvedStartAt: '2026-10-06T08:00:00Z', resolvedEndAt: '2026-10-06T16:00:00Z', startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: [], overlapApproved: false }], idempotencyKey: randomUUID() });
+    await clockedWhole(sql, published.assignmentIds[0] ?? '');
     const logCreate = await worker.request.post('/api/v1/me/time-logs', { headers: headers(), data: { ...body, employee_location_id: coworker.employeeLocationIds[0], reason: undefined, notes: 'Own scheduled', shift_assignment_id: published.assignmentIds[0] } });
     expect(logCreate.status()).toBe(201); const log = await logCreate.json();
     const logPath = `/api/v1/me/time-logs/${log.id}/corrections`;

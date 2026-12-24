@@ -144,7 +144,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("a9a4d84c29ea4b5c2749da1f145b41495daa484648a7679f111b1328415ba64b");
+      .toBe("0a1ba24e540c5323923c8d61555a324b2e32e157e85aa8d1ef48d583ddb6a1f9");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -344,6 +344,39 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(createHash('sha256').update(accessParentBytes).digest('hex')).toBe('1101c46476029a482fb2438d199140c42123b8b01921034ebe5f6c550106ddb9');
     expect(accessDelta.parent_file_sha256).toBe('1101c46476029a482fb2438d199140c42123b8b01921034ebe5f6c550106ddb9');
     const accessParent=JSON.parse(accessParentBytes.toString('utf8')) as CommercialDocument;
+    // Clock changes need approval (23 Dec 2026, migration 282): the clock history read, discarding with a reason, and when
+    // Clock in was pressed on the clock and on a request. Nothing else changed.
+    const clockDeltaBytes=readFileSync('docs/m0/contracts/clock-approval-contract-delta.json');
+    expect(createHash('sha256').update(clockDeltaBytes).digest('hex')).toBe('38134fe82a6ec8403931fad287731a34954f369c6ad7a60dfcd77e2d1beea385');
+    const clockDelta=JSON.parse(clockDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;changed_operations:object;new_schemas:Record<string,string>;changed_schemas:Record<string,{before:string;after:string}>};
+    const clockParentBytes=execFileSync('git',['show',clockDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(clockParentBytes).digest('hex')).toBe('a9a4d84c29ea4b5c2749da1f145b41495daa484648a7679f111b1328415ba64b');
+    expect(clockDelta.parent_file_sha256).toBe('a9a4d84c29ea4b5c2749da1f145b41495daa484648a7679f111b1328415ba64b');
+    const clockParent=JSON.parse(clockParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreClockApprovalBaseline(current:CommercialDocument):void{
+      expect(Object.keys(clockDelta.new_operations)).toEqual(["get /hours/clock-history","post /me/clock/{clockId}/discard"]);
+      for(const[key,hash]of Object.entries(clockDelta.new_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(clockParent.paths[path],key).toBeUndefined();
+        expect(Object.keys(current.paths[path]??{}),key).toEqual([method]);
+        expect(operationHash(current.paths[path]?.[method]),key).toBe(hash);Reflect.deleteProperty(current.paths,path);
+      }
+      expect(clockDelta.changed_operations).toEqual({});
+      expect(Object.keys(clockDelta.new_schemas).sort()).toEqual(["CodeClockHistory","CodeClockHistoryItem"]);
+      for(const[name,hash]of Object.entries(clockDelta.new_schemas)){
+        expect(clockParent.components.schemas[name],name).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(Object.keys(clockDelta.changed_schemas).sort()).toEqual(["CodeHoursRequestItem","CodeWorkClock"]);
+      for(const[name,patch]of Object.entries(clockDelta.changed_schemas)){
+        expect(operationHash(clockParent.components.schemas[name]),name).toBe(patch.before);expect(operationHash(current.components.schemas[name]),name).toBe(patch.after);
+        type Props={properties:Record<string,unknown>};
+        const before=clockParent.components.schemas[name] as Props,after=current.components.schemas[name] as Props;
+        expect(Object.keys(after.properties).filter(key=>!(key in before.properties)),name).toEqual(["pressed_at"]);
+        current.components.schemas[name]=structuredClone(clockParent.components.schemas[name]);
+      }
+      expect(current).toEqual(clockParent);
+    }
     function restorePersonAccessBaseline(current:CommercialDocument):void{
       expect(Object.keys(accessDelta.new_operations)).toEqual(["get /person-access","put /person-access"]);
       expect(accessParent.paths['/person-access']).toBeUndefined();
@@ -606,6 +639,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restoreClockApprovalBaseline(current);
       restorePersonAccessBaseline(current);
       restorePasskeyStepUpBaseline(current);
       restorePhotoDownloadBaseline(current);

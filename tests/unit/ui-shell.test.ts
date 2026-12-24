@@ -113,6 +113,12 @@ describe("BM-023 role labels and navigation", () => {
     expect(navigation.find((item) => item.id === "reports")?.href).toBe("/reports?location=00000000-0000-4000-8000-000000000101");
     expect(navigation.find((item) => item.id === "documents")?.href).toBe("/documents?location=00000000-0000-4000-8000-000000000101");
   });
+  it('gives a partner with only some stores the manager menu plus Locations, where he can open a store', () => {
+    const plain = shellNavigation('manager', 'location-a').map(item => item.id), partner = shellNavigation('manager', 'location-a', true);
+    expect(plain).not.toContain('locations');
+    expect(partner.map(item => item.id).filter(id => id !== 'locations')).toEqual(plain);
+    expect(partner.find(item => item.id === 'people')?.label).toBe('People & access');
+  });
   it('keeps the manager location hierarchy and personal workspace distinct', () => {
     const navigation = shellNavigation('manager', 'location-a');
     expect(navigation.slice(0, 7).map(item => item.label)).toEqual(['Overview', 'Operations', 'POS reports', 'PNC reports', 'Schedule', 'Hours', 'Pay']);

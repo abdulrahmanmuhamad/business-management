@@ -31,7 +31,7 @@ async function context(request: Request, operation: "dashboard.read" | "dashboar
     : consumeBusinessMutationRateLimit({ actorUserId: value.session.user.id, tenantId: value.policy.tenantId, operation });
   if (!limited.allowed) return error("RATE_LIMITED", 429);
   const locations = value.policy.locations.map((location) => ({ id: location.locationId, name: location.name }));
-  return { sessionId: value.session.session.id, owner: role === "primary_owner" || role === "partner", role, locations };
+  return { sessionId: value.session.session.id, owner: role === "primary_owner" || role === "partner", advances: role !== "manager" || value.policy.membership?.storePartner === true, role, locations };
 }
 /** "name;dur=12.3, …" for the browser's timing panel (no data, only how long each read took). */
 const serverTiming = (timings: LandingTimings) => [...timings].map(([name, took]) => `${name};dur=${took.toFixed(1)}`).join(", ");
@@ -57,8 +57,8 @@ export async function landingGET(request: Request) {
   if (!isDate(date) || ids === null || !only(query, ["location", "date"])) return invalid();
   // PR 8: advances are read alongside the stores instead of before them.
   const started = performance.now(), timings: LandingTimings = new Map();
-  const advances = landingAdvances(policyPool(), ctx.sessionId, ctx.owner);
-  const results = await Promise.all(ids.map((locationId) => landingLocation(policyPool(), { sessionId: ctx.sessionId, locationId, date, owner: ctx.owner, advances, timings })
+  const advances = landingAdvances(policyPool(), ctx.sessionId, ctx.advances);
+  const results = await Promise.all(ids.map((locationId) => landingLocation(policyPool(), { sessionId: ctx.sessionId, locationId, date, owner: ctx.advances, advances, timings })
     .catch(() => null)));
   const locations = results.filter((item) => item !== null);
   if (locations.length === 0 && ids.length > 0) return error("UNAVAILABLE", 503);

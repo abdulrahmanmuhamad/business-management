@@ -38,7 +38,7 @@ async function ScheduleForLocation({current,locationId,locationName,initialDate,
   const manager=['manager', 'primary_owner', 'partner'].includes(current.policy.membership?.role ?? '')&&current.policy.support===undefined;
   return <>{!manager&&<GuestShifts locationId={locationId} timezone={about?.timezone??"UTC"} manage={false} />}<ScheduleClient initialTab={initialTab} showLegacyBuilder={showLegacyBuilder} initialDate={initialDate} key={`${locationId}:${JSON.stringify(current.policy.grants.filter(grant => grant.locationId === null || grant.locationId === locationId))}`} locationId={locationId} locationName={locationName}
     managerPresentation={['manager', 'primary_owner', 'partner'].includes(current.policy.membership?.role ?? '')}
-    canCleanSchedule={!current.policy.support && ['primary_owner', 'partner'].includes(current.policy.membership?.role ?? '')}
+    canCleanSchedule={!current.policy.support && (current.policy.membership?.storePartner === true || ['primary_owner', 'partner'].includes(current.policy.membership?.role ?? ''))}
     timezone={about?.timezone??"UTC"} canViewLocation={canViewLocation}
     canBuildSchedule={allowed("create")} canPublishSchedule={allowed("approve")}
     canOverrideAssignment={allowed("edit")} canGrantCoverage={allowed("approve",["operations.*"],true)}

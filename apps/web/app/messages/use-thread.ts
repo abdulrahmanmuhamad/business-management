@@ -58,9 +58,9 @@ export function useThread<R extends Row, T extends Row, P extends Page<R>>(url: 
     /** Older messages the person loaded can be edited or removed too: read those pages again, up to five. */
     async function older(from: number | undefined) {
       for (let before = from, turns = 0; before !== undefined && before > (rows.current[0]?.seq ?? before) && turns < 5; turns += 1) {
-        const again_ = await page({ before: String(before) });
-        put(await opener.current(again_));
-        before = again_.items[0]?.seq;
+        const reread = await page({ before: String(before) });
+        put(await opener.current(reread));
+        before = reread.items[0]?.seq;
       }
     }
     async function forward(from: number) {

@@ -24,7 +24,9 @@ async function as(browser: Browser, actor: HttpActor, width = 390, height = 844)
 }
 const home = (at: World) => `/messages?location=${at.location}`;
 const get = (page: Page, path: string) => page.evaluate(async url => { const reply = await fetch(url); return { status: reply.status, text: await reply.text() }; }, `/api/v1/messages${path}`);
-const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+// No sideways scroll, and nothing cut off at the side (an open chat hides its overflow, so that is checked by itself).
+const fits = (page: Page) => page.evaluate(() => { const width = document.documentElement.clientWidth;
+  return document.documentElement.scrollWidth <= width && [...document.querySelectorAll<HTMLElement>('.msg a, .msg button, .msg textarea, .msg input, .msg p')].every(item => { const box = item.getBoundingClientRect(); return item.offsetParent === null || box.width <= 1 || box.right <= width + 1 && box.left >= -1; }); });
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
 async function say(page: Page, text: string) { await composer(page).fill(text); await page.getByRole('button', { name: 'Send', exact: true }).click(); await expect(page.locator('.msg-bubble--mine').filter({ hasText: text })).toHaveCount(1); await expect(composer(page)).toHaveValue(''); }
 async function post(page: Page, title: string, body: string) {
@@ -420,6 +422,7 @@ test('A passkey also opens the old messages on another browser', async ({ browse
     await expect(opened.or(refused).first()).toBeVisible();
     // CDP does not carry the PRF secret with a copied credential, so a copy may be refused; then the screen says to use the code.
     test.info().annotations.push({ type: 'passkey on a second browser', description: await opened.isVisible() ? 'opened' : 'refused by the copied virtual credential, code offered' });
+    console.log(`Second browser with the same passkey: ${await opened.isVisible() ? 'opened' : 'refused, code offered'}`);
 
     // The same authenticator after the browser's storage is gone: the passkey alone brings everything back.
     await page.evaluate(async () => { for (const database of await indexedDB.databases()) if (database.name !== undefined) indexedDB.deleteDatabase(database.name); });

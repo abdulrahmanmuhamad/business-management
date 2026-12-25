@@ -124,7 +124,7 @@ dialog.hp-drawer:has(.msg-sheet, .msg-readers) { margin: 0 0 0 auto; width: min(
 .msg-photo-failed { font-size: 14px; } .msg-bubble--mine .msg-photo-failed .msg-link { color: inherit; text-decoration: underline; }
 .msg-jump { position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%); box-shadow: 0 4px 16px rgb(0 0 0 / 20%); }
 .msg-offline { padding: 6px 16px; background: var(--warning-bg); color: var(--warning-text); font-size: 13px; }
-.msg-composer, .msg-closed { flex: none; display: grid; gap: 10px; padding: 10px 14px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--surface); }
+.msg-composer, .msg-closed { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 10px 14px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--surface); }
 .msg-closed { padding-block: 14px max(14px, env(safe-area-inset-bottom)); line-height: 1.5; } .msg-closed > .module-button { justify-self: start; }
 .msg-composer__row { display: flex; align-items: flex-end; gap: 8px; }
 .msg-composer textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 140px; box-sizing: border-box; padding: 9px 14px; border: 1px solid var(--control-border); border-radius: 22px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; line-height: 1.5; resize: none; }

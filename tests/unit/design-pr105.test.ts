@@ -27,6 +27,8 @@ describe("Design PR105: navigation", () => {
     expect(pageTitle("/operations", "", "employee")).toBe("Transactions");
     expect(pageTitle("/administration", "view=people", "primary_owner")).toBe("People & access");
     expect(pageTitle("/account/security", "", "employee")).toBe("My account");
+    expect(pageTitle("/messages", "", "employee")).toBe("Messages");
+    expect(pageTitle("/messages", "view=private&id=00000000-0000-4000-8000-000000000101", "manager")).toBe("Private chat");
     expect(workspaceLabel("manager")).toBe("Location manager workspace");
   });
 });

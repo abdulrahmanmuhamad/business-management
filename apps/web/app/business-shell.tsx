@@ -28,11 +28,14 @@ import { AccountMenu, LocationSwitcher, MobileNavigation, WorkspaceSync } from "
 import { OutstandingSaves } from "./outstanding-saves";
 import { activeSupportExpiry } from '../lib/support-ui';
 import { authorizedNavigation } from '../lib/shell-capabilities';
-import { readBusinessDirectory, readNavigationCapabilities, readUnreadNotificationCount } from '@bm/database';
+import { readBusinessDirectory, readNavigationCapabilities, msgUnread, readUnreadNotificationCount } from '@bm/database';
 import { Suspense } from 'react';
 import { PageReturn } from './page-return';
 import { employeeReportDuties } from '../lib/report-duties';
 import { policyPool } from '../lib/server-context';
+import { MessagesNavigationItem } from './messages/unread';
+import { MessagesButton } from './messages/entry';
+import { badge } from './messages/model';
 import { SupportBoundary, SupportDetails } from './support-boundary';
 
 export interface BusinessShellState {
@@ -84,10 +87,12 @@ export async function BusinessShell({ active, searchParams, children }: Business
     : selection.kind === "location" ? selection.location.name : "No active location";
   const selectedLocationIds = locations.filter(location => selection.kind !== 'location' || selection.location.locationId === location.locationId).map(location => location.locationId);
   // These reads don't depend on each other: run them together (PR 5). The bell needs only its count.
-  const [duties, unread, businesses, capabilities] = await Promise.all([
+  const [duties, unread, unreadMessages, businesses, capabilities] = await Promise.all([
     role === 'employee' ? employeeReportDuties(current.session.session.id, selectedLocationIds) : Promise.resolve(undefined),
     supportActive ? Promise.resolve(undefined) : readUnreadNotificationCount(policyPool(), current.session.session.id)
       .then(page => page.unread_count > 0 ? `${page.unread_count}${page.unread_capped ? '+' : ''}` : undefined).catch(() => undefined),
+    // Messages: the menu count over all their locations. Support has no messages; a failed read shows no count.
+    supportActive ? Promise.resolve(undefined) : msgUnread(policyPool(), { sessionId: current.session.session.id }).then(value => badge(value.unread, value.capped)).catch(() => undefined),
     // FX-04: the person's own active businesses by name (bm.business_directory). A failed read shows no switcher
     // rather than identifiers.
     supportActive ? Promise.resolve([]) : readBusinessDirectory(policyPool(), current.session.session.id).catch(() => []),
@@ -103,6 +108,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
   const owner = role === 'primary_owner' || role === 'partner';
   // Owners and managers: every destination in the sidebar, grouped; notifications live in the top bar.
   const primaryNavigation = navigation.filter(item => item.id !== 'notifications');
+  const messagesHref = navigation.find(item => item.id === 'messages')?.href;
   const hasNotifications = navigation.some(item => item.id === 'notifications');
   const today = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date());
   const primaryActive = active;
@@ -130,7 +136,8 @@ export async function BusinessShell({ active, searchParams, children }: Business
         {capabilitiesUnavailable ? <p className="field-note" role="status">Some menu items could not be checked, so Cash and Money transfers are hidden for now. Reload to try again.</p> : null}
         {navigationGroups(primaryNavigation).map(([group, items]) => <div className="navigation-group" key={group || 'workspace'}>
           <p className="navigation-label">{group || 'Workspace'}</p>
-          {items.map((item) => (
+          {items.map((item) => item.id === 'messages' && item.href !== undefined
+            ? <MessagesNavigationItem key={item.id} label={item.label} icon="messages" href={item.href} active={item.id === primaryActive} initial={unreadMessages} /> : (
             <NavigationItem
               key={item.id}
               label={item.label}
@@ -159,6 +166,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
           activeId={primaryActive}
           userName={userName}
           role={humanRole}
+          unreadMessages={unreadMessages}
         />
       }
       context={<LocationSwitcher key={selection.value} options={options} selectedValue={selection.value} />}
@@ -166,6 +174,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
         <>
           <span className="top-bar__date">{today}</span>
           <ThemeToggle />
+          {messagesHref === undefined ? null : <MessagesButton href={messagesHref} active={active === 'messages'} initial={unreadMessages} />}
           {hasNotifications ? <NotificationBell {...(unread === undefined ? {} : { initial: unread })} /> : null}
           <AccountMenu userName={userName} initials={initials(userName)} role={humanRole}
             businesses={businesses.map(business => ({ tenantId: business.tenant_id, name: business.name, role: business.tenant_id === current.policy.tenantId ? humanRole : roleLabel(business.role) }))}
@@ -202,7 +211,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
           {content}
         </div> : content}
       </AppShell>
-      {role === 'employee' ? <MobileNavigation items={navigation} activeId={active} userName={userName} role={humanRole} employeeTabs /> : null}</div>
+      {role === 'employee' ? <MobileNavigation items={navigation} activeId={active} userName={userName} role={humanRole} unreadMessages={unreadMessages} employeeTabs /> : null}</div>
     </>
   );
   return supportActive && supportExpiry

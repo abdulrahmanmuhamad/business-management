@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { navigationGroups, type ShellNavigationItem } from "../lib/ui-shell";
 import { locationSwitchQuery } from "../lib/route-context";
 import { confirmLeave, discardAllUnsaved } from "./form-session";
+import { MessagesNavigationItem } from "./messages/unread";
 import { ReportProblem } from "./report-problem";
 
 export interface LocationOption {
@@ -80,9 +81,11 @@ export interface MobileNavigationProps {
   readonly userName: string;
   readonly role: string;
   readonly employeeTabs?: boolean;
+  /** Unread messages when the page was drawn; the count then keeps itself current. */
+  readonly unreadMessages?: string | undefined;
 }
 
-export function MobileNavigation({ items, activeId, userName, role, employeeTabs = false }: MobileNavigationProps) {
+export function MobileNavigation({ items, activeId, userName, role, employeeTabs = false, unreadMessages }: MobileNavigationProps) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -170,7 +173,8 @@ export function MobileNavigation({ items, activeId, userName, role, employeeTabs
         <nav className="primary-navigation primary-navigation--mobile" aria-label="Mobile primary navigation">
           {navigationGroups(items).map(([group, groupItems]) => <div className="navigation-group" key={group || "workspace"}>
             {group ? <p className="navigation-label">{group}</p> : null}
-          {groupItems.map((item) => (
+          {groupItems.map((item) => item.id === "messages" && item.href !== undefined
+            ? <MessagesNavigationItem key={item.id} label={item.label} icon="messages" href={item.href} active={item.id === activeId} initial={unreadMessages} onNavigate={closeNavigation} /> : (
               <NavigationItem
                 key={item.id}
                 label={item.label}

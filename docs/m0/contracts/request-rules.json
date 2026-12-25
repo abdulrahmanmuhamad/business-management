@@ -572,5 +572,303 @@
         "type": "boolean"
       }
     }
+  },
+  "POST /messages/posts": {
+    "required": [
+      "body",
+      "id",
+      "title"
+    ],
+    "properties": {
+      "id": {
+        "description": "A UUIDv4 made by the sending device. The same message sent again with its id is answered, not repeated."
+      },
+      "location_id": {
+        "description": "The store. It may be given here or as ?location=; given in both, they must be the same."
+      },
+      "title": {
+        "minLength": 1,
+        "maxLength": 120
+      },
+      "body": {
+        "minLength": 1,
+        "maxLength": 4000
+      },
+      "pinned": {
+        "type": "boolean"
+      },
+      "urgent": {
+        "type": "boolean"
+      }
+    }
+  },
+  "PATCH /messages/posts/{id}": {
+    "properties": {
+      "title": {
+        "minLength": 1,
+        "maxLength": 120
+      },
+      "body": {
+        "minLength": 1,
+        "maxLength": 4000
+      },
+      "expected_version": {
+        "minimum": 1
+      },
+      "pinned": {
+        "description": "Sent alone, to pin or unpin. An edit sends title, body and expected_version instead."
+      }
+    }
+  },
+  "POST /messages/team": {
+    "required": [
+      "body",
+      "id"
+    ],
+    "properties": {
+      "id": {
+        "description": "A UUIDv4 made by the sending device. The same message sent again with its id is answered, not repeated."
+      },
+      "location_id": {
+        "description": "The store. It may be given here or as ?location=; given in both, they must be the same."
+      },
+      "body": {
+        "minLength": 1,
+        "maxLength": 4000
+      }
+    }
+  },
+  "PATCH /messages/team/{id}": {
+    "properties": {
+      "body": {
+        "minLength": 1,
+        "maxLength": 4000
+      },
+      "expected_version": {
+        "minimum": 1
+      }
+    }
+  },
+  "POST /messages/reads": {
+    "properties": {
+      "ids": {
+        "minItems": 1,
+        "maxItems": 100,
+        "items": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "versions": {
+        "minItems": 1,
+        "maxItems": 100,
+        "items": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  },
+  "PUT /messages/blocks": {
+    "required": [
+      "blocked",
+      "user_id"
+    ],
+    "properties": {
+      "blocked": {
+        "type": "boolean"
+      }
+    }
+  },
+  "PUT /messages/pin-access": {
+    "required": [
+      "location_id",
+      "membership_id",
+      "on"
+    ],
+    "properties": {
+      "on": {
+        "type": "boolean"
+      }
+    }
+  },
+  "POST /messages/private/{chatId}": {
+    "required": [
+      "envelope",
+      "id"
+    ],
+    "properties": {
+      "id": {
+        "description": "A UUIDv4 made by the sending device. The same message sent again with its id is answered, not repeated."
+      },
+      "envelope": {
+        "description": "Encrypted on the sender's device. The server has no key for it.",
+        "required": [
+          "ciphertext",
+          "iv",
+          "recipient_key_id",
+          "salt",
+          "sender_key_id",
+          "v"
+        ],
+        "properties": {
+          "v": {
+            "type": "integer",
+            "const": 1
+          },
+          "sender_key_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "recipient_key_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "salt": {
+            "type": "string",
+            "minLength": 22,
+            "maxLength": 22,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "iv": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 16,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "ciphertext": {
+            "type": "string",
+            "minLength": 363,
+            "maxLength": 32768,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        }
+      }
+    }
+  },
+  "POST /messages/keys": {
+    "required": [
+      "key_id",
+      "public_key",
+      "replaces",
+      "wraps"
+    ],
+    "properties": {
+      "key_id": {
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "public_key": {
+        "minLength": 87,
+        "maxLength": 87,
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "replaces": {
+        "pattern": "^[0-9a-f]{64}$",
+        "description": "The active key id this key takes the place of, or null for the first key."
+      },
+      "wraps": {
+        "minItems": 1,
+        "maxItems": 10,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "credential_id",
+            "iv",
+            "kind",
+            "prf_salt",
+            "salt",
+            "wrapped"
+          ],
+          "properties": {
+            "credential_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 2,
+              "maxLength": 1364,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "Null for the recovery code."
+            },
+            "iv": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "passkey",
+                "recovery"
+              ]
+            },
+            "prf_salt": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 43,
+              "maxLength": 43,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "Null for the recovery code."
+            },
+            "salt": {
+              "type": "string",
+              "minLength": 43,
+              "maxLength": 43,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "wrapped": {
+              "type": "string",
+              "minLength": 86,
+              "maxLength": 683,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        },
+        "description": "Exactly one recovery copy, and one for each passkey."
+      }
+    }
+  },
+  "PUT /messages/keys/{keyId}/wraps": {
+    "required": [
+      "credential_id",
+      "iv",
+      "kind",
+      "prf_salt",
+      "salt",
+      "wrapped"
+    ],
+    "properties": {
+      "credential_id": {
+        "minLength": 2,
+        "maxLength": 1364,
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "description": "Null for the recovery code."
+      },
+      "iv": {
+        "minLength": 16,
+        "maxLength": 16,
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "prf_salt": {
+        "minLength": 43,
+        "maxLength": 43,
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "description": "Null for the recovery code."
+      },
+      "salt": {
+        "minLength": 43,
+        "maxLength": 43,
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "wrapped": {
+        "minLength": 86,
+        "maxLength": 683,
+        "pattern": "^[A-Za-z0-9_-]+$"
+      }
+    }
   }
 }

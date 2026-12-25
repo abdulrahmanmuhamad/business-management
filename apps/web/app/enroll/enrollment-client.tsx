@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { authClient } from "../../lib/auth-client";
+import { authClient, PASSKEY_EXTENSIONS } from "../../lib/auth-client";
 import { apiSend, idempotencyKey } from "../module-client-utils";
 
 interface GuestInvite { readonly first_name: string; readonly last_name: string; readonly ends_at: string; readonly location_name: string; readonly timezone: string;
@@ -33,7 +33,7 @@ function FinishSignUp({ guest }: { readonly guest: GuestInvite | null | undefine
   }
   async function passkey() {
     setBusy(true); setNote("");
-    const result = await authClient.passkey.addPasskey({ name: "Business Management passkey" }).catch(() => ({ error: { message: "" } }));
+    const result = await authClient.passkey.addPasskey({ name: "Business Management passkey", extensions: PASSKEY_EXTENSIONS }).catch(() => ({ error: { message: "" } }));
     setBusy(false);
     if (result?.error) setNote("The passkey was not created. You can try again, or add one later under My account."); else setKeyed(true);
   }

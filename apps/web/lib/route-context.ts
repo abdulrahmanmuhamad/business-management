@@ -15,7 +15,7 @@ const policies: Readonly<Record<string, Readonly<Record<string, Rule>>>> = {
   "/workforce": { date },
   "/workspace": { date, view: oneOf("schedule", "hours", "pay") },
   "/administration": { view: oneOf("people", "locations", "entities", "modules", "support"), screen: oneOf("pattern") },
-  "/setup": {}, "/settings": {}, "/cash": {}, "/guests": {}, "/documents": {}, "/pay": {}, "/vendors": {}, "/my-entries": {}, "/sales": {}
+  "/setup": {}, "/settings": {}, "/cash": {}, "/guests": {}, "/documents": {}, "/pay": {}, "/vendors": {}, "/my-entries": {}, "/sales": {}, "/messages": {}
 };
 
 /** The query for `pathname` at `locationId`, keeping only the allowed, valid fields of the current query. */

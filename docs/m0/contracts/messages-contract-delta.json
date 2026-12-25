@@ -1,0 +1,61 @@
+{
+  "parent_blob": "8a3f1cb421ca7da7b0f51854773e36c49ef353be:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "c2eb80f716d9331544e4c934d8180b3450918add30c5e62b346dc3505dec28d5",
+  "new_operations": {
+    "put /messages/blocks": "060c74fd0f86cdac9cccd50a7ab41e9b29995f4a1d251b165e1bc9af450fe1dc",
+    "get /messages/home": "e308d6a214949fe2fbf22046179bf0d61c5a291791744c5682e90d9c21bea239",
+    "get /messages/items/{id}/readers": "015f6eb51ab81decb382aa35a6595fa0086fad63f5a70957c05e6351cff846d4",
+    "delete /messages/items/{id}": "b8ccf08bd5d9fa69c25d1f7a6e2f86f57d0027902643138121082070d482dba1",
+    "put /messages/keys/{keyId}/wraps": "a592b26b948cd5b67ed49bfb9e603dd4eeac5a8ad9a867508a7493bb341310d7",
+    "get /messages/keys": "53896a911129c3e47d7d815783bda3030c7b73b60f8abc25e2a48121cd3cc2ef",
+    "post /messages/keys": "393b094aaf9ced7fd5b29a70bdbaa8361998311fc77e3e764b1f965a6590271b",
+    "get /messages/people": "67227c4a572ffd821a24e42dc6e54cc0122cf29293a82d66db3931c9f78ead32",
+    "get /messages/photos/{id}": "3ca174f019c155bae8c5a29a53f3e4ac17d8a8ecf5e11c01b8892e21dc875982",
+    "post /messages/photos": "767481503cb22696826620fc4815594d5aec4e830af22cc2ac43ae3593c30883",
+    "get /messages/pin-access": "296c64cd90f116d2ee1d642a12eb16d9f5f39eeacea9ca8bd4d01d411426136a",
+    "put /messages/pin-access": "8bc4af4669c64a146c665f5ef189cc8b1ac74eb4ee1bf56a466a6ec79d725a6c",
+    "get /messages/posts/{id}": "e9d04e93617baf63928ae66801ddf0016e62c711861acdf88b960f46ad31fc4b",
+    "patch /messages/posts/{id}": "9c5f4c8faa733e3e2efb66c2fca5f4ecd70a44da08448394149eed4578e71b92",
+    "get /messages/posts": "4d1462139e6700b33fc836a5bb30d56a3e5c4d5470c31544a1f0dae72a3a4cd7",
+    "post /messages/posts": "e401d3cfe8923ad312feebb0204fec030882f208bf59684cda40a222438c689d",
+    "get /messages/private/{chatId}": "0e8b47078f592597e5e62d941b4e149e90da62181861ae99341be49067adda88",
+    "post /messages/private/{chatId}": "9f24c007878a358e9c619c87072dd5de3badd8f0e90b9151bf8261478d89a430",
+    "post /messages/private": "7d599887965016572f55ca366d9675edb0aef135751b51b8141f89178c3fe809",
+    "post /messages/reads": "d7ebe2676b5a8e953e532d4e828e89f7c7819d70916a7bda75795942fbcae57d",
+    "patch /messages/team/{id}": "a5426935fb9082e90c1b4ee840f28e969cdb4706d552f0f3c43c051e343ed2eb",
+    "get /messages/team": "d3909740f4c4d4dc585dde41e34c1fbfb3e9d4c115c4d72aeb84298d309ee7ea",
+    "post /messages/team": "63ffbb64667d2b0ba323dffe49dd35655b38fc97e0d015814c63a98cd504e7b7",
+    "get /messages/unread": "f341325054b4cb61252b4f8fb7f9d3ac612d3fe9ca21b9539c4f7920e159d7c6"
+  },
+  "changed_operations": {},
+  "new_schemas": {
+    "CodeMsgEnvelope": "e73e71e160ce76c4dc9f77e92f468728705a34737126b8f8f280c43131c2ef9f",
+    "CodeMsgHome": "eb6fbbc0599db7324792b10a7f364f45d671998255a763af1fb6ff4c92c80838",
+    "CodeMsgKeyState": "3793ccb7a5f9a24ba5795f53be9310417c2b28233da90145c1ab36da175ccf3c",
+    "CodeMsgOk": "0b3f31d8814eb70faf3a4516d357328fcb044a51b62fcd4d52a6c284d03afdec",
+    "CodeMsgPerson": "433fcc04c766c4df0b51921daaa501b8b9564aab726b719dba51bba44760ad9e",
+    "CodeMsgPersonRow": "a7b6dafb90d3c84d1e49b5c35017e209850f97b369998f7df8627f6b4c626494",
+    "CodeMsgPinAccess": "348e81b92244d6c87208eb582ac32b6d99b47224618de35627d63f596cc3057d",
+    "CodeMsgPost": "1a96de3f425bf9dd8eedf3df54586e256f4226187ce2e9f61b4532d98cea6f22",
+    "CodeMsgPostPage": "bb75944ada2c405c9a98f6dfc25eca393a889a5597165f7fd7fac7eb01918bf4",
+    "CodeMsgPrivateChat": "54bd7096ad3b8bf0131725a4b3c1d437c417e3e3c33d887033176277d9d34361",
+    "CodeMsgPrivateMessage": "38bac38a13501388d0caff99cd1e534b78289b8f356fb7ed1b2e1807fab7c6da",
+    "CodeMsgPrivatePage": "14b16cdbe2cb03a0a30918ae0e70756dff6a1596e48be7fa5008221a912e6166",
+    "CodeMsgPublicKey": "422733c0000898e0d327308f3f0ac7317ab61bd6b197e9e329415f8caa30b6cf",
+    "CodeMsgReaders": "d3e985bb23f308993cc27fe73b522da66a3497a767c09db523151bec6dc8e0f0",
+    "CodeMsgReceipt": "e3b0b3e84c4e4a110f7c0701aa6f54debc6d874e91bf3e60d044839019efc8f1",
+    "CodeMsgTeamMessage": "0cfaf8f38eb4b097fc1e602b09b488f24f4bf4e4be775955d854684f4981024c",
+    "CodeMsgTeamPage": "c9b75e118c9bc38b51ec36be925b24e64a1b5798f2b998f137c55fca91e59349",
+    "CodeMsgWrap": "9fad7b755ab9489f5459bbda0b92e98db6ce5ac41d478a55d1ea14f9e922909b"
+  },
+  "changed_schemas": {
+    "CodeNotificationDetail": {
+      "before": "7a8177d978f51e94899fa0cf5beda648259686767b9b1f114875f3710f391bf3",
+      "after": "b66bc8f30645db925bda384c2e5c533dea5cd55168a20af9bc4eec983d1bd5ab"
+    },
+    "CodePersonalNotification": {
+      "before": "f7c815b00ff61c328f3bc958e7525dafb5a1036d2cef073597e192d7294a0128",
+      "after": "d49d16a7a3698d08e481abc348f4a17a8ecb475c243346fb00ccecbd503fa89e"
+    }
+  }
+}

@@ -187,3 +187,35 @@ html:has(.employee-shell), body:has(.employee-shell) { min-width: 0; }
 .my-work-state--check { background: #fff4d6; color: #7a4b00; }
 .my-work-state--reading, .my-work-state--sent { background: #e6eefb; color: #1f4b8f; }
 .my-work-state--done { background: #e3f4e8; color: #1d6b3a; }
+/* The count on the phone's More button. */
+.employee-bottom-navigation > button { position: relative; }
+
+/* Messages: the top-bar button on every page and the card on the home page (everyone, not only employees). */
+.header-messages { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 8px; min-width: 44px; height: 44px; box-sizing: border-box; padding: 0 14px; border: 1px solid var(--border); border-radius: .625rem; color: var(--text); font-size: .875rem; font-weight: 600; text-decoration: none; }
+.header-messages:hover { background: var(--accent-soft); }
+.header-messages[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
+.header-messages .outline-icon { width: 1.25rem; height: 1.25rem; }
+.home-messages { display: flex; align-items: center; gap: 14px; min-height: 64px; box-sizing: border-box; padding: 12px 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); text-decoration: none; }
+.home-messages:hover { border-color: var(--accent); }
+.home-messages__icon { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
+.home-messages__icon .outline-icon { width: 1.375rem; height: 1.375rem; }
+.home-messages__text { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.home-messages__text strong { font-size: 1rem; }
+.home-messages__text > span { overflow: hidden; color: var(--muted-text); font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
+.home-messages__go { color: var(--accent); font-size: 1.25rem; }
+.home-messages__count { display: grid; flex: none; place-items: center; min-width: 26px; height: 26px; box-sizing: border-box; padding: 0 7px; border-radius: 13px; background: #c62828; color: #fff; font-size: .875rem; font-weight: 700; }
+@media (max-width: 900px) { .header-messages { min-width: 40px; padding: 0 9px; border: 0; } .header-messages__word { display: none; } }
+/* Managers and owners also have the menu button in the top bar: on a phone the location picker takes its own row, so the
+   store's name stays readable next to Messages and the bell. */
+@media screen and (max-width: 30rem) {
+  .top-bar:has(.mobile-navigation__trigger) { flex-wrap: wrap; padding-block: .5rem; }
+  .top-bar:has(.mobile-navigation__trigger) .top-bar__account { order: 1; margin-left: auto; }
+  .top-bar:has(.mobile-navigation__trigger) .top-bar__context { order: 2; flex: 1 0 100%; }
+  .top-bar:has(.mobile-navigation__trigger) .location-switcher select { max-width: none; }
+}
+/* The smallest phones: Messages and the bell stay in the top bar; the account and the light/dark switch need a wider screen. */
+@media screen and (max-width: 22rem) {
+  .top-bar .top-bar__account { display: flex; }
+  .top-bar .top-bar__account > :not(.header-messages, .header-notifications) { display: none; }
+}
+.home-messages .home-messages__text strong { color: var(--text); }

@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { apiGet, apiSend, ApiRequestError, idempotencyKey } from '../module-client-utils';
+import { PinAnnouncements } from '../messages/pin-access';
 import { areaGroups, areaWords, choiceHelp, choiceName, levelText, type AreaId, type ChoiceId } from './access-words';
 
 interface Area { readonly area: AreaId; readonly available: boolean; readonly on: boolean; readonly choices: readonly ChoiceId[]; readonly chosen: readonly ChoiceId[]; readonly normal: readonly ChoiceId[] }
@@ -96,6 +97,7 @@ export function PersonAccessEditor({ membershipId, name, locationId, locationNam
           </div>}
         </div>; })}
     </section>; })}
+    {access.role === 'employee' && locationId !== null && <PinAnnouncements membershipId={membershipId} locationId={locationId} name={name} />}
     {access.role === 'employee' && <p className="field-note">The other areas are for managers. To give them to {first}, change the role first.</p>}
     {message !== null && <p role={message.tone === 'error' ? 'alert' : 'status'} className={`module-message module-message--${message.tone}`}>{message.text}</p>}
     {dirty && <div className="access-save" role="region" aria-label="Unsaved changes"><p><strong>{changed.length === 1 ? '1 change not saved' : `${changed.length} changes not saved`}</strong>

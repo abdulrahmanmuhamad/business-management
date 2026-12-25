@@ -58,12 +58,15 @@ export async function landingGET(request: Request) {
   // PR 8: advances are read alongside the stores instead of before them.
   const started = performance.now(), timings: LandingTimings = new Map();
   const advances = landingAdvances(policyPool(), ctx.sessionId, ctx.advances);
+  let closed = 0;
   const results = await Promise.all(ids.map((locationId) => landingLocation(policyPool(), { sessionId: ctx.sessionId, locationId, date, owner: ctx.advances, advances, timings })
-    .catch(() => null)));
+    .catch((e: unknown) => { if (databaseErrorConstraint(e) === "landing_location") closed += 1; return null; })));
   const locations = results.filter((item) => item !== null);
+  // Migration 285: a manager with none of the areas this page shows, at any of these stores.
+  if (ids.length > 0 && closed === ids.length) return error("NOTHING_OPEN", 403, "Nothing on this page is open to you at this store. The owner can change that in People & access.");
   if (locations.length === 0 && ids.length > 0) return error("UNAVAILABLE", 503);
   timings.set("total", performance.now() - started);
-  return Response.json({ owner: ctx.owner, role: ctx.role, date, locations, unavailable: results.length - locations.length },
+  return Response.json({ owner: ctx.owner, role: ctx.role, date, locations, unavailable: results.length - locations.length - closed },
     { status: 200, headers: { ...headers, "server-timing": serverTiming(timings) } });
 }
 

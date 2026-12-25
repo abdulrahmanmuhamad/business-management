@@ -80,7 +80,7 @@ describe("BM-023 role labels and navigation", () => {
     const navigation = shellNavigation('primary_owner', 'all');
     expect(new Set(navigation.map(item => item.id)).size).toBe(navigation.length);
     expect(navigation.filter(item => item.id !== 'notifications').map(item => `${item.group}: ${item.label}`)).toEqual([
-      'Today: Overview', 'Today: Operations', 'Today: POS reports', 'Today: PNC reports', 'Team: Schedule', 'Team: Hours', 'Team: Pay', 'Team: Guests',
+      'Today: Overview', 'Today: Operations', 'Today: POS reports', 'Today: PNC reports', 'Team: Schedule', 'Team: Hours', 'Team: Pay', 'Team: Messages', 'Team: Guests',
       // FX-10 (5 Dec 2026): Today, Team, Money, Reports, Settings; People joins Team and Locations joins Settings.
       'Team: People & access', 'Money: Cash reconciliation', 'Money: Money transfers', 'Money: Vendors', 'Reports: Reports', 'Reports: Documents',
       'Settings: Locations', 'Settings: Location settings', 'Settings: Operational setup', 'Me: My workspace']);
@@ -98,7 +98,7 @@ describe("BM-023 role labels and navigation", () => {
   it("keeps employee navigation reduced and excludes administration", () => {
     const labels = shellNavigation("employee").map((item) => item.label);
     expect(labels).toEqual([
-      "Home", "Transactions", "My entries", "My schedule", "My hours", "My pay", "Documents", "POS reports", "PNC reports", "Notifications"
+      "Home", "Transactions", "Messages", "My entries", "My schedule", "My hours", "My pay", "Documents", "POS reports", "PNC reports", "Notifications"
     ]);
     expect(shellNavigation("employee").find((item) => item.id === "my_entries")?.href).toBe("/my-entries");
     expect(labels).not.toContain("Administration");

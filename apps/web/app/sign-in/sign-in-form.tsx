@@ -1,11 +1,10 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
 import { authClient } from "../../lib/auth-client";
 
+// After sign-in the start page is loaded in full: nothing the last person left in this tab's memory carries over.
 export function SignInForm() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
   const [sent, setSent] = useState(false);
@@ -18,7 +17,7 @@ export function SignInForm() {
     setMessage("");
     const result = await authClient.signIn.passkey();
     if (result.error !== null) setMessage(result.error.message ?? "Passkey sign-in failed.");
-    else { router.push("/"); router.refresh(); }
+    else window.location.assign(new URL("/", window.location.href).href);
   }
 
   async function sendCode(event: FormEvent) {
@@ -38,7 +37,7 @@ export function SignInForm() {
     setMessage("");
     const result = await authClient.signIn.emailOtp({ email, otp });
     if (result.error !== null) setMessage(result.error.message ?? "The code was not accepted.");
-    else { router.push("/"); router.refresh(); }
+    else window.location.assign(new URL("/", window.location.href).href);
   }
 
   return (

@@ -50,7 +50,7 @@ for (const [width, height] of releaseViewports) {
       await expect(page.getByText(secret, { exact: false })).toHaveCount(0);
 
       await page.goto("/account/security");
-      await page.getByRole("button", { name: "Sign out and revoke this session" }).click();
+      await page.getByRole("button", { name: "Sign out and revoke this session" }).click(); await expect(page).toHaveURL(/\/sign-in$/u);
       await page.goto(invitationUrl);
       await expect(page).not.toHaveURL(/#token=/u);
       await expect(page.getByText(/manager · expires/u)).toBeVisible();
@@ -194,7 +194,7 @@ test("rotation, revocation, and redemption replay converge without exposing secr
       expect(response.status()).toBe(200); expect((await response.json()).state).toBe(state);
       expect(response.headers()["cache-control"]).toBe("private, no-store"); expect(response.headers().pragma).toBe("no-cache");
     }
-    await page.goto("/account/security"); await page.getByRole("button",{name:"Sign out and revoke this session"}).click();
+    await page.goto("/account/security"); await page.getByRole("button",{name:"Sign out and revoke this session"}).click(); await expect(page).toHaveURL(/\/sign-in$/u);
     await page.goto(`/enroll#token=${replacementSecret}`); await page.getByLabel("Invited email address").fill(rotatedEmail);
     await page.getByRole("button",{name:"Send one-time code"}).click();
     await expect(page.getByText("if this invitation and email are eligible")).toBeVisible();
@@ -232,7 +232,7 @@ test("a wrong signed-in account is denied and can recover through exact-recipien
     const page=await wrongContext.newPage(); await page.goto(invitation.redeem_url);
     const denied=await page.evaluate(async (token)=>{const response=await fetch("/api/v1/enrollment/redeem",{method:"POST",headers:{"content-type":"application/json","idempotency-key":"wrong-account-redeem"},body:JSON.stringify({token})});return {status:response.status,body:await response.json()};},new URL(invitation.redeem_url,"http://localhost:3100").hash.slice("#token=".length));
     expect(denied).toEqual({status:200,body:{state:"unavailable"}});
-    await page.goto("/account/security"); await page.getByRole("button",{name:"Sign out and revoke this session"}).click();
+    await page.goto("/account/security"); await page.getByRole("button",{name:"Sign out and revoke this session"}).click(); await expect(page).toHaveURL(/\/sign-in$/u);
     await page.goto(invitation.redeem_url); await page.getByLabel("Invited email address").fill(recipientEmail);
     await page.getByRole("button",{name:"Send one-time code"}).click();
     await expect(page.getByText("if this invitation and email are eligible")).toBeVisible();

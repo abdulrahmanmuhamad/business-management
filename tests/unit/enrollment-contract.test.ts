@@ -144,7 +144,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("c2eb80f716d9331544e4c934d8180b3450918add30c5e62b346dc3505dec28d5");
+      .toBe("418fae140af9b5c421e9f6e4ccefd2b93d4ba43af8326599021630fd828301dc");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -362,6 +362,40 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(createHash('sha256').update(partnerParentBytes).digest('hex')).toBe('0a1ba24e540c5323923c8d61555a324b2e32e157e85aa8d1ef48d583ddb6a1f9');
     expect(partnerDelta.parent_file_sha256).toBe('0a1ba24e540c5323923c8d61555a324b2e32e157e85aa8d1ef48d583ddb6a1f9');
     const partnerParent=JSON.parse(partnerParentBytes.toString('utf8')) as CommercialDocument;
+    // Messages (25 Dec 2026, migration 284) layers on that: the /messages operations with their schemas, and three notification
+    // kinds on the two notification DTOs. Nothing else changed.
+    const messagesDeltaBytes=readFileSync('docs/m0/contracts/messages-contract-delta.json');
+    expect(createHash('sha256').update(messagesDeltaBytes).digest('hex')).toBe('e02f5dc003ead95f9d05dc1d34012c7d9f60f2ddef22c8bb9cdca1cd3bf41181');
+    const messagesDelta=JSON.parse(messagesDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;changed_operations:object;new_schemas:Record<string,string>;changed_schemas:Record<string,{before:string;after:string}>};
+    const messagesParentBytes=execFileSync('git',['show',messagesDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(messagesParentBytes).digest('hex')).toBe('c2eb80f716d9331544e4c934d8180b3450918add30c5e62b346dc3505dec28d5');
+    expect(messagesDelta.parent_file_sha256).toBe('c2eb80f716d9331544e4c934d8180b3450918add30c5e62b346dc3505dec28d5');
+    const messagesParent=JSON.parse(messagesParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreMessagesBaseline(current:CommercialDocument):void{
+      expect(Object.keys(messagesDelta.new_operations)).toHaveLength(24);
+      for(const[key,hash]of Object.entries(messagesDelta.new_operations)){
+        const split=key.indexOf(' '),method=key.slice(0,split),path=key.slice(split+1);
+        expect(path).toMatch(/^\/messages\//u);expect(messagesParent.paths[path],key).toBeUndefined();
+        const item=current.paths[path];if(item===undefined)throw new Error('Missing messages operation');
+        expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(item,method);
+        if(Object.keys(item).length===0)Reflect.deleteProperty(current.paths,path);
+      }
+      expect(messagesDelta.changed_operations).toEqual({});
+      for(const[name,hash]of Object.entries(messagesDelta.new_schemas)){
+        expect(name).toMatch(/^CodeMsg/u);expect(messagesParent.components.schemas[name],name).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(Object.keys(messagesDelta.changed_schemas).sort()).toEqual(["CodeNotificationDetail","CodePersonalNotification"]);
+      for(const[name,patch]of Object.entries(messagesDelta.changed_schemas)){
+        expect(operationHash(messagesParent.components.schemas[name]),name).toBe(patch.before);expect(operationHash(current.components.schemas[name]),name).toBe(patch.after);
+        type Kinds={properties:{kind:{enum:string[]}}};
+        const before=messagesParent.components.schemas[name] as Kinds,after=structuredClone(current.components.schemas[name]) as Kinds;
+        expect(after.properties.kind.enum.filter(kind=>!before.properties.kind.enum.includes(kind)).sort(),name).toEqual(["announcement","message","message_key"]);
+        after.properties.kind.enum=[...before.properties.kind.enum];expect(after,name).toEqual(before);
+        current.components.schemas[name]=structuredClone(messagesParent.components.schemas[name]);
+      }
+      expect(current).toEqual(messagesParent);
+    }
     function restorePartnerStoresBaseline(current:CommercialDocument):void{
       expect(Object.keys(partnerDelta.new_operations)).toEqual(["get /partner-stores","put /partner-stores"]);
       expect(partnerParent.paths['/partner-stores']).toBeUndefined();
@@ -671,6 +705,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restoreMessagesBaseline(current);
       restorePartnerStoresBaseline(current);
       restoreClockApprovalBaseline(current);
       restorePersonAccessBaseline(current);

@@ -18,6 +18,8 @@ export function authorizedNavigation(items: readonly ShellNavigationItem[], role
     if (["home", "documents"].includes(item.id)) return true;
     // These pages expose existing self-service endpoints, even outside a live shift.
     if (["my_entries", "notifications", "pay", "workforce", "schedule"].includes(item.id) && role !== "support") return true;
+    // Messages: anyone who belongs to a location; the server decides the audience. Support never has it.
+    if (item.id === "messages") return role !== "support" && locationIds.length > 0;
     if (role === "employee" && duties !== undefined && (item.id === "pos" && !duties.pos || item.id === "pnc" && !duties.pnc)) return false;
     return locationIds.some(id => {
       switch (item.id) {

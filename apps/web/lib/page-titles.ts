@@ -18,12 +18,18 @@ const administrationViews: Record<string, string> = {
   people: "People & access", locations: "Locations", entities: "Legal entities", modules: "Operational setup", support: "Support access"
 };
 
+const messageViews: Record<string, string> = {
+  team: "Team chat", private: "Private chat", post: "Announcement", new: "New announcement", keys: "Private chat settings"
+};
+
 export function pageTitle(pathname: string, search: string, role: ShellRole): string {
   const query = new URLSearchParams(search);
   const employee = role === "employee";
   if (pathname === "/") return employee ? "My day" : "Overview";
   if (pathname === "/vendors") return "Vendors";
   if (pathname === "/documents") return "Documents";
+  // Never a person's name or any message text: the address and title of a private chat stay plain.
+  if (pathname === "/messages") return messageViews[query.get("view") ?? ""] ?? "Messages";
   if (pathname === "/documents/licenses") return "Licenses & permits";
   if (pathname === "/operations") return operationsModules[query.get("module") ?? ""] ?? (employee ? "Transactions" : "Operations");
   if (pathname === "/administration") return query.get("screen") === "pattern" ? "Shift pattern" : administrationViews[query.get("view") ?? ""] ?? "Administration";

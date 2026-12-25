@@ -40,7 +40,7 @@ const TEXT: Record<MessageKeysErrorCode, string> = {
   PASSKEY_REQUIRED: "Confirm with your passkey, then try again.",
   SIGNED_OUT: "Sign in again.",
   OFFLINE: "No connection. Check it and try again.",
-  RATE_LIMITED: "Too many tries. Wait a minute and try again.",
+  RATE_LIMITED: "Too many tries. Wait a minute and try again. If it still says this, try again tomorrow.",
   SERVER: "Private chat is unavailable right now. Try again.",
   NO_PASSKEY: "No passkey opens your messages. Use your recovery code.",
   PASSKEY_CANCELLED: "The passkey was not used. Try again or use your recovery code.",

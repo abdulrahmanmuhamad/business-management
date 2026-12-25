@@ -233,6 +233,21 @@ export async function decryptMessage(input: DecryptMessageInput): Promise<Privat
   return unpad(new Uint8Array(plain));
 }
 
+/**
+ * The two keys that open one message, or why it must not be shown. `mine` is whether the server says the person wrote it.
+ * `held`: the person's private keys on this device (loadDeviceKeys). `untrusted`: from checkContactKeys. A key is the person's
+ * own only when this device holds it, and the other side is the contact's only when it was accepted: what the server lists
+ * is not enough, because whoever has the database could list a key of their own making.
+ */
+export function keysForMessage(envelope: MsgEnvelope, mine: boolean, held: ReadonlyMap<string, CryptoKey>, theirs: readonly { key_id: string; public_key: string }[], untrusted: readonly string[]):
+  { state: "ready"; myPrivate: CryptoKey; otherPublicKey: string } | { state: "untrusted" | "locked" } {
+  const [ownId, otherId] = mine ? [envelope.sender_key_id, envelope.recipient_key_id] : [envelope.recipient_key_id, envelope.sender_key_id];
+  const other = theirs.find((key) => key.key_id === otherId);
+  if (other === undefined || untrusted.includes(otherId) || held.has(otherId)) return { state: "untrusted" };
+  const myPrivate = held.get(ownId);
+  return myPrivate === undefined ? { state: "locked" } : { state: "ready", myPrivate, otherPublicKey: other.public_key };
+}
+
 // ---------- photos ----------
 const photoAad = (conversationId: string, photoId: string) => utf8(`bm-messages/v1/photo|${uuid(conversationId)}|${uuid(photoId)}`);
 /** `bytes`: a JPEG already made smaller on the device. Upload `encrypted`; put `photo` plus the width and height in the message. */

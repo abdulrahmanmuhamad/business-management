@@ -5,7 +5,7 @@ import { useToast } from '../toast';
 import { API, apiGet, readProblem, send, sendProblem } from './messages-api';
 import { firstName, messagesHref, nameAndRole, receiptText, roleWord, teamLine, whenText, type Place } from './model';
 import type { AccountKey } from './account-key';
-import { openMessage } from './private-open';
+import { contactFrom, openMessage } from './private-open';
 import { Avatar } from './readers';
 
 export interface HomeData {
@@ -64,24 +64,28 @@ function People({ locationId, onPick }: { readonly locationId: string; readonly 
       {shown.length === 0 && <p className="msg-note">No one matches.</p>}</>}</div>;
 }
 
-/** The last message of a private chat, opened on this phone. The list from the server holds it locked only. */
-const contactKeys = new Map<string, MsgPublicKey>();
+/** One chat at a time, so a long list does not ask for everything at once. */
+let queue: Promise<unknown> = Promise.resolve();
+/** The last message of a private chat, opened on this phone by the same rules as the open chat. */
 function PrivateLine({ chat, me, account }: { readonly chat: MsgPrivateChat; readonly me: string; readonly account: AccountKey }) {
-  const [line, setLine] = useState<{ readonly mark: string; readonly text: string } | null>(null), last = chat.last, asked = useRef('');
-  const key = account.status === 'ready' ? account.key : null, mark = last === null ? '' : `${last.id}:${last.removed}:${key?.keyId ?? ''}`;
+  const [line, setLine] = useState<{ readonly mark: string; readonly text: string } | null>(null);
+  const last = chat.last, key = account.status === 'ready' ? account.key : null, mark = last === null ? '' : `${last.id}:${last.removed}:${key?.keyId ?? ''}`;
+  const now = useRef({ chat, key });
+  useEffect(() => { now.current = { chat, key }; });
+  const wanted = last !== null && !last.removed && key !== null;
   useEffect(() => {
-    if (last === null || last.envelope === null || last.removed || key === null || asked.current === mark) return;
-    asked.current = mark;
-    const mine = last.sender_user_id === me, theirKey = mine ? last.envelope.recipient_key_id : last.envelope.sender_key_id;
-    void (async () => {
-      if (!contactKeys.has(theirKey)) {
-        const page = await apiGet<{ keys: { theirs: readonly MsgPublicKey[] } }>(`${API}/private/${chat.id}`);
-        for (const item of page.keys.theirs) contactKeys.set(item.key_id, item);
-      }
-      const opened = await openMessage(last, chat.id, me, key, [...contactKeys.values()], []);
-      setLine({ mark, text: opened.state === 'open' ? `${mine ? 'You: ' : ''}${opened.content.text === '' ? 'Photo' : opened.content.text}` : "Message can't be opened" });
-    })().catch(() => { asked.current = ''; });
-  }, [last, key, mark, me, chat.id]);
+    if (!wanted) return;
+    let live = true;
+    const show = async () => {
+      const { chat: current, key: mine } = now.current, message = current.last;
+      if (!live || message === null || mine === null) return;
+      const page = await apiGet<{ keys: { theirs: readonly MsgPublicKey[] } }>(`${API}/private/${current.id}`);
+      const opened = await openMessage(message, current.id, me, mine, await contactFrom(current.other.user_id, page.keys.theirs));
+      if (live) setLine({ mark, text: opened.state === 'open' ? `${message.sender_user_id === me ? 'You: ' : ''}${opened.content.text === '' ? 'Photo' : opened.content.text}` : opened.state === 'unverified' ? 'Message could not be verified' : "Message can't be opened" });
+    };
+    queue = queue.then(show).catch(() => undefined);
+    return () => { live = false; };
+  }, [wanted, mark, me]);
   if (last === null) return <span>No messages yet</span>;
   if (last.removed) return <span>Message removed</span>;
   if (line?.mark === mark) return <span>{line.text}</span>;

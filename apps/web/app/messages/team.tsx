@@ -12,8 +12,8 @@ import { useThread, type Page } from './use-thread';
 
 type TeamPage = Page<MsgTeamMessage> & { readonly people_count: number };
 
-export function TeamRoom({ locationId, locationName, people, unread, wide, backHref, onChanged }: {
-  readonly locationId: string; readonly locationName: string; readonly people: number; readonly unread: number; readonly wide: boolean; readonly backHref: string; readonly onChanged: () => void;
+export function TeamRoom({ me, locationId, locationName, people, unread, wide, backHref, onChanged }: {
+  readonly me: string; readonly locationId: string; readonly locationName: string; readonly people: number; readonly unread: number; readonly wide: boolean; readonly backHref: string; readonly onChanged: () => void;
 }) {
   const [count, setCount] = useState(people), [opened, setOpened] = useState<string | null>(null), [startUnread] = useState(unread);
   const { thread, refresh, loadOlder, put } = useThread<MsgTeamMessage, MsgTeamMessage, TeamPage>(`${API}/team?location=${locationId}`,
@@ -22,10 +22,10 @@ export function TeamRoom({ locationId, locationName, people, unread, wide, backH
   const rows = useMemo(() => thread.items.map((item): RoomRow => ({
     id: item.id, seq: item.seq, mine: item.mine, who: nameAndRole(item.author), at: item.created_at, text: item.body ?? '', note: item.removed ? 'Message removed' : null,
     photo: item.photo_id === null ? null : <MessagePhoto src={`${API}/photos/${item.photo_id}`} alt={`Photo from ${item.mine ? 'you' : item.author.name}`} />,
-    edited: item.edited_at !== null, seenId: item.mine || item.removed ? null : item.id,
+    edited: item.edited_at !== null, seen: item.mine || item.removed ? null : { me, id: item.id, version: item.version },
     receipt: item.mine && !item.removed && item.receipt !== undefined ? <button type="button" className="msg-receipt" onClick={() => setOpened(`read:${item.id}`)}>{receiptText(item.receipt)}</button> : null,
     onOptions: item.mine && !item.removed ? () => setOpened(item.id) : null
-  })), [thread.items]);
+  })), [thread.items, me]);
   async function post({ attempt, text, photo }: Draft) {
     if (photo !== null && !attempt.uploaded) {
       try { await sendPhoto({ location: locationId }, attempt.photoId, 'image/jpeg', photo); } catch (error) { if (!isStatus(error, 409)) throw error; }
@@ -39,7 +39,7 @@ export function TeamRoom({ locationId, locationName, people, unread, wide, backH
   return <section className="msg-room" aria-label="Team chat">
     <RoomHead title={`${locationName} team`} sub={`${count} ${count === 1 ? 'person' : 'people'} at this store`} wide={wide} backHref={backHref} />
     <MessageList thread={thread} rows={rows} unread={startUnread} label={`Messages of ${locationName} team`} empty="No messages yet. Say hello to your team." onOlder={() => void loadOlder()} onRetry={() => void refresh(true)} />
-    {thread.phase === 'ready' && <Composer keepAs={`team:${locationId}`} label={`Message to ${locationName} team`} ids={ids} onSend={post} needsText />}
+    {thread.phase === 'ready' && <Composer keepAs={`${me}:team:${locationId}`} label={`Message to ${locationName} team`} ids={ids} onSend={post} needsText />}
     {picked !== undefined && kind === 'read' && <ModalDialog panel title={picked.receipt === undefined ? 'Read by' : receiptText(picked.receipt)} onClose={() => setOpened(null)}><ReaderList id={picked.id} /></ModalDialog>}
     {picked !== undefined && kind === 'options' && <TeamOptions item={picked} onClose={() => setOpened(null)} onReaders={() => setOpened(`read:${picked.id}`)}
       onSaved={item => { put([item]); setOpened(null); onChanged(); }} onStale={() => void refresh(true)} />}

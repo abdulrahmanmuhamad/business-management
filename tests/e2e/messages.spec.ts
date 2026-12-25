@@ -111,7 +111,7 @@ test('Announcements: an employee posts, reading is recorded by itself, and only 
     await expect(sara.page.locator('.msg-post').nth(1)).toContainText('Christmas Day hours'); await expect(sara.page.locator('.msg-post').nth(0)).toContainText('Pinned');
 
     // Edit and delete one's own.
-    await adam.page.getByRole('button', { name: 'Edit' }).click(); await adam.page.getByLabel('Message', { exact: true }).fill('Fixed at 5 PM.'); await adam.page.getByRole('button', { name: 'Save' }).click();
+    await adam.page.getByRole('button', { name: 'Edit' }).click(); await adam.page.getByRole('textbox', { name: 'Message' }).fill('Fixed at 5 PM.'); await adam.page.getByRole('button', { name: 'Save' }).click();
     await expect(adam.page.getByText('Fixed at 5 PM.')).toBeVisible(); await expect(adam.page.getByText(/· Edited/u)).toBeVisible();
     await adam.page.getByRole('button', { name: 'Delete' }).click(); await adam.page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(adam.page.getByRole('link', { name: /Christmas Day hours/u })).toBeVisible(); await expect(adam.page.getByRole('link', { name: /Pump 4/u })).toHaveCount(0);
@@ -165,7 +165,7 @@ test('Team chat: new messages arrive, a lost answer is never sent twice, edits, 
 
     // Edit, photo, and who read it: names for the sender only.
     await adam.page.getByRole('button', { name: /^Options for your message/u }).last().click(); await adam.page.getByRole('button', { name: 'Edit' }).click();
-    const sheet = adam.page.getByRole('dialog', { name: 'Edit message' }); await sheet.getByLabel('Message').fill('Ice delivery is at the back door'); await sheet.getByRole('button', { name: 'Save' }).click();
+    const sheet = adam.page.getByRole('dialog', { name: 'Edit message' }); await sheet.getByRole('textbox', { name: 'Message' }).fill('Ice delivery is at the back door'); await sheet.getByRole('button', { name: 'Save' }).click();
     await expect(adam.page.locator('.msg-bubble').filter({ hasText: 'back door' })).toContainText('Edited');
     await adam.page.getByLabel('Choose a photo').setInputFiles({ name: 'cooler.png', mimeType: 'image/png', buffer: await picture(adam.page) });
     await expect(adam.page.getByAltText('Photo to send')).toBeVisible(); await say(adam.page, 'This one');

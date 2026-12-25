@@ -4,7 +4,7 @@ import { useKeptState } from '../form-session';
 import { clock, attemptFor, dayName, firstUnread, type Attempt } from './model';
 import { sendProblem, uncertain } from './messages-api';
 import { PhotoButton, PhotoDraft } from './photos';
-import { useSeen } from './seen';
+import { useSeen, type Seen } from './seen';
 import type { Thread } from './use-thread';
 
 export interface RoomRow {
@@ -14,11 +14,11 @@ export interface RoomRow {
   /** Only on one's own messages. */
   readonly receipt: ReactNode; readonly onOptions: (() => void) | null;
   /** Null for one's own and for anything not really shown. */
-  readonly seenId: string | null;
+  readonly seen: Seen | null;
 }
 
 function Bubble({ row, showWho }: { readonly row: RoomRow; readonly showWho: boolean }) {
-  const seen = useSeen(row.seenId);
+  const seen = useSeen(row.seen);
   return <li ref={seen} className={`msg-bubble${row.mine ? ' msg-bubble--mine' : ''}`} data-message={row.id}>
     {showWho && <span className="msg-bubble__who">{row.who}</span>}
     <div className={`msg-bubble__box${row.note === null ? '' : ' msg-bubble__box--note'}`}>

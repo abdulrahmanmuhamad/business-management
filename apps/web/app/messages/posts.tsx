@@ -15,12 +15,12 @@ function Switch({ label, help, on, onChange, disabled }: { readonly label: strin
     <button type="button" role="switch" className="access-switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}><span /></button></div>;
 }
 
-export function NewPost({ locationId, locationName, canPin, canUrgent, onPosted, onCancel }: { readonly locationId: string; readonly locationName: string; readonly canPin: boolean; readonly canUrgent: boolean; readonly onPosted: () => void; readonly onCancel: () => void }) {
+export function NewPost({ me, locationId, locationName, canPin, canUrgent, onPosted, onCancel }: { readonly me: string; readonly locationId: string; readonly locationName: string; readonly canPin: boolean; readonly canUrgent: boolean; readonly onPosted: () => void; readonly onCancel: () => void }) {
   const [title, setTitle] = useState(''), [body, setBody] = useState(''), [photo, setPhoto] = useState<File | null>(null), [pinned, setPinned] = useState(false), [urgent, setUrgent] = useState(false);
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState('');
   const attempt = useRef<Attempt | null>(null), sending = useRef(false), toast = useToast();
   const [start] = useState({ title: '', body: '', pinned: false, urgent: false });
-  const kept = useKeptState({ kind: 'messages.announcement', path: `/api/v1/locations/${locationId}`, label: 'New announcement', value: { title, body, pinned, urgent }, initial: start,
+  const kept = useKeptState({ kind: 'messages.announcement', path: `/api/v1/locations/${locationId}`, record: me, label: 'New announcement', value: { title, body, pinned, urgent }, initial: start,
     restore: value => { setTitle(value.title); setBody(value.body); setPinned(value.pinned); setUrgent(value.urgent); } });
   async function post(event: FormEvent) {
     event.preventDefault();
@@ -53,12 +53,12 @@ export function NewPost({ locationId, locationName, canPin, canUrgent, onPosted,
     <button type="button" className="module-button module-button--secondary msg-wide" disabled={busy} onClick={() => { kept.cancel(); onCancel(); }}>Cancel</button></form>;
 }
 
-export function PostView({ id, onChanged, onGone }: { readonly id: string; readonly onChanged: () => void; readonly onGone: () => void }) {
+export function PostView({ me, id, onChanged, onGone }: { readonly me: string; readonly id: string; readonly onChanged: () => void; readonly onGone: () => void }) {
   const [post, setPost] = useState<MsgPost | null>(null), [problem, setProblem] = useState(''), [failed, setFailed] = useState(''), [busy, setBusy] = useState(false), [editing, setEditing] = useState(false), [names, setNames] = useState(true);
   const confirm = useConfirm(), toast = useToast();
   const load = useCallback(async () => { try { setPost(await apiGet<MsgPost>(`${API}/posts/${id}`)); setFailed(''); } catch (error) { setFailed(readProblem(error)); if (isStatus(error, 403, 404)) setPost(null); } }, [id]);
   useEffect(() => { const first = window.setTimeout(() => void load(), 0), again = window.setInterval(() => { if (document.visibilityState === 'visible') void load(); }, 30_000); return () => { window.clearTimeout(first); window.clearInterval(again); }; }, [load]);
-  const seen = useSeen(post === null || post.mine || post.removed || !post.unread ? null : post.id);
+  const seen = useSeen(post === null || post.mine || post.removed || !post.unread ? null : { me, id: post.id, version: post.version });
   if (post === null) return failed === '' ? <p role="status" className="msg-note">Loading…</p> : <p role="alert" className="module-message module-message--error">{failed} <button type="button" className="msg-link" onClick={() => void load()}>Try again</button></p>;
   if (post.removed) return <article className="msg-card"><p>Message removed</p></article>;
   const now = new Date(), when = whenText(post.created_at, now), extra = `${post.pinned ? ' · Pinned' : ''}${post.edited_at === null ? '' : ' · Edited'}`;

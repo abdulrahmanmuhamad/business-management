@@ -42,7 +42,7 @@ export function sendProblem(error: unknown): string {
   if (uncertain(error)) return "Not sent yet. Check your connection, then press Try again. It won't be sent twice.";
   if (isStatus(error, 401)) return 'You were signed out. Sign in again, then send it.';
   if (isStatus(error, 403, 404)) return "Not sent. You can't write here any more.";
-  if (isStatus(error, 429)) return 'Not sent. Too many messages at once. Wait a moment, then press Try again.';
+  if (isStatus(error, 429)) return `Not sent. ${(error as Error).message}`;
   if (isStatus(error, 413)) return 'Not sent. This photo is too large. Try another one.';
   if (error instanceof ApiRequestError) return `Not sent. ${error.message}`;
   return error instanceof PlainProblem ? error.message : 'Not sent. Try again.';

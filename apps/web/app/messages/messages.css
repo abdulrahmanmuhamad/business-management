@@ -4,7 +4,7 @@
 .msg h1 { font-size: 22px; line-height: 1.3; letter-spacing: -.02em; }
 .msg h2 { font-size: 17px; }
 .msg-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.msg-head p, .msg-note { color: var(--muted-text); }
+.msg-head p, .msg .msg-note, .msg-note { color: var(--muted-text); }
 .msg-columns, .msg-home, .msg-pane { min-width: 0; }
 .msg-home { display: grid; gap: 22px; align-content: start; }
 .msg-home > section { display: grid; gap: 10px; min-width: 0; }
@@ -161,7 +161,7 @@ dialog.hp-drawer:has(.msg-sheet, .msg-readers) { margin: 0 0 0 auto; width: min(
   .msg-posts { gap: 2px; } .msg-post { align-items: center; } .msg-post > .msg-avatar { display: flex; } .msg-home .msg-avatar--square { width: 40px; height: 40px; }
   .msg-post__text { flex-direction: column-reverse; gap: 0; } .msg-post__body { display: none; } .msg-post__text > strong { font-size: 15px; }
   .msg-home p.msg-card { padding: 4px 10px; }
-  .msg-room { height: calc(100dvh - 13.5rem); min-height: 26rem; border: 1px solid var(--border); border-radius: 16px; }
+  .msg-room { height: calc(100dvh - 17.5rem); min-height: 26rem; border: 1px solid var(--border); border-radius: 16px; }
   .msg-room__head { padding-top: 12px; } .msg-bubble { max-width: 65%; } .msg-list { padding: 16px 20px; }
   .msg-pane > .msg-page { max-width: 44rem; } .msg-pane h1 { font-size: 22px; }
   .msg-wide { width: auto; justify-self: start; min-width: 10rem; }

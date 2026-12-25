@@ -288,7 +288,7 @@ test('Private chat: a changed key stops sending, a new code replaces the old one
 
     // Start again: a strong question first, then a new key. Old messages are shown as closed, never hidden.
     await phone.page.getByText('I lost my code').click(); await phone.page.getByRole('button', { name: 'Start again', exact: true }).click();
-    const ask = phone.page.getByRole('dialog', { name: 'Start again?' }); await expect(ask.getByText(/never be able to read your old private messages/u)).toBeVisible(); await expect(ask.getByRole('button', { name: /Lose my old messages/u })).toBeDisabled();
+    const ask = phone.page.getByRole('dialog', { name: 'Start again?' }); await expect(ask.getByText(/never be able to open your old private messages/u)).toBeVisible(); await expect(ask.getByRole('button', { name: /Lose my old messages/u })).toBeDisabled();
     await ask.getByLabel('Type START AGAIN').fill('start again'); await ask.getByRole('button', { name: /Lose my old messages/u }).click();
     await setUp(phone.page); await notNow(phone.page);
     await expect(phone.page.locator('.msg-bubble').first()).toContainText("This message can't be opened"); await say(phone.page, 'Hello from a new key');

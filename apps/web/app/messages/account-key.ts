@@ -13,7 +13,7 @@ export function useAccountKey(userId: string | null, serverKeyId: string | null 
   useEffect(() => {
     if (userId === null || serverKeyId === undefined || serverKeyId === null) return;
     let live = true;
-    void loadDeviceKey(userId).catch(() => null).then(key => { if (live) setFound({ mark, key }); });
+    void loadDeviceKey(userId, serverKeyId).catch(() => null).then(key => { if (live) setFound({ mark, key }); });
     return () => { live = false; };
   }, [userId, serverKeyId, mark]);
   const reload = useCallback(() => setTurn(value => value + 1), []);

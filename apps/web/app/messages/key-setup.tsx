@@ -61,7 +61,7 @@ export function KeySetup({ userId, again = false, onSaved, onDone, onConflict, o
   }
   if (step === 'what') return <Step key="what" number={1} of={of} title={again ? 'Start private chat again' : 'Set up private chat'}>
     <p>Only you and the other person can read a private chat. Managers can&rsquo;t. The owner can&rsquo;t. Support can&rsquo;t.</p>
-    {again && <p className="module-message module-message--warning">Your old private messages will stay closed for you. The other person keeps theirs.</p>}
+    {again && <p className="module-message module-message--warning">Your old private messages will not open on any new phone. The other person keeps theirs.</p>}
     <details><summary>What this does not hide</summary><ul>
       <li>The system still knows who you chat with, and when.</li><li>The other person can show your messages to someone else.</li>
       <li>Anyone holding your unlocked phone can read them.</li><li>This app comes from our server. Someone who secretly changed the app itself could get around this.</li></ul></details>
@@ -121,7 +121,7 @@ function StartAgainButton({ onStart }: { readonly onStart: () => void }) {
   const [asking, setAsking] = useState(false), [word, setWord] = useState('');
   return <><button type="button" className="module-button module-button--secondary msg-danger" onClick={() => { setWord(''); setAsking(true); }}>Start again</button>
     {asking && <ModalDialog panel title="Start again?" onClose={() => setAsking(false)}><form className="msg-sheet" onSubmit={event => { event.preventDefault(); if (word.trim().toUpperCase() === 'START AGAIN') { setAsking(false); onStart(); } }}>
-      <p><strong>You will never be able to read your old private messages again, on any phone.</strong> This cannot be undone. People you chat with will see that your security key changed.</p>
+      <p><strong>You will never be able to open your old private messages on a new phone again.</strong> Only a phone where they open now can still show them. This cannot be undone. People you chat with will see that your security key changed.</p>
       <label className="form-field">Type START AGAIN<input value={word} onChange={event => setWord(event.target.value)} autoComplete="off" /></label>
       <button type="submit" className="module-button module-button--danger" disabled={word.trim().toUpperCase() !== 'START AGAIN'}>Lose my old messages and start again</button>
       <button type="button" className="module-button module-button--secondary" onClick={() => setAsking(false)}>Keep my messages</button></form></ModalDialog>}</>;

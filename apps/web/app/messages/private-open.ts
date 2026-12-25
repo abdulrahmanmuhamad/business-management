@@ -1,6 +1,6 @@
 import type { MsgPrivateMessage, MsgPublicKey } from '@bm/database';
 import { decryptMessage, decryptPhoto, type PrivateContent } from '../../lib/message-crypto';
-import type { DeviceKey } from '../../lib/message-keys';
+import { deviceKeyFor, type DeviceKey } from '../../lib/message-keys';
 import { photoBytes } from './messages-api';
 
 /** What became of one private message on this phone. The text lives in this page's memory only. */
@@ -18,9 +18,11 @@ export async function openMessage(item: MsgPrivateMessage, chatId: string, me: s
   // Who sent it decides which key is theirs. The sender's id is also sealed into the message, so a wrong one fails to open.
   const mine = item.sender_user_id === me, theirKey = mine ? envelope.recipient_key_id : envelope.sender_key_id;
   if (untrusted.includes(theirKey)) return { state: 'untrusted' };
-  const found = theirs.find(candidate => candidate.key_id === theirKey);
-  if (found === undefined || (mine ? envelope.sender_key_id : envelope.recipient_key_id) !== key.keyId) return { state: 'cannot' };
-  try { return { state: 'open', content: await decryptMessage({ myPrivate: key.privateKey, otherPublicKey: found.public_key, conversationId: chatId, messageId: item.id, senderUserId: item.sender_user_id, envelope }) }; }
+  const found = theirs.find(candidate => candidate.key_id === theirKey), myKey = mine ? envelope.sender_key_id : envelope.recipient_key_id;
+  // After "Start again" this phone may still have the older key that opens the older messages.
+  const own = myKey === key.keyId ? key : await deviceKeyFor(me, [myKey]).catch(() => null);
+  if (found === undefined || own === null) return { state: 'cannot' };
+  try { return { state: 'open', content: await decryptMessage({ myPrivate: own.privateKey, otherPublicKey: found.public_key, conversationId: chatId, messageId: item.id, senderUserId: item.sender_user_id, envelope }) }; }
   catch { return { state: 'cannot' }; }
 }
 export async function openPhoto(content: PrivateContent, chatId: string): Promise<Blob> {

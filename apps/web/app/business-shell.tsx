@@ -34,6 +34,7 @@ import { PageReturn } from './page-return';
 import { employeeReportDuties } from '../lib/report-duties';
 import { policyPool } from '../lib/server-context';
 import { MessagesNavigationItem } from './messages/unread';
+import { MessagesButton } from './messages/entry';
 import { badge } from './messages/model';
 import { SupportBoundary, SupportDetails } from './support-boundary';
 
@@ -107,6 +108,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
   const owner = role === 'primary_owner' || role === 'partner';
   // Owners and managers: every destination in the sidebar, grouped; notifications live in the top bar.
   const primaryNavigation = navigation.filter(item => item.id !== 'notifications');
+  const messagesHref = navigation.find(item => item.id === 'messages')?.href;
   const hasNotifications = navigation.some(item => item.id === 'notifications');
   const today = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date());
   const primaryActive = active;
@@ -172,6 +174,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
         <>
           <span className="top-bar__date">{today}</span>
           <ThemeToggle />
+          {messagesHref === undefined ? null : <MessagesButton href={messagesHref} active={active === 'messages'} initial={unreadMessages} />}
           {hasNotifications ? <NotificationBell {...(unread === undefined ? {} : { initial: unread })} /> : null}
           <AccountMenu userName={userName} initials={initials(userName)} role={humanRole}
             businesses={businesses.map(business => ({ tenantId: business.tenant_id, name: business.name, role: business.tenant_id === current.policy.tenantId ? humanRole : roleLabel(business.role) }))}

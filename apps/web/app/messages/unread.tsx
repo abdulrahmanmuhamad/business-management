@@ -42,8 +42,3 @@ export function MessagesNavigationItem({ initial, ...item }: ComponentProps<type
   const unread = useUnreadMessages(initial);
   return <NavigationItem {...item} {...(unread === undefined ? {} : { count: unread })} />;
 }
-/** The count on the phone's "More" button, because Messages is inside that menu. */
-export function MoreUnread({ initial }: { readonly initial?: string | undefined }) {
-  const unread = useUnreadMessages(initial);
-  return unread === undefined ? null : <span className="msg-more-count" id="more-unread"><span aria-hidden="true">{unread}</span><span className="visually-hidden">, {unread} unread messages</span></span>;
-}

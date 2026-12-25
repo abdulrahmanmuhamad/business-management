@@ -442,6 +442,26 @@ test('Several stores: the person chooses one; support has no Messages', async ({
   } finally { await close(at, owner.context, helper.context); }
 });
 
+test('Messages is one tap away for everyone: in the top bar of every page and near the top of the home page', async ({ browser }) => {
+  const at = await world('entry'), shots = process.env.MESSAGES_SHOTS, people = [['employee', at.adam], ['manager', at.sara], ['owner', at.target.owner]] as const, omar = await as(browser, at.omar), open: BrowserContext[] = [omar.context];
+  try {
+    await omar.page.goto(home(at)); await post(omar.page, 'Ice machine is off', 'Use the bags in the freezer.');
+    for (const [name, actor] of people) for (const [width, height] of [[390, 844], [320, 640], [1280, 820]] as const) {
+      const { context, page } = await as(browser, actor, width, height); open.push(context);
+      await page.goto(`/?location=${at.location}`);
+      const top = page.getByRole('banner').getByRole('link', { name: 'Messages, 1 unread' }), card = page.locator('.home-messages');
+      await expect(top).toBeInViewport({ ratio: 1 }); await expect(card).toContainText('New announcement: Ice machine is off'); await expect(card).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `${name} ${width}`).toBe(true);
+      expect(await page.locator('.header-messages, .header-notifications, .home-messages').evaluateAll(items => items.every(item => item.getBoundingClientRect().right <= document.documentElement.clientWidth))).toBe(true);
+      if (shots) await page.screenshot({ path: `${shots}/entry-${name}-${width}.png` });
+      // Seeing the title here is not reading it.
+      await page.waitForTimeout(1300); await page.reload(); await expect(top).toBeVisible();
+      if (width === 320) { await page.goto(`/documents?location=${at.location}`); await expect(top).toBeInViewport({ ratio: 1 }); await top.click(); } else { await card.click(); }
+      await expect(page.getByRole('heading', { name: 'Messages', level: 1 })).toBeVisible();
+    }
+  } finally { await close(at, ...open); }
+});
+
 test('Every screen fits a 320 and a 390 phone and a computer, in light and dark, with touch targets of 44 px', async ({ browser }, info) => {
   test.setTimeout(300_000);
   const at = await world('looks'), adam = await as(browser, at.adam), sara = await as(browser, at.sara), shots = process.env.MESSAGES_SHOTS;

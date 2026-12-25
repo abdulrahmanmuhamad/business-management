@@ -11,6 +11,7 @@ import { OwnerConfirmationQueue } from '../owner-confirmation-queue';
 import { prefetchSales, SalesChart } from './sales-chart';
 import type { LandingLocation, LandingNeed } from '../../lib/landing';
 import './landing.css';
+import { MessagesHomeCard } from '../messages/entry';
 
 /**
  * Landing page for owners and managers (owner, 15 Nov 2026), built from the approved canvas: phone first, desktop
@@ -330,6 +331,7 @@ export function LandingPage(props: Props) {
       </div>
       <Pickers props={props} date={date} today={today} mode={mode} onDay={onDay} />
     </div>
+    <MessagesHomeCard selection={props.selection} />
     {problem !== null && <p className="module-message module-message--error" role="alert">{problem}{loaded && checkedAt > 0 ? ` Showing what was checked at ${checkedClock(checkedAt)}.` : ''} <button type="button" className="module-button module-button--secondary" onClick={() => setAttempt((value) => value + 1)}>Try again</button></p>}
     {!loaded && problem === null && <p role="status" className="ld-note">Loading your overview…</p>}
     {loaded && data.unavailable > 0 && <p className="ld-note" role="status">{data.unavailable} location{data.unavailable === 1 ? ' is' : 's are'} unavailable right now.</p>}

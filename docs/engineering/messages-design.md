@@ -138,7 +138,7 @@ A caller sees `receipt`/`read` keys only on own messages; for others the key is 
 
 The people a message goes to are fixed when it is sent. Someone who joins the location later can read it, but it does not count as unread for them. `audience_count` leaves out the author and people who left without reading.
 
-`msgPrivateMessages.keys` holds the active key of each person and any other key named by the messages on that page, not every key ever made.
+`msgPrivateMessages.keys` holds, on every page, the active key of each person and every key used by any message still kept in that chat, because a new device decides which keys to trust the first time it opens the chat. Keys never used in the chat are left out.
 
 Worker: `purgeExpiredMessages(pool)` removes chat older than 1 year, announcements older than 3 years (with reads and photos) unattached photos after 24 h, and retired key copies past their time, in small batches, on the worker's schedule.
 

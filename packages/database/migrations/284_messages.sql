@@ -6,6 +6,7 @@
 --   * Who read something is told to its author only. For anyone else, the owner included, the read keys are left out.
 --   * A private chat can be read by its two people only, whatever their role. The server keeps ciphertext; a CHECK
 --     refuses a private row with readable text. Nothing about it goes to the audit log, the outbox or a customer export.
+--   * An edit starts the reading again: "read by" always means the words as they are now.
 --   * bm.msg_reads gets one row for each person at the moment of sending, so "unread" and "not yet" mean the people the
 --     message was sent to. Someone who joins later sees the older messages without a pile of unread ones.
 --   * Notices go straight into the inbox, not through the outbox: at most one unread notice for each person and channel,
@@ -85,21 +86,25 @@ CREATE TABLE bm.msg_photos (
   uploaded_by uuid NOT NULL REFERENCES bm_auth.users(id) ON DELETE RESTRICT,
   media_type text NOT NULL,
   encrypted boolean NOT NULL,
-  bytes bytea NOT NULL CHECK (octet_length(bytes) BETWEEN 1 AND 1100000),
+  -- Empty once its message was removed. The row then counts for the daily limit until the purge.
+  bytes bytea CHECK (octet_length(bytes) BETWEEN 1 AND 1100000),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY (tenant_id, id),
   FOREIGN KEY (tenant_id, location_id) REFERENCES bm.locations(tenant_id, id) ON DELETE RESTRICT,
   FOREIGN KEY (tenant_id, chat_id) REFERENCES bm.msg_channels(tenant_id, id) ON DELETE RESTRICT,
   FOREIGN KEY (tenant_id, message_id) REFERENCES bm.msg_messages(tenant_id, id) ON DELETE CASCADE,
+  CONSTRAINT msg_photos_wiped CHECK (bytes IS NOT NULL OR message_id IS NULL),
   CONSTRAINT msg_photos_place CHECK (num_nonnulls(location_id, chat_id) = 1 AND encrypted = (chat_id IS NOT NULL)
     AND media_type = ANY (CASE WHEN encrypted THEN ARRAY['application/octet-stream'] ELSE ARRAY['image/jpeg', 'image/png', 'image/webp'] END))
 );
 ALTER TABLE bm.msg_photos ALTER COLUMN bytes SET STORAGE EXTERNAL;
 CREATE UNIQUE INDEX msg_photos_message ON bm.msg_photos (tenant_id, message_id) WHERE message_id IS NOT NULL;
 CREATE INDEX msg_photos_waiting ON bm.msg_photos (created_at) WHERE message_id IS NULL;
+CREATE INDEX msg_photos_person ON bm.msg_photos (tenant_id, uploaded_by, created_at);
 
 -- Private chat keys. The private key is here only wrapped, by the recovery code or by a passkey the server never sees.
--- Older public keys stay: messages sent with them must still open.
+-- Older public keys stay: messages sent with them must still open. A wrapped copy that is replaced is kept for a time, so
+-- that someone with a stolen session cannot destroy a person's history by writing a useless one over it.
 CREATE TABLE bm.msg_user_keys (
   tenant_id uuid NOT NULL, user_id uuid NOT NULL, key_id text NOT NULL,
   public_key bytea NOT NULL CHECK (octet_length(public_key) = 65 AND get_byte(public_key, 0) = 4),
@@ -114,18 +119,26 @@ CREATE TABLE bm.msg_user_keys (
 );
 CREATE UNIQUE INDEX msg_user_keys_active ON bm.msg_user_keys (tenant_id, user_id) WHERE active;
 CREATE TABLE bm.msg_key_wraps (
-  tenant_id uuid NOT NULL, user_id uuid NOT NULL, key_id text NOT NULL,
+  tenant_id uuid NOT NULL, id uuid NOT NULL DEFAULT gen_random_uuid(), user_id uuid NOT NULL, key_id text NOT NULL,
   kind text NOT NULL CHECK (kind IN ('recovery', 'passkey')),
   credential_id text CHECK (credential_id ~ '^[A-Za-z0-9_-]+$' AND length(credential_id) <= 1400),
   prf_salt bytea CHECK (octet_length(prf_salt) = 32),
   salt bytea NOT NULL CHECK (octet_length(salt) BETWEEN 16 AND 64),
   iv bytea NOT NULL CHECK (octet_length(iv) = 12),
   wrapped bytea NOT NULL CHECK (octet_length(wrapped) BETWEEN 48 AND 1024),
+  -- Saved by itself, not together with its key (for the daily limit).
+  added_later boolean NOT NULL,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT msg_key_wraps_one UNIQUE NULLS NOT DISTINCT (tenant_id, user_id, key_id, kind, credential_id),
+  retired_at timestamptz, keep_until timestamptz,
+  PRIMARY KEY (tenant_id, id),
+  CONSTRAINT msg_key_wraps_retired CHECK ((retired_at IS NULL) = (keep_until IS NULL)),
   FOREIGN KEY (tenant_id, user_id, key_id) REFERENCES bm.msg_user_keys(tenant_id, user_id, key_id) ON DELETE CASCADE,
   CONSTRAINT msg_key_wraps_kind CHECK (num_nulls(credential_id, prf_salt) = CASE kind WHEN 'passkey' THEN 0 ELSE 2 END)
 );
+
+CREATE UNIQUE INDEX msg_key_wraps_one ON bm.msg_key_wraps (tenant_id, user_id, key_id, kind, credential_id) NULLS NOT DISTINCT WHERE retired_at IS NULL;
+CREATE INDEX msg_key_wraps_person ON bm.msg_key_wraps (tenant_id, user_id);
+CREATE INDEX msg_key_wraps_kept ON bm.msg_key_wraps (keep_until) WHERE keep_until IS NOT NULL;
 
 CREATE TABLE bm.msg_blocks (
   tenant_id uuid NOT NULL, user_id uuid NOT NULL, blocked_user_id uuid NOT NULL,
@@ -157,8 +170,8 @@ BEGIN
   END LOOP;
 END $rls$;
 GRANT SELECT, INSERT, UPDATE ON bm.msg_channels, bm.msg_user_keys TO bm_queue_executor;
-GRANT SELECT, INSERT, UPDATE, DELETE ON bm.msg_messages, bm.msg_reads, bm.msg_photos TO bm_queue_executor;
-GRANT SELECT, INSERT, DELETE ON bm.msg_key_wraps, bm.msg_blocks, bm.msg_pin_access TO bm_queue_executor;
+GRANT SELECT, INSERT, UPDATE, DELETE ON bm.msg_messages, bm.msg_reads, bm.msg_photos, bm.msg_key_wraps TO bm_queue_executor;
+GRANT SELECT, INSERT, DELETE ON bm.msg_blocks, bm.msg_pin_access TO bm_queue_executor;
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- People
@@ -405,7 +418,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'Message id already used' USING ERRCODE = 'BM409', CONSTRAINT = 'msg_id_used'; END IF;
   UPDATE bm.msg_channels x SET last_seq = saved.seq WHERE x.tenant_id = c.tenant_id AND x.id = c.id;
   IF m.photo_id IS NOT NULL THEN
-    UPDATE bm.msg_photos p SET message_id = saved.id WHERE p.tenant_id = c.tenant_id AND p.id = m.photo_id AND p.message_id IS NULL AND p.uploaded_by = m.author_id
+    UPDATE bm.msg_photos p SET message_id = saved.id WHERE p.tenant_id = c.tenant_id AND p.id = m.photo_id AND p.message_id IS NULL AND p.bytes IS NOT NULL AND p.uploaded_by = m.author_id
        AND p.location_id IS NOT DISTINCT FROM c.location_id AND p.chat_id IS NOT DISTINCT FROM CASE WHEN c.kind = 'private' THEN c.id END;
     IF NOT FOUND THEN RAISE EXCEPTION 'Photo unavailable' USING ERRCODE = 'BM404', CONSTRAINT = 'msg_photo'; END IF;
   END IF;
@@ -495,7 +508,8 @@ BEGIN
   IF m.author_id <> who THEN RAISE EXCEPTION 'Message unavailable' USING ERRCODE = 'BM404', CONSTRAINT = 'msg_missing'; END IF;
   RETURN m;
 END $$;
-CREATE FUNCTION bm.msg_edit(t uuid, who uuid, message uuid, wanted text, heading text, words text, expected integer) RETURNS void
+-- New words: nobody has read them yet, and a pin given to the old ones stays only if the author may pin.
+CREATE FUNCTION bm.msg_edit(t uuid, who uuid, message uuid, wanted text, heading text, words text, expected integer, may_pin boolean) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE m bm.msg_messages%ROWTYPE := bm.msg_own(t, who, message, ARRAY[wanted]);
 BEGIN
@@ -503,15 +517,18 @@ BEGIN
     RAISE EXCEPTION 'Message changed' USING ERRCODE = 'BM409', CONSTRAINT = 'msg_changed';
   END IF;
   IF (m.title, m.body) IS DISTINCT FROM (heading, words) THEN
-    UPDATE bm.msg_messages x SET title = heading, body = words, edited_at = clock_timestamp(), version = x.version + 1 WHERE x.tenant_id = t AND x.id = message;
+    UPDATE bm.msg_messages x SET title = heading, body = words, edited_at = clock_timestamp(), version = x.version + 1, pinned = x.pinned AND may_pin WHERE x.tenant_id = t AND x.id = message;
+    UPDATE bm.msg_reads r SET read_at = NULL WHERE r.tenant_id = t AND r.message_id = message AND r.read_at IS NOT NULL;
   END IF;
 END $$;
 CREATE FUNCTION bm.msg_post_edit(session_id uuid, message uuid, heading text, words text, expected integer) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE s record;
+DECLARE s record; m bm.msg_messages%ROWTYPE; may_pin boolean;
 BEGIN
   SELECT * INTO s FROM bm.msg_session(session_id);
-  PERFORM bm.msg_edit(s.tenant_id, s.actor_id, message, 'announcements', bm.msg_text(heading, 120, 'msg_title'), bm.msg_text(words, 4000, 'msg_body'), expected);
+  m := bm.msg_own(s.tenant_id, s.actor_id, message, ARRAY['announcements']);
+  SELECT c.can_pin INTO may_pin FROM bm.msg_channels h CROSS JOIN LATERAL bm.msg_ctx(session_id, h.location_id) c WHERE h.tenant_id = m.tenant_id AND h.id = m.channel_id;
+  PERFORM bm.msg_edit(s.tenant_id, s.actor_id, message, 'announcements', bm.msg_text(heading, 120, 'msg_title'), bm.msg_text(words, 4000, 'msg_body'), expected, may_pin);
   RETURN bm.msg_post_of(session_id, message);
 END $$;
 CREATE FUNCTION bm.msg_post_pin(session_id uuid, message uuid, pin boolean) RETURNS jsonb
@@ -563,7 +580,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE s record; c record; m bm.msg_messages%ROWTYPE; loc uuid;
 BEGIN
   SELECT * INTO s FROM bm.msg_session(session_id);
-  PERFORM bm.msg_edit(s.tenant_id, s.actor_id, message, 'team', NULL, bm.msg_text(words, 4000, 'msg_body'), expected);
+  PERFORM bm.msg_edit(s.tenant_id, s.actor_id, message, 'team', NULL, bm.msg_text(words, 4000, 'msg_body'), expected, false);
   SELECT x.* INTO m FROM bm.msg_messages x WHERE x.tenant_id = s.tenant_id AND x.id = message;
   SELECT h.location_id INTO loc FROM bm.msg_channels h WHERE h.tenant_id = m.tenant_id AND h.id = m.channel_id;
   SELECT * INTO c FROM bm.msg_ctx(session_id, loc);
@@ -576,7 +593,7 @@ END $$;
 -- Marks what was on the screen as read. Own messages, and ones the person cannot see, are skipped without a word.
 CREATE FUNCTION bm.msg_read(session_id uuid, ids uuid[]) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE s record; seen uuid[]; channels uuid[];
+DECLARE s record; seen uuid[]; channels uuid[]; cleared uuid[];
 BEGIN
   SELECT * INTO s FROM bm.msg_session(session_id);
   IF ids IS NULL OR cardinality(ids) > 100 THEN RAISE EXCEPTION 'Too many messages' USING ERRCODE = 'BM422', CONSTRAINT = 'msg_ids'; END IF;
@@ -587,13 +604,19 @@ BEGIN
      AND bm.msg_channel_open(s.tenant_id, h.id, s.actor_id);
   SELECT array_agg(m.id) INTO seen FROM bm.msg_messages m
    WHERE m.tenant_id = s.tenant_id AND m.id = ANY (ids) AND m.channel_id = ANY (channels) AND m.author_id <> s.actor_id AND m.removed_at IS NULL;
+  -- An edit made at the same time comes first or after, never in between.
+  PERFORM 1 FROM bm.msg_messages m WHERE m.tenant_id = s.tenant_id AND m.id = ANY (seen) ORDER BY m.id FOR SHARE;
   -- A person who joined the location later has no row yet for what was said before.
   INSERT INTO bm.msg_reads AS r (tenant_id, message_id, user_id, channel_id, read_at)
   SELECT m.tenant_id, m.id, s.actor_id, m.channel_id, clock_timestamp() FROM bm.msg_messages m WHERE m.tenant_id = s.tenant_id AND m.id = ANY (seen)
   ON CONFLICT ON CONSTRAINT msg_reads_pkey DO UPDATE SET read_at = EXCLUDED.read_at WHERE r.read_at IS NULL;
-  UPDATE bm.notification_inbox i SET read = true, read_at = clock_timestamp()
-   WHERE i.tenant_id = s.tenant_id AND i.recipient_id = s.membership_id AND NOT i.read AND i.kind IN ('announcement', 'message')
-     AND i.target_id = ANY (channels) AND bm.msg_unread_in(s.tenant_id, i.target_id, s.actor_id) = 0;
+  WITH done AS (UPDATE bm.notification_inbox i SET read = true, read_at = clock_timestamp()
+     WHERE i.tenant_id = s.tenant_id AND i.recipient_id = s.membership_id AND NOT i.read AND i.kind IN ('announcement', 'message')
+       AND i.target_id = ANY (channels) AND bm.msg_unread_in(s.tenant_id, i.target_id, s.actor_id) = 0 RETURNING i.id)
+  SELECT array_agg(done.id) INTO cleared FROM done;
+  -- A phone alert still waiting has nothing left to say, also when the message is edited before it would have gone.
+  UPDATE bm.notification_dispatches d SET status = 'suppressed', outcome_code = 'ALREADY_READ'
+   WHERE d.tenant_id = s.tenant_id AND d.notification_id = ANY (cleared) AND d.status = 'queued';
   RETURN jsonb_build_object('ok', true);
 END $$;
 
@@ -606,7 +629,7 @@ BEGIN
   IF m.removed_at IS NULL THEN
     UPDATE bm.msg_messages x SET title = NULL, body = NULL, sender_key_id = NULL, recipient_key_id = NULL, salt = NULL, iv = NULL, ciphertext = NULL, photo_id = NULL,
         pinned = false, removed_at = clock_timestamp(), version = x.version + 1 WHERE x.tenant_id = m.tenant_id AND x.id = m.id;
-    DELETE FROM bm.msg_photos p WHERE p.tenant_id = m.tenant_id AND p.message_id = m.id;
+    UPDATE bm.msg_photos p SET bytes = NULL, message_id = NULL WHERE p.tenant_id = m.tenant_id AND p.message_id = m.id;
   END IF;
   RETURN jsonb_build_object('ok', true);
 END $$;
@@ -704,7 +727,9 @@ BEGIN
   SELECT COALESCE(jsonb_agg(bm.msg_private_json(q.m, s.actor_id) ORDER BY q.seq) FILTER (WHERE q.nr <= 50), '[]'::jsonb), count(*) INTO items, n FROM numbered q;
   SELECT jsonb_build_object('mine', COALESCE(jsonb_agg(bm.msg_public_key(k) ORDER BY k.created_at, k.key_id) FILTER (WHERE k.user_id = s.actor_id), '[]'::jsonb),
       'theirs', COALESCE(jsonb_agg(bm.msg_public_key(k) ORDER BY k.created_at, k.key_id) FILTER (WHERE k.user_id <> s.actor_id), '[]'::jsonb))
-    INTO keys FROM bm.msg_user_keys k WHERE k.tenant_id = h.tenant_id AND k.user_id IN (h.user_a, h.user_b);
+    INTO keys FROM bm.msg_user_keys k WHERE k.tenant_id = h.tenant_id AND k.user_id IN (h.user_a, h.user_b)
+     -- The two in use and those this page needs, so that someone who starts again often does not make every page heavy.
+     AND (k.active OR k.key_id IN (SELECT q.item->'envelope'->>f FROM jsonb_array_elements(items) q(item), unnest(ARRAY['sender_key_id', 'recipient_key_id']) f));
   RETURN jsonb_build_object('chat', bm.msg_chat_json(h, s.actor_id), 'items', items, 'has_more', n > 50, 'keys', keys);
 END $$;
 
@@ -776,13 +801,16 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('msg-photo:' || s.membership_id::text, 0));
   SELECT p.* INTO old FROM bm.msg_photos p WHERE p.tenant_id = s.tenant_id AND p.id = photo;
   IF FOUND THEN
-    IF old.uploaded_by <> s.actor_id OR old.location_id IS DISTINCT FROM loc OR old.chat_id IS DISTINCT FROM chat OR old.media_type <> stored OR old.bytes <> content THEN
+    IF old.uploaded_by <> s.actor_id OR old.location_id IS DISTINCT FROM loc OR old.chat_id IS DISTINCT FROM chat OR old.media_type <> stored OR old.bytes IS DISTINCT FROM content THEN
       RAISE EXCEPTION 'Photo id already used' USING ERRCODE = 'BM409', CONSTRAINT = 'msg_id_used';
     END IF;
     RETURN jsonb_build_object('id', photo);
   END IF;
-  IF (SELECT count(*) FROM bm.msg_photos p WHERE p.tenant_id = s.tenant_id AND p.uploaded_by = s.actor_id AND p.message_id IS NULL) >= 20 THEN
+  IF (SELECT count(*) FROM bm.msg_photos p WHERE p.tenant_id = s.tenant_id AND p.uploaded_by = s.actor_id AND p.message_id IS NULL AND p.bytes IS NOT NULL) >= 20 THEN
     RAISE EXCEPTION 'Too many photos waiting' USING ERRCODE = 'BM422', CONSTRAINT = 'msg_photo_waiting';
+  END IF;
+  IF (SELECT count(*) FROM bm.msg_photos p WHERE p.tenant_id = s.tenant_id AND p.uploaded_by = s.actor_id AND p.created_at > statement_timestamp() - interval '24 hours') >= 100 THEN
+    RAISE EXCEPTION 'Too many photos today' USING ERRCODE = 'BM422', CONSTRAINT = 'msg_photo_limit';
   END IF;
   INSERT INTO bm.msg_photos (tenant_id, id, location_id, chat_id, uploaded_by, media_type, encrypted, bytes)
   VALUES (s.tenant_id, photo, loc, chat, s.actor_id, stored, chat IS NOT NULL, content) ON CONFLICT DO NOTHING;
@@ -797,7 +825,7 @@ BEGIN
   SELECT x.* INTO p FROM bm.msg_photos x WHERE x.tenant_id = s.tenant_id AND x.id = photo;
   SELECT m.channel_id INTO channel FROM bm.msg_messages m WHERE m.tenant_id = s.tenant_id AND m.id = p.message_id;
   -- Before it is sent, only the person who added it.
-  IF p.id IS NULL OR NOT (CASE WHEN p.message_id IS NULL THEN p.uploaded_by = s.actor_id ELSE bm.msg_channel_open(s.tenant_id, channel, s.actor_id) END) THEN
+  IF p.bytes IS NULL OR NOT (CASE WHEN p.message_id IS NULL THEN p.uploaded_by = s.actor_id ELSE bm.msg_channel_open(s.tenant_id, channel, s.actor_id) END) THEN
     RAISE EXCEPTION 'Photo unavailable' USING ERRCODE = 'BM404', CONSTRAINT = 'msg_photo';
   END IF;
   RETURN QUERY SELECT p.media_type, p.bytes, p.encrypted;
@@ -806,13 +834,15 @@ END $$;
 -- ---------------------------------------------------------------------------------------------------------------------
 -- Keys
 
+-- Every wrapped copy still kept, the ones in use first: an earlier code opens an earlier copy.
 CREATE FUNCTION bm.msg_key_state_of(t uuid, who uuid) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
   SELECT jsonb_build_object('user_id', who, 'key', (SELECT bm.msg_public_key(k) FROM bm.msg_user_keys k WHERE k.tenant_id = t AND k.user_id = who AND k.active),
-    'wraps', (SELECT COALESCE(jsonb_agg(jsonb_build_object('kind', w.kind, 'credential_id', w.credential_id, 'prf_salt', bm.msg_b64(w.prf_salt), 'salt', bm.msg_b64(w.salt),
-        'iv', bm.msg_b64(w.iv), 'wrapped', bm.msg_b64(w.wrapped)) ORDER BY w.kind DESC, w.created_at, w.credential_id), '[]'::jsonb)
-      FROM bm.msg_key_wraps w JOIN bm.msg_user_keys k ON k.tenant_id = w.tenant_id AND k.user_id = w.user_id AND k.key_id = w.key_id AND k.active
-     WHERE w.tenant_id = t AND w.user_id = who))
+    'keys', (SELECT COALESCE(jsonb_agg(bm.msg_public_key(k) ORDER BY k.active DESC, k.created_at DESC, k.key_id), '[]'::jsonb) FROM bm.msg_user_keys k WHERE k.tenant_id = t AND k.user_id = who),
+    'wraps', (SELECT COALESCE(jsonb_agg(jsonb_build_object('key_id', w.key_id, 'kind', w.kind, 'credential_id', w.credential_id, 'prf_salt', bm.msg_b64(w.prf_salt),
+        'salt', bm.msg_b64(w.salt), 'iv', bm.msg_b64(w.iv), 'wrapped', bm.msg_b64(w.wrapped), 'retired_at', bm.operations_utc_text(w.retired_at))
+        ORDER BY w.retired_at IS NOT NULL, w.created_at DESC, w.id), '[]'::jsonb)
+      FROM bm.msg_key_wraps w WHERE w.tenant_id = t AND w.user_id = who AND (w.keep_until IS NULL OR w.keep_until > statement_timestamp())))
 $$;
 CREATE FUNCTION bm.msg_key_state(session_id uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
@@ -821,8 +851,8 @@ BEGIN
   SELECT * INTO s FROM bm.msg_session(session_id);
   RETURN bm.msg_key_state_of(s.tenant_id, s.actor_id);
 END $$;
--- Saves one wrapped copy, in place of the earlier one of the same kind (or the same passkey).
-CREATE FUNCTION bm.msg_wrap_save(t uuid, who uuid, key text, wrap jsonb) RETURNS void
+-- Saves one wrapped copy. The one it replaces (same kind, or same passkey) is retired for replaced_for, not deleted.
+CREATE FUNCTION bm.msg_wrap_save(t uuid, who uuid, key text, wrap jsonb, later boolean, replaced_for interval) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE k text := wrap->>'kind'; credential text := wrap->>'credential_id';
 BEGIN
@@ -830,17 +860,46 @@ BEGIN
      OR (k = 'recovery' AND num_nonnulls(credential, wrap->>'prf_salt') > 0) OR (k = 'passkey' AND NOT COALESCE(credential ~ '^[A-Za-z0-9_-]+$' AND length(credential) <= 1400, false)) THEN
     RAISE EXCEPTION 'Invalid wrap' USING ERRCODE = 'BM422', CONSTRAINT = 'msg_wrap';
   END IF;
-  DELETE FROM bm.msg_key_wraps w WHERE w.tenant_id = t AND w.user_id = who AND w.key_id = key AND w.kind = k AND w.credential_id IS NOT DISTINCT FROM credential;
-  IF k = 'passkey' AND (SELECT count(*) FROM bm.msg_key_wraps w WHERE w.tenant_id = t AND w.user_id = who AND w.key_id = key AND w.kind = 'passkey') >= 10 THEN
+  UPDATE bm.msg_key_wraps w SET retired_at = clock_timestamp(), keep_until = clock_timestamp() + replaced_for
+   WHERE w.tenant_id = t AND w.user_id = who AND w.key_id = key AND w.kind = k AND w.credential_id IS NOT DISTINCT FROM credential AND w.retired_at IS NULL;
+  IF k = 'passkey' AND (SELECT count(*) FROM bm.msg_key_wraps w WHERE w.tenant_id = t AND w.user_id = who AND w.key_id = key AND w.kind = 'passkey' AND w.retired_at IS NULL) >= 10 THEN
     RAISE EXCEPTION 'Too many passkeys' USING ERRCODE = 'BM422', CONSTRAINT = 'msg_wrap';
   END IF;
-  INSERT INTO bm.msg_key_wraps (tenant_id, user_id, key_id, kind, credential_id, prf_salt, salt, iv, wrapped)
+  INSERT INTO bm.msg_key_wraps (tenant_id, user_id, key_id, kind, credential_id, prf_salt, salt, iv, wrapped, added_later)
   VALUES (t, who, key, k, credential, CASE WHEN k = 'passkey' THEN bm.msg_bytes(wrap->>'prf_salt', 32, 32) END,
-    bm.msg_bytes(wrap->>'salt', 16, 64), bm.msg_bytes(wrap->>'iv', 12, 12), bm.msg_bytes(wrap->>'wrapped', 48, 1024));
+    bm.msg_bytes(wrap->>'salt', 16, 64), bm.msg_bytes(wrap->>'iv', 12, 12), bm.msg_bytes(wrap->>'wrapped', 48, 1024), later);
+END $$;
+CREATE FUNCTION bm.msg_wrap_in_use(t uuid, who uuid, key text, wrap jsonb) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+  SELECT EXISTS (SELECT 1 FROM bm.msg_key_wraps w WHERE w.tenant_id = t AND w.user_id = who AND w.key_id = key AND w.retired_at IS NULL AND w.kind = wrap->>'kind'
+    AND w.credential_id IS NOT DISTINCT FROM wrap->>'credential_id' AND bm.msg_b64(w.prf_salt) IS NOT DISTINCT FROM wrap->>'prf_salt'
+    AND bm.msg_b64(w.salt) = wrap->>'salt' AND bm.msg_b64(w.iv) = wrap->>'iv' AND bm.msg_b64(w.wrapped) = wrap->>'wrapped')
+$$;
+-- Are these exactly the wrapped copies in use for this key? (A command sent again after a lost answer.)
+CREATE FUNCTION bm.msg_wraps_same(t uuid, who uuid, key text, wraps jsonb) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+  SELECT jsonb_array_length(wraps) = (SELECT count(*) FROM bm.msg_key_wraps w WHERE w.tenant_id = t AND w.user_id = who AND w.key_id = key AND w.retired_at IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(wraps) x WHERE NOT bm.msg_wrap_in_use(t, who, key, x))
+$$;
+-- Tells the person, and only them, that their keys changed: the change may not be theirs. It says no more than that.
+CREATE FUNCTION bm.msg_key_notice(t uuid, who uuid, member uuid) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE n bm.notification_inbox%ROWTYPE; loc uuid;
+BEGIN
+  -- An inbox row needs a location; this one is never shown or linked.
+  SELECT l.id INTO loc FROM bm.locations l WHERE l.tenant_id = t ORDER BY EXISTS (SELECT 1 FROM bm.msg_audience(t, l.id, who)) DESC, l.id LIMIT 1;
+  PERFORM 1 FROM bm.locations l WHERE l.tenant_id = t AND l.id = loc FOR KEY SHARE;
+  PERFORM pg_advisory_xact_lock(hashtextextended('inbox:' || member::text, 0));
+  INSERT INTO bm.notification_inbox (tenant_id, recipient_id, location_id, source_key, event_id, kind, target_type, target_id, actor, sequence)
+  VALUES (t, member, loc, 'msg-key:' || gen_random_uuid()::text, NULL, 'message_key', 'msg_key', member, jsonb_build_object('kind', 'system'),
+    (SELECT COALESCE(max(i.sequence), 0) + 1 FROM bm.notification_inbox i WHERE i.tenant_id = t AND i.recipient_id = member))
+  RETURNING * INTO n;
+  PERFORM bm.notification_queue(n);
+  PERFORM pg_notify('bm_worker_wake', '');
 END $$;
 CREATE FUNCTION bm.msg_key_create(session_id uuid, key text, public_key text, wraps jsonb, replaces text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE s record; current_key text; raw bytea; wrap jsonb; state jsonb;
+DECLARE s record; current_key text; raw bytea; wrap jsonb;
 BEGIN
   SELECT * INTO s FROM bm.msg_session(session_id);
   raw := bm.msg_bytes(public_key, 65, 65);
@@ -852,18 +911,23 @@ BEGIN
   END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('msg-key:' || s.membership_id::text, 0));
   SELECT k.key_id INTO current_key FROM bm.msg_user_keys k WHERE k.tenant_id = s.tenant_id AND k.user_id = s.actor_id AND k.active;
-  IF current_key = key THEN
-    -- The same setup sent again after a lost answer.
-    state := bm.msg_key_state_of(s.tenant_id, s.actor_id);
-    IF state->'wraps' @> wraps AND wraps @> (state->'wraps') THEN RETURN state; END IF;
-  END IF;
+  IF current_key = key AND bm.msg_wraps_same(s.tenant_id, s.actor_id, key, wraps) THEN RETURN bm.msg_key_state_of(s.tenant_id, s.actor_id); END IF;
   IF current_key IS DISTINCT FROM replaces OR EXISTS (SELECT 1 FROM bm.msg_user_keys k WHERE k.tenant_id = s.tenant_id AND k.key_id = key) THEN
     RAISE EXCEPTION 'Key already exists' USING ERRCODE = 'BM409', CONSTRAINT = 'msg_key_exists';
   END IF;
+  IF (SELECT count(*) FROM bm.msg_user_keys k WHERE k.tenant_id = s.tenant_id AND k.user_id = s.actor_id AND k.created_at > statement_timestamp() - interval '24 hours') >= 5 THEN
+    RAISE EXCEPTION 'Too many new keys today' USING ERRCODE = 'BM422', CONSTRAINT = 'msg_key_limit';
+  END IF;
   UPDATE bm.msg_user_keys k SET active = false, retired_at = clock_timestamp() WHERE k.tenant_id = s.tenant_id AND k.user_id = s.actor_id AND k.active;
+  -- Every copy of the old key is kept a year from now, whoever replaced it.
+  UPDATE bm.msg_key_wraps w SET retired_at = COALESCE(w.retired_at, clock_timestamp()), keep_until = GREATEST(w.keep_until, clock_timestamp() + interval '365 days')
+   WHERE w.tenant_id = s.tenant_id AND w.user_id = s.actor_id AND w.key_id = current_key;
   INSERT INTO bm.msg_user_keys (tenant_id, user_id, key_id, public_key) VALUES (s.tenant_id, s.actor_id, key, raw) ON CONFLICT DO NOTHING;
   IF NOT FOUND THEN RAISE EXCEPTION 'Key already exists' USING ERRCODE = 'BM409', CONSTRAINT = 'msg_key_exists'; END IF;
-  FOR wrap IN SELECT value FROM jsonb_array_elements(wraps) LOOP PERFORM bm.msg_wrap_save(s.tenant_id, s.actor_id, key, wrap); END LOOP;
+  FOR wrap IN SELECT value FROM jsonb_array_elements(wraps) LOOP
+    PERFORM bm.msg_wrap_save(s.tenant_id, s.actor_id, key, wrap, false, interval '365 days');
+  END LOOP;
+  IF current_key IS NOT NULL THEN PERFORM bm.msg_key_notice(s.tenant_id, s.actor_id, s.membership_id); END IF;
   RETURN bm.msg_key_state_of(s.tenant_id, s.actor_id);
 END $$;
 CREATE FUNCTION bm.msg_wrap_set(session_id uuid, key text, wrap jsonb) RETURNS jsonb
@@ -874,7 +938,13 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('msg-key:' || s.membership_id::text, 0));
   PERFORM 1 FROM bm.msg_user_keys k WHERE k.tenant_id = s.tenant_id AND k.user_id = s.actor_id AND k.key_id = key AND k.active;
   IF NOT FOUND THEN RAISE EXCEPTION 'Own key changed' USING ERRCODE = 'BM409', CONSTRAINT = 'msg_own_key_changed'; END IF;
-  PERFORM bm.msg_wrap_save(s.tenant_id, s.actor_id, key, wrap);
+  IF bm.msg_wrap_in_use(s.tenant_id, s.actor_id, key, wrap) THEN RETURN bm.msg_key_state_of(s.tenant_id, s.actor_id); END IF; -- Sent again.
+  IF (SELECT count(*) FROM bm.msg_key_wraps w WHERE w.tenant_id = s.tenant_id AND w.user_id = s.actor_id AND w.added_later AND w.created_at > statement_timestamp() - interval '24 hours') >= 10 THEN
+    RAISE EXCEPTION 'Too many changes today' USING ERRCODE = 'BM422', CONSTRAINT = 'msg_wrap_limit';
+  END IF;
+  -- Not refused without a recent passkey (that would lock out someone who lost it), only kept much longer.
+  PERFORM bm.msg_wrap_save(s.tenant_id, s.actor_id, key, wrap, true, CASE WHEN bm.session_passkey_recent(session_id) THEN interval '30 days' ELSE interval '365 days' END);
+  PERFORM bm.msg_key_notice(s.tenant_id, s.actor_id, s.membership_id);
   RETURN bm.msg_key_state_of(s.tenant_id, s.actor_id);
 END $$;
 
@@ -959,7 +1029,7 @@ CREATE TRIGGER employee_location_msg_pin_access AFTER UPDATE OF status, location
 
 CREATE FUNCTION bm.msg_purge(batch_limit integer) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE chats integer; posts integer; photos integer;
+DECLARE chats integer; posts integer; photos integer; copies integer;
 BEGIN
   PERFORM bm.queue_worker_principal();
   IF batch_limit IS NULL OR batch_limit NOT BETWEEN 1 AND 1000 THEN RAISE EXCEPTION 'Invalid batch' USING ERRCODE = 'BM422'; END IF;
@@ -976,8 +1046,11 @@ BEGIN
                 ORDER BY p.created_at LIMIT batch_limit FOR UPDATE SKIP LOCKED)
   DELETE FROM bm.msg_photos p USING old WHERE p.tenant_id = old.tenant_id AND p.id = old.id;
   GET DIAGNOSTICS photos = ROW_COUNT;
-  RETURN jsonb_build_object('status', CASE WHEN chats + posts + photos = 0 THEN 'idle' ELSE 'processed' END, 'messages', chats, 'announcements', posts, 'photos', photos,
-    'more', GREATEST(chats, posts, photos) = batch_limit);
+  WITH old AS (SELECT w.tenant_id, w.id FROM bm.msg_key_wraps w WHERE w.keep_until < statement_timestamp() ORDER BY w.keep_until LIMIT batch_limit FOR UPDATE SKIP LOCKED)
+  DELETE FROM bm.msg_key_wraps w USING old WHERE w.tenant_id = old.tenant_id AND w.id = old.id;
+  GET DIAGNOSTICS copies = ROW_COUNT;
+  RETURN jsonb_build_object('status', CASE WHEN chats + posts + photos + copies = 0 THEN 'idle' ELSE 'processed' END, 'messages', chats, 'announcements', posts, 'photos', photos,
+    'key_copies', copies, 'more', GREATEST(chats, posts, photos, copies) = batch_limit);
 END $$;
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -988,7 +1061,7 @@ ALTER TABLE bm.notification_inbox ADD CONSTRAINT notification_inbox_kind_check C
   'correction','report_revision','pnc_issue','fuel_issue','advance','void_summary','source_failure','schedule_change','import',
   'owner_confirmation','report_replaced','pos_report_due','pos_report_missing','cash_over_limit','fuel_variance','pnc_receipt_check','schedule_autocopy',
   'clock_autostop','clock_autostop_team','clock_forced','pos_flag','pos_till_alert','fuel_invoice_missing','pos_rescan','license_expiry','tank_gauge_alarm',
-  'tank_compliance','announcement','message'));
+  'tank_compliance','announcement','message','message_key'));
 
 -- These never go out by email.
 DO $email$
@@ -997,7 +1070,7 @@ BEGIN
   FOREACH f IN ARRAY ARRAY['bm.notification_queue(bm.notification_inbox)', 'bm.notification_email_fallback(bm.notification_inbox)']::regprocedure[] LOOP
     body := pg_get_functiondef(f);
     IF (length(body) - length(replace(body, now_, ''))) / length(now_) <> 1 THEN RAISE EXCEPTION 'Unexpected % definition', f; END IF;
-    EXECUTE replace(body, now_, 'n.kind NOT IN (''schedule_change'',''announcement'',''message'')');
+    EXECUTE replace(body, now_, 'n.kind NOT IN (''schedule_change'',''announcement'',''message'',''message_key'')');
   END LOOP;
 END $email$;
 
@@ -1005,15 +1078,16 @@ ALTER FUNCTION bm.notification_visible(bm.notification_inbox) RENAME TO notifica
 CREATE FUNCTION bm.notification_visible(n bm.notification_inbox) RETURNS boolean
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
 BEGIN
-  IF n.kind NOT IN ('announcement', 'message') THEN RETURN bm.notification_visible_before_messages(n); END IF;
+  IF n.kind NOT IN ('announcement', 'message', 'message_key') THEN RETURN bm.notification_visible_before_messages(n); END IF;
   RETURN EXISTS (SELECT 1 FROM bm.tenant_memberships m WHERE m.tenant_id = n.tenant_id AND m.id = n.recipient_id AND m.status = 'active'
-    AND bm.msg_channel_open(n.tenant_id, n.target_id, m.user_id));
+    AND CASE WHEN n.kind = 'message_key' THEN n.target_id = n.recipient_id ELSE bm.msg_channel_open(n.tenant_id, n.target_id, m.user_id) END);
 END $$;
 ALTER FUNCTION bm.notification_done(bm.notification_inbox) RENAME TO notification_done_before_messages;
 CREATE FUNCTION bm.notification_done(n bm.notification_inbox) RETURNS boolean
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
 BEGIN
-  IF n.kind NOT IN ('announcement', 'message') THEN RETURN bm.notification_done_before_messages(n); END IF;
+  IF n.kind NOT IN ('announcement', 'message', 'message_key') THEN RETURN bm.notification_done_before_messages(n); END IF;
+  IF n.kind = 'message_key' THEN RETURN false; END IF;
   -- Nothing left to read there: read on another phone, or removed.
   RETURN NOT EXISTS (SELECT 1 FROM bm.tenant_memberships x JOIN bm.msg_reads r ON r.tenant_id = x.tenant_id AND r.user_id = x.user_id AND r.channel_id = n.target_id AND r.read_at IS NULL
       JOIN bm.msg_messages m ON m.tenant_id = r.tenant_id AND m.id = r.message_id AND m.removed_at IS NULL
@@ -1023,7 +1097,7 @@ ALTER FUNCTION bm.notification_allowed(bm.notification_inbox) RENAME TO notifica
 CREATE FUNCTION bm.notification_allowed(n bm.notification_inbox) RETURNS boolean
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
 BEGIN
-  IF n.kind NOT IN ('announcement', 'message') THEN RETURN bm.notification_allowed_before_messages(n); END IF;
+  IF n.kind NOT IN ('announcement', 'message', 'message_key') THEN RETURN bm.notification_allowed_before_messages(n); END IF;
   RETURN bm.notification_visible(n) AND NOT bm.notification_done(n);
 END $$;
 ALTER FUNCTION bm.notification_project(bm.notification_inbox) RENAME TO notification_project_before_messages;
@@ -1031,10 +1105,10 @@ CREATE FUNCTION bm.notification_project(n bm.notification_inbox) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE place text;
 BEGIN
-  IF n.kind NOT IN ('announcement', 'message') THEN RETURN bm.notification_project_before_messages(n); END IF;
-  IF n.target_type <> 'msg_private' THEN SELECT l.name INTO place FROM bm.locations l WHERE l.tenant_id = n.tenant_id AND l.id = n.location_id; END IF;
+  IF n.kind NOT IN ('announcement', 'message', 'message_key') THEN RETURN bm.notification_project_before_messages(n); END IF;
+  IF n.target_type NOT IN ('msg_private', 'msg_key') THEN SELECT l.name INTO place FROM bm.locations l WHERE l.tenant_id = n.tenant_id AND l.id = n.location_id; END IF;
   RETURN jsonb_build_object('id', n.id, 'created_at', bm.operations_utc_text(n.created_at), 'kind', n.kind,
-    'title', CASE n.target_type WHEN 'msg_announcements' THEN 'New announcement' WHEN 'msg_team' THEN 'New team message' ELSE 'New private message' END,
+    'title', CASE n.target_type WHEN 'msg_announcements' THEN 'New announcement' WHEN 'msg_team' THEN 'New team message' WHEN 'msg_key' THEN 'Your private chat security changed' ELSE 'New private message' END,
     'read', n.read, 'target_id', n.target_id, 'station', place, 'who', NULL, 'summary_line', place, 'details', '[]'::jsonb);
 END $$;
 ALTER FUNCTION bm.notification_detail(uuid, uuid, boolean) RENAME TO notification_detail_before_messages;
@@ -1045,13 +1119,14 @@ BEGIN
   SELECT * INTO c FROM bm.notification_context(sid);
   SELECT * INTO n FROM bm.notification_inbox WHERE tenant_id = c.tenant_id AND recipient_id = c.membership_id AND id = notification FOR UPDATE;
   IF NOT FOUND OR NOT bm.notification_visible(n) THEN RAISE EXCEPTION 'Notification unavailable' USING ERRCODE = 'BM404'; END IF;
-  IF n.kind NOT IN ('announcement', 'message') THEN RETURN bm.notification_detail_before_messages(sid, notification, read_state); END IF;
+  IF n.kind NOT IN ('announcement', 'message', 'message_key') THEN RETURN bm.notification_detail_before_messages(sid, notification, read_state); END IF;
   IF read_state IS NOT NULL THEN
     UPDATE bm.notification_inbox SET read = read_state, read_at = CASE WHEN read_state THEN clock_timestamp() END WHERE tenant_id = n.tenant_id AND id = n.id;
     n.read := read_state;
   END IF;
   RETURN bm.notification_project(n) || jsonb_build_object('done', bm.notification_done(n), 'action', false,
-    'href', '/messages?location=' || n.location_id::text || CASE n.target_type WHEN 'msg_team' THEN '&view=team' WHEN 'msg_private' THEN '&chat=' || n.target_id::text ELSE '' END);
+    'href', CASE n.target_type WHEN 'msg_key' THEN '/messages?view=private' ELSE '/messages?location=' || n.location_id::text
+      || CASE n.target_type WHEN 'msg_team' THEN '&view=team' WHEN 'msg_private' THEN '&view=private&id=' || n.target_id::text ELSE '' END END);
 END $$;
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -1095,7 +1170,7 @@ FROM (VALUES
   ('msg_pin_access', 'A messages setting; each change is in the audit events.')) AS v(name, reason);
 -- A notice about a message says who was written to and when it was read, so those rows are not in the export either.
 ALTER POLICY customer_export_reader ON bm.notification_inbox
-  USING (tenant_id = NULLIF(current_setting('app.customer_export_tenant', true), '')::uuid AND kind NOT IN ('announcement', 'message'));
+  USING (tenant_id = NULLIF(current_setting('app.customer_export_tenant', true), '')::uuid AND kind NOT IN ('announcement', 'message', 'message_key'));
 ALTER POLICY customer_export_reader ON bm.notification_dispatches
   USING (tenant_id = NULLIF(current_setting('app.customer_export_tenant', true), '')::uuid AND EXISTS (SELECT 1 FROM bm.notification_inbox n
     WHERE n.tenant_id = notification_dispatches.tenant_id AND n.id = notification_dispatches.notification_id));

@@ -42,7 +42,14 @@ All ciphertext stays on the server, so once the private key is unwrapped on a ne
 
 If someone loses every device, passkey and the code, nobody can restore the messages. They "Start again" with a new key pair. Old messages stay unreadable for them. The screens say this plainly before setup finishes, and setup cannot finish until the person types back two groups of the code.
 
-A lost code can be replaced (new code, same key pair) after unwrapping with the passkey or old code. The new wrap replaces the old one.
+A lost code can be replaced (new code, same key pair) after unwrapping with the passkey or old code. The new wrap takes the place of the old one.
+
+A replaced copy is **retired, not deleted**, so someone with a stolen session cannot destroy a person's history by writing a useless copy over a good one (the server cannot tell whether a copy is valid):
+- Replaced by a session with a passkey sign-in in the last 10 minutes: kept 30 days. By any other session: 365 days. Nothing is refused for lack of a passkey, because that would lock out someone who lost it.
+- Copies of a key that was replaced ("Start again") stay 365 days after that, whoever did it.
+- `msgKeyState.wraps` returns every copy still kept, so an earlier code or passkey still opens its key. The worker clears them afterwards.
+- Each such change sends the person, and nobody else, the notice "Your private chat security changed".
+- Per person and 24 hours: 5 new keys, 10 wrap changes.
 
 ### Messages
 - Shared secret = ECDH(my private, their public), 256 bits. Per-message key = HKDF-SHA-256(shared secret, salt = 16 random bytes, info = `bm-messages/v1/message|<conversation_id>|<low key_id>|<high key_id>`), key ids in byte order.
@@ -58,6 +65,16 @@ The device remembers each contact's key id the first time it sees it (IndexedDB)
 ### What this does and does not protect
 Protected: database, backups, server logs, the owner, managers, support, exports.
 Not protected, and to be said honestly: who talks to whom and when; a person who shows or forwards a chat; an unlocked phone; a malicious change to the web app itself (a browser app gets its code from the server); no forward secrecy (a stolen private key opens old messages), which is the price of getting history back.
+
+Limits found in the review of 25 Dec 2026, accepted and to be said when asked:
+- The server can drop, delay or reorder messages and set their times: `seq` and `created_at` are not authenticated. Replaying a message under another id, chat or direction is stopped by the AAD.
+- The first contact trusts the server. "Protected: the database" is true for reading what is stored, not against an active operator who swaps keys before two people first talk. The security number is the check for that.
+- Key pairs are static. Whoever holds a person's private key can also forge messages to that person, and a recipient could make a message that looks like the other person's. Messages are not proof of who wrote them.
+- Removing a message wipes the live row. Encrypted copies stay in backups until those expire.
+- The size of a photo is not padded.
+- Someone who starts again from a stolen inbox gets a working identity towards contacts who press Continue. It never opens old messages.
+
+Wording: "Only the two of you can read this" holds for the owner, managers, support, exports and backups, with these exceptions one tap away. Do not write "nobody can ever", "deleted everywhere" or "we cannot".
 
 ## Database (migration 284, more if needed; append-only, existing files are never edited)
 Tables in `bm`, FORCE RLS, executor-only policy, no grants to `bm_app` or `bm_worker`. Only session-first SECURITY DEFINER functions named `bm.msg_*` are granted to `bm_app`. Rows are tenant-scoped; keys belong to a (tenant_id, user_id).
@@ -105,20 +122,27 @@ msgPrivateSend({ id, chatId, envelope, photoId? }) -> MsgPrivateMessage         
 msgBlock({ userId, blocked })        -> { ok: true }
 msgPhotoAdd({ id, locationId | chatId, mediaType, bytes }) -> { id: string }              // unattached photos are cleared after 24 h
 msgPhoto({ id })                     -> { media_type: string; bytes: Buffer; encrypted: boolean }
-msgKeyState({})                      -> { user_id: string; key: MsgPublicKey | null; wraps: MsgWrap[] }
-msgKeyCreate({ keyId, publicKey, wraps, replaces: string | null }) -> same as msgKeyState // replaces must equal the active key id; needs one recovery wrap
-msgWrapSet({ keyId, wrap })          -> same as msgKeyState                               // replaces the recovery wrap, or adds/replaces a passkey's wrap
+msgKeyState({})                      -> { user_id: string; key: MsgPublicKey | null; keys: MsgPublicKey[] /* all of the caller's own */; wraps: MsgWrap[] /* every kept one: in use first, then newest */ }
+msgKeyCreate({ keyId, publicKey, wraps, replaces: string | null }) -> same as msgKeyState // replaces must equal the active key id; needs one recovery wrap; BM422 msg_key_limit after 5 in 24 h
+msgWrapSet({ keyId, wrap })          -> same as msgKeyState                               // replaces the recovery wrap, or adds/replaces a passkey's wrap; BM422 msg_wrap_limit after 10 in 24 h
 msgPinAccess({ membershipId, locationId }) -> { on: boolean; editable: boolean }          // same authority as person access
 msgPinAccessSet({ membershipId, locationId, on }) -> { on: boolean; editable: boolean }   // passkey step-up, like person access
-interface MsgWrap { kind: "recovery" | "passkey"; credential_id: string | null; prf_salt: string | null; salt: string; iv: string; wrapped: string }
+interface MsgWrap { kind: "recovery" | "passkey"; credential_id: string | null; prf_salt: string | null; salt: string; iv: string; wrapped: string;
+  key_id: string; retired_at: string | null }                                            // these two only in replies; what is sent is MsgWrapInput, without them
 ```
-Limits: title 1-120, body 1-4000, ciphertext at most 24 KB.
+Limits: title 1-120, body 1-4000, ciphertext at most 24 KB. 100 photos per person in 24 h (BM422 `msg_photo_limit`), at most 20 waiting for their message. A sender's own stale key is BM409 `msg_own_key_changed`.
 
 A caller sees `receipt`/`read` keys only on own messages; for others the key is absent, not null.
 
-Worker: `purgeExpiredMessages(pool)` removes chat older than 1 year, announcements older than 3 years (with reads and photos) and unattached photos after 24 h, in small batches, on the worker's schedule.
+"Read" always means the current words. When the author edits a post or team message, earlier readers no longer count and see it as unread again, without a new notice. An edit that changes nothing does nothing. An edit by an author who may not pin takes the post off the pin.
 
-Notices: new kinds `announcement` and `message` in the existing inbox. At most one unread notice per person per channel. Push only, never email. When the person is an employee outside a published shift window, the notice goes to the inbox with no push, unless the announcement is urgent. Titles contain no names or content: "New announcement", "New team message", "New private message".
+The people a message goes to are fixed when it is sent. Someone who joins the location later can read it, but it does not count as unread for them. `audience_count` leaves out the author and people who left without reading.
+
+`msgPrivateMessages.keys` holds, on every page, the active key of each person and every key used by any message still kept in that chat, because a new device decides which keys to trust the first time it opens the chat. Keys never used in the chat are left out.
+
+Worker: `purgeExpiredMessages(pool)` removes chat older than 1 year, announcements older than 3 years (with reads and photos) unattached photos after 24 h, and retired key copies past their time, in small batches, on the worker's schedule.
+
+Notices: new kinds `announcement`, `message` and `message_key` in the existing inbox. At most one unread notice per person per channel. Push only, never email. When the person is an employee outside a published shift window, the notice goes to the inbox with no push, unless the announcement is urgent. Titles contain no names or content: "New announcement", "New team message", "New private message". `message_key` ("Your private chat security changed") goes only to the person whose keys changed, also off shift, one for each change, never by email. A private notice opens `/messages?location=<id>&view=private&id=<chat id>`. None of these notices is in the owner's customer export: they would show who was written to and when it was read.
 
 ## HTTP: `/api/v1/messages/...` (bodies and replies are the shapes above, snake_case)
 | Route | Methods |
@@ -149,8 +173,8 @@ Same-origin checks, `no-store`, rate limits, `{code, message}` errors as in `doc
 // message-crypto.ts
 generateAccountKey(): Promise<{ keyId; publicKey: string; privateKey: CryptoKey /* extractable, setup only */ }>
 newRecoveryCode(): string; normalizeRecoveryCode(text): string | null   // accepts lower case, spaces, dashes, O->0, I/L->1
-wrapWithCode(privateKey, code, { userId, keyId }): Promise<MsgWrap>;  unwrapWithCode(wrap, code, ids): Promise<CryptoKey /* extractable */>
-wrapWithPrf(privateKey, prf, prfSalt, credentialId, ids): Promise<MsgWrap>; unwrapWithPrf(wrap, prf, ids): Promise<CryptoKey>
+wrapWithCode(privateKey, code, { userId, keyId }): Promise<MsgWrapInput>;  unwrapWithCode(wrap, code, ids): Promise<CryptoKey /* extractable */>
+wrapWithPrf(privateKey, prf, prfSalt, credentialId, ids): Promise<MsgWrapInput>; unwrapWithPrf(wrap, prf, ids): Promise<CryptoKey>
 encryptMessage({ myPrivate, myKeyId, theirPublicKey, theirKeyId, conversationId, messageId, senderUserId, content }): Promise<MsgEnvelope>
 decryptMessage({ myPrivate, otherPublicKey, conversationId, messageId, senderUserId, envelope }): Promise<PrivateContent>
 encryptPhoto(bytes, conversationId, photoId); decryptPhoto(bytes, meta, conversationId, photoId); securityNumber(keyIdA, keyIdB): Promise<string>

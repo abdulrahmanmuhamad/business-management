@@ -457,7 +457,7 @@ describe("what the review found", () => {
     const change = () => msgWrapSet(pool, { sessionId: who.sid, keyId: last, wrap: wrap() });
     for (let i = 0; i < 10; i++) await change();
     expect(await refused(change)).toBe("BM422 msg_wrap_limit");
-    // A page carries the two keys in use and those its messages name, not every key ever made.
+    // A page carries the keys in use and those used in this chat, not every key ever made.
     expect((await msgPrivateMessages(pool, { sessionId: ann.sid, chatId })).keys.theirs.map((item) => item.key_id)).toEqual([last]);
     await inspect.query("UPDATE bm.msg_user_keys SET created_at=created_at-interval '25 hours' WHERE user_id=$1", [who.userId]); await inspect.query("UPDATE bm.msg_key_wraps SET created_at=created_at-interval '25 hours' WHERE user_id=$1", [who.userId]);
     const named = last; await whisper(ann, who); await start(); await start(); expect(await refused(change)).toBe("allowed");
@@ -467,6 +467,18 @@ describe("what the review found", () => {
     const line = await say(who, "photo", { photoId: await picture() }); await msgRemove(pool, { sessionId: who.sid, id: line.id });
     for (let i = 0; i < 99; i++) await say(who, "photo", { photoId: await picture() });
     expect(await refused(picture)).toBe("BM422 msg_photo_limit");
+  });
+
+  it("the first page already lists an old key used only on a later page, and never one unused in the chat", async () => {
+    const who = await person("employee", [a], "Long Chat"), old = await key(who), unused = newKey(), now = newKey(), chatId = await chatOf(ann, who);
+    await whisper(who, ann);
+    await msgKeyCreate(pool, { sessionId: who.sid, ...unused, wraps: [wrap()], replaces: old }); await msgKeyCreate(pool, { sessionId: who.sid, ...now, wraps: [wrap()], replaces: unused.keyId });
+    for (let i = 0; i < 52; i++) await whisper(ann, who);
+    const first = await msgPrivateMessages(pool, { sessionId: ann.sid, chatId }), poll = await msgPrivateMessages(pool, { sessionId: ann.sid, chatId, afterSeq: first.items.at(-1)?.seq ?? 0 });
+    expect([first.has_more, first.items.length, poll.items.length]).toEqual([true, 50, 0]);
+    expect(first.items.some((item) => item.envelope?.sender_key_id === old || item.envelope?.recipient_key_id === old)).toBe(false);
+    for (const page of [first, poll]) expect(page.keys.theirs.map((item) => [item.key_id, item.active])).toEqual([[old, false], [now.keyId, true]]);
+    expect((await msgPrivateMessages(pool, { sessionId: who.sid, chatId })).keys.mine.map((item) => item.key_id)).toEqual([old, now.keyId]);
   });
 
   it("read by means the words as they are now", async () => {

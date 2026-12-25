@@ -44,7 +44,7 @@ export interface MsgPostPage { readonly items: readonly MsgPost[]; readonly next
 export interface MsgTeamPage { readonly items: readonly MsgTeamMessage[]; readonly has_more: boolean; readonly people_count: number }
 export interface MsgPrivatePage {
   readonly chat: MsgPrivateChat; readonly items: readonly MsgPrivateMessage[]; readonly has_more: boolean;
-  /** The two active keys and any other key named by the messages on this page. */
+  /** On every page: the active keys and every key used by any message still kept in this chat. */
   readonly keys: { readonly mine: readonly MsgPublicKey[]; readonly theirs: readonly MsgPublicKey[] };
 }
 export interface MsgReaders { readonly read: readonly { readonly person: MsgPerson; readonly at: string }[]; readonly not_yet: readonly MsgPerson[] }

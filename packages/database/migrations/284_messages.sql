@@ -67,6 +67,8 @@ CREATE TABLE bm.msg_messages (
   CONSTRAINT msg_messages_private_edit CHECK (kind <> 'private' OR edited_at IS NULL)
 );
 CREATE INDEX msg_messages_pinned ON bm.msg_messages (tenant_id, channel_id, seq DESC) WHERE pinned;
+CREATE INDEX msg_messages_sender_key ON bm.msg_messages (tenant_id, channel_id, sender_key_id) WHERE sender_key_id IS NOT NULL;
+CREATE INDEX msg_messages_recipient_key ON bm.msg_messages (tenant_id, channel_id, recipient_key_id) WHERE recipient_key_id IS NOT NULL;
 CREATE INDEX msg_messages_age ON bm.msg_messages (kind, created_at);
 
 CREATE TABLE bm.msg_reads (
@@ -728,8 +730,10 @@ BEGIN
   SELECT jsonb_build_object('mine', COALESCE(jsonb_agg(bm.msg_public_key(k) ORDER BY k.created_at, k.key_id) FILTER (WHERE k.user_id = s.actor_id), '[]'::jsonb),
       'theirs', COALESCE(jsonb_agg(bm.msg_public_key(k) ORDER BY k.created_at, k.key_id) FILTER (WHERE k.user_id <> s.actor_id), '[]'::jsonb))
     INTO keys FROM bm.msg_user_keys k WHERE k.tenant_id = h.tenant_id AND k.user_id IN (h.user_a, h.user_b)
-     -- The two in use and those this page needs, so that someone who starts again often does not make every page heavy.
-     AND (k.active OR k.key_id IN (SELECT q.item->'envelope'->>f FROM jsonb_array_elements(items) q(item), unnest(ARRAY['sender_key_id', 'recipient_key_id']) f));
+     -- The two in use and every key a message still kept in this chat was sent with, on every page: a new device decides
+     -- which keys to trust the first time it opens the chat. Keys never used here stay out.
+     AND (k.active OR EXISTS (SELECT 1 FROM bm.msg_messages m WHERE m.tenant_id = h.tenant_id AND m.channel_id = h.id AND m.sender_key_id = k.key_id)
+       OR EXISTS (SELECT 1 FROM bm.msg_messages m WHERE m.tenant_id = h.tenant_id AND m.channel_id = h.id AND m.recipient_key_id = k.key_id));
   RETURN jsonb_build_object('chat', bm.msg_chat_json(h, s.actor_id), 'items', items, 'has_more', n > 50, 'keys', keys);
 END $$;
 

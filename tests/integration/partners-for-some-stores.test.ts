@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addTenantMembership, assignLocation, changeLocationAssignment, changeMembership, createDatabasePool, createEnrollmentInvitation, createLocation, createManagerInvite, databaseErrorConstraint,
   listEnrollmentInvitations, provisionIdentity, readBankAccounts, readCashTransfers, readManagerInvites, readPartnerStores, readPersonAccess, redeemEnrollmentInvitation, resolvePolicyContext,
-  setPartnerStores, setPersonAccess, type AccessArea, type AccessChoice, type PersonAccess } from "@bm/database";
+  msgHome, msgPeople, msgPost, msgPostCreate, msgPosts, msgPrivateOpen, msgRead, msgTeam, msgTeamSend, msgUnread, setPartnerStores, setPersonAccess, type AccessArea, type AccessChoice, type PersonAccess } from "@bm/database";
 import { createPosMigrationTenant } from "../support/pos-migration-fixture.js";
 
 // Owner, 24 Dec 2026: a partner can have only some of the stores (migration 283).
@@ -282,10 +282,35 @@ describe("a partner with only some stores", () => {
     expect(await at("operations", who.id, a)).toBe(false); expect(await auto(who.sid, a)).toBe("42501");
   });
 
+  it("messages: a partner at his stores, and nothing of the others", async () => {
+    const who = await some([a, b], "Messages Partner"), near = await person("employee", [a]), far = await person("employee", [c]), boss = await person("manager", [c]);
+    expect(await msgHome(pool, { sessionId: who.sid, locationId: a })).toMatchObject({ can_pin: true, can_urgent: true, me: { user_id: who.userId, role: "partner" } });
+    expect((await msgPeople(pool, { sessionId: near.sid, locationId: a })).items.find(item => item.user_id === who.userId)).toMatchObject({ role: "partner" });
+    const said = randomUUID(), posted = randomUUID(), before = await msgUnread(pool, { sessionId: who.sid });
+    await msgTeamSend(pool, { sessionId: far.sid, id: said, locationId: c, body: "Far words" }); await msgPostCreate(pool, { sessionId: boss.sid, id: posted, locationId: c, title: "Far news", body: "Only there", pinned: false, urgent: true });
+    expect(await msgUnread(pool, { sessionId: who.sid })).toEqual(before);
+    for (const work of [() => msgHome(pool, { sessionId: who.sid, locationId: c }), () => msgPeople(pool, { sessionId: who.sid, locationId: c }), () => msgTeam(pool, { sessionId: who.sid, locationId: c }),
+      () => msgPosts(pool, { sessionId: who.sid, locationId: c }), () => msgTeamSend(pool, { sessionId: who.sid, id: randomUUID(), locationId: c, body: "x" })]) expect(await refused(work())).toBe("msg_access");
+    expect(await refused(msgPost(pool, { sessionId: who.sid, id: posted }))).toBe("msg_missing");
+    expect(await refused(msgPrivateOpen(pool, { sessionId: who.sid, userId: far.userId }))).toBe("msg_person");
+    await msgRead(pool, { sessionId: who.sid, ids: [said, posted] });
+    expect((await inspect.query("SELECT 1 FROM bm.msg_reads WHERE user_id=$1 AND message_id=ANY($2)", [who.userId, [said, posted]])).rowCount).toBe(0);
+    expect((await inspect.query("SELECT 1 FROM bm.notification_inbox WHERE recipient_id=$1 AND location_id=$2", [who.id, c])).rowCount).toBe(0);
+    // A store he loses is gone at once, with what was unread there; one he gains opens.
+    await msgTeamSend(pool, { sessionId: near.sid, id: randomUUID(), locationId: a, body: "Near words" });
+    expect((await msgUnread(pool, { sessionId: who.sid })).unread).toBe(before.unread + 1);
+    await give(who.id, [b, c]);
+    expect((await msgUnread(pool, { sessionId: who.sid })).unread).toBe(before.unread);
+    expect(await refused(msgTeam(pool, { sessionId: who.sid, locationId: a }))).toBe("msg_access");
+    expect((await msgTeam(pool, { sessionId: who.sid, locationId: c })).items.map(item => item.id)).toContain(said);
+  });
+
   it("no read in the whole app gives him another store's name, id or people", async () => {
     const secret = `Hidden ${randomUUID().slice(0, 8)}`, place = await newStore(owner, `${secret} store`);
     const far = await person("employee", [place.id], `${secret} worker`), shared = await person("employee", [a, place.id], "Shared worker"), boss = await person("manager", [place.id], `${secret} boss`);
     const who = await some([a, b]);
+    await msgTeamSend(pool, { sessionId: far.sid, id: randomUUID(), locationId: place.id, body: `${secret} words` });
+    await msgPostCreate(pool, { sessionId: boss.sid, id: randomUUID(), locationId: place.id, title: `${secret} news`, body: secret, pinned: true, urgent: true });
     const functions = (await inspect.query<{ name: string; names: string[]; types: string[]; ret: string; retset: boolean }>(`SELECT p.oid::regproc::text AS name, p.proargnames[1:p.pronargs] AS names,
         ARRAY(SELECT format_type(x, NULL) FROM unnest(p.proargtypes) x) AS types, format_type(p.prorettype, NULL) AS ret, p.proretset AS retset
       FROM pg_proc p WHERE p.pronamespace='bm'::regnamespace AND has_function_privilege('bm_app', p.oid, 'EXECUTE') AND p.pronargs > 0 AND p.proargnames IS NOT NULL

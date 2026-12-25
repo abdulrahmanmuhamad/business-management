@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
-import { createScheduleVersion, publishScheduleVersion, createSafeDrop, revokePermission } from '@bm/database';
+import { createScheduleVersion, publishScheduleVersion, createSafeDrop, delegatePermission, revokePermission } from '@bm/database';
 import { managerStartsNarrow, actorContext, createHttpTenant, createTenantActor, grantOperations, grantPermission, inspectionPool, runtimePool } from './bm013-http-helpers';
 import { moveDate } from '../../apps/web/lib/employee-presentation';
 
@@ -97,6 +97,10 @@ test('FE03 landing recovers from an unavailable read, follows the location switc
     const denied = await page.evaluate(async (url) => { const response = await fetch(url); return { ok: response.ok, text: await response.text() }; }, `/api/v1/landing?location=${b}&date=${new Date().toISOString().slice(0, 10)}`);
     expect(denied.ok).toBe(false);
     expect(denied.text).not.toContain('Synthetic FE03 recovery location B');
+    // The page says so plainly. With Schedules back on, it opens with that part and says what is hidden.
+    await page.reload(); await expect(page.getByText(/Nothing on this page is open to you at this store/u)).toBeVisible(); await expect(page.getByText('The overview is unavailable right now.')).toHaveCount(0);
+    await delegatePermission(pool, { tenantId: target.tenantId, actorUserId: target.owner.userId, subjectMembershipId: manager.membershipId ?? '', idempotencyKey: randomUUID(), grant: { locationId: b ?? '', feature: 'schedules', actions: ['view'], fields: ['*'], canDelegate: false } });
+    await page.reload(); await expect(page.getByText(/Daily operations is not open to you at this store/u)).toBeVisible(); await expect(page.getByRole('heading', { name: 'People today' })).toBeVisible(); await expect(page.getByText(/\$/u)).toHaveCount(0);
   } finally { await context.close(); await pool.end(); await inspect.end(); }
 });
 

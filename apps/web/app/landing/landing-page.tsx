@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { apiGet } from '../module-client-utils';
+import { apiGet, ApiRequestError } from '../module-client-utils';
 import { refreshAll, useRefreshSignal } from '../refresh-signal';
 import { authorityLost } from '../use-authorized-read';
 import { MyWorkCard } from '../my-work';
@@ -176,8 +176,7 @@ function OneLocation({ item, owner, version }: { readonly item: LandingLocation;
   </section>;
   const otherBox = others.length > 0 && <section className="ld-card ld-card--tight" aria-labelledby={`needs-${item.location_id}`}>
     <h2 id={`needs-${item.location_id}`}>Needs you</h2>{others.map((need) => <NeedRow key={need.key} need={need} place={null} wordy={false} />)}</section>;
-  // A station always has a fuel answer; none means this person's Daily operations are off here (or it could not be read).
-  const noOperations = gas && item.fuel === null;
+  const noOperations = operationsHidden(item);
   const sales = gas && !noOperations && <SalesChart location={item.location_id} anchor={item.date} single full={false} heading="Sales" version={version} />;
   return <>
     <nav className="ld-jump" aria-label="Jump to">
@@ -191,17 +190,25 @@ function OneLocation({ item, owner, version }: { readonly item: LandingLocation;
   </>;
 }
 
+/** A station always has a fuel answer; none means this person's Daily operations are off there (or it could not be read). */
+const operationsHidden = (item: LandingLocation) => item.type === 'gas_station' && item.fuel === null;
+/** Adds up what this person may see. Nothing to add is null (a dash), never a made-up zero. */
+const sumKnown = (values: readonly (number | null | undefined)[]): number | null => {
+  const known = values.filter((value): value is number => value !== null && value !== undefined);
+  return known.length === 0 ? null : known.reduce((sum, value) => sum + value, 0);
+};
+
 function AllLocations({ data, owner, version }: { readonly data: Data; readonly owner: boolean; readonly version: number }) {
   const needs = data.locations.flatMap((item) => item.needs.map((need) => ({ need, item })));
   const ordered = [...needs].sort((a, b) => ({ missing: 0, warning: 1, decision: 2 }[a.need.tone] - { missing: 0, warning: 1, decision: 2 }[b.need.tone]) || b.need.days - a.need.days);
-  const gasIds = data.locations.filter((item) => item.type === 'gas_station').map((item) => item.location_id);
+  const gasIds = data.locations.filter((item) => item.type === 'gas_station' && !operationsHidden(item)).map((item) => item.location_id);
   const people = data.locations.map((item) => item.people).filter((item) => item !== null);
   const advancesLeft = data.locations.reduce((sum, item) => sum + (item.advances?.left_cents ?? 0), 0);
-  const pay = data.locations.reduce((sum, item) => sum + (item.pay?.earned_cents ?? 0), 0);
-  const monthOut = data.locations.reduce((sum, item) => sum + (item.money_out?.month_cents ?? 0), 0);
+  const pay = sumKnown(data.locations.map((item) => item.pay?.earned_cents)), monthOut = sumKnown(data.locations.map((item) => item.money_out?.month_cents));
   const notIn = data.locations.filter((item) => (item.people?.not_in ?? 0) > 0);
   const pill = (item: LandingLocation) => {
     const missing = item.needs.filter((need) => need.tone === 'missing');
+    if (missing.length === 0 && operationsHidden(item)) return <span className="ld-note">Not shown to you</span>;
     if (missing.length === 0) return <span className="ld-pill ld-pill--ok">All caught up</span>;
     const longest = Math.max(...missing.map((need) => need.days));
     return <span className="ld-pill ld-pill--missing">{missing.length === 1 && longest > 1 ? `${longest} days missing` : `${missing.length} missing`}</span>;
@@ -249,11 +256,11 @@ function AllLocations({ data, owner, version }: { readonly data: Data; readonly 
     <section className="ld-card ld-phone-only" aria-labelledby="team-h">
       <h2 id="team-h">People and money</h2>
       <div className="ld-figures ld-figures--big">
-        <span>Clocked in now<strong>{people.reduce((sum, item) => sum + item.clocked_in, 0)}</strong>{notIn.length > 0 ? `${notIn.reduce((sum, item) => sum + (item.people?.not_in ?? 0), 0)} not in (${notIn.map((item) => item.name).join(', ')})` : 'everyone on time'}</span>
-        <span>Hours this week<strong>{hours(people.reduce((sum, item) => sum + item.worked_seconds, 0))} / {hours(people.reduce((sum, item) => sum + item.planned_seconds, 0))}</strong>recorded / scheduled</span>
-        <span>Pay this period<strong>{roundDollars(pay)}</strong>so far</span>
+        <span>Clocked in now<strong>{people.length === 0 ? '—' : people.reduce((sum, item) => sum + item.clocked_in, 0)}</strong>{people.length === 0 ? '' : notIn.length > 0 ? `${notIn.reduce((sum, item) => sum + (item.people?.not_in ?? 0), 0)} not in (${notIn.map((item) => item.name).join(', ')})` : 'everyone on time'}</span>
+        <span>Hours this week<strong>{people.length === 0 ? '—' : `${hours(people.reduce((sum, item) => sum + item.worked_seconds, 0))} / ${hours(people.reduce((sum, item) => sum + item.planned_seconds, 0))}`}</strong>recorded / scheduled</span>
+        <span>Pay this period<strong>{pay === null ? '—' : roundDollars(pay)}</strong>{pay === null ? '' : 'so far'}</span>
         {owner && <span>Advances not paid back<strong>{roundDollars(advancesLeft)}</strong></span>}
-        <span className="ld-figures__line"><span>Vendor payouts this month</span><strong>{dollars(monthOut)}</strong></span>
+        <span className="ld-figures__line"><span>Vendor payouts this month</span><strong>{monthOut === null ? '—' : dollars(monthOut)}</strong></span>
       </div>
     </section>
   </>;
@@ -264,6 +271,8 @@ export function LandingPage(props: Props) {
   const [date, setDate] = useState(props.initialDate), [data, setData] = useState<Data | null>(null), [problem, setProblem] = useState<string | null>(null);
   const [mode, setMode] = useState<DayMode>('today');
   const [attempt, setAttempt] = useState(0);
+  /** Nothing this page shows is open to this manager here: said plainly, not as a fault to try again. */
+  const [closed, setClosed] = useState(false);
   // Each finished overview load: the sales chart and the owner queue reload with it (audit UXN-03).
   const [version, setVersion] = useState(0), [checkedAt, setCheckedAt] = useState(0);
   // PR 8: ask for the chart now, alongside the overview (the chart picks it up when it appears).
@@ -282,10 +291,11 @@ export function LandingPage(props: Props) {
           const wanted = mode === 'today' ? serverToday : shift(serverToday, -1);
           if (wanted !== date) { setDate(wanted); return; }
         }
-        setData(value); setProblem(null); setCheckedAt(Date.now()); setVersion((n) => n + 1);
+        setData(value); setProblem(null); setClosed(false); setCheckedAt(Date.now()); setVersion((n) => n + 1);
       })
       .catch((error: unknown) => {
         if (!live) return;
+        if (error instanceof ApiRequestError && error.code === 'NOTHING_OPEN') { setData(null); setCheckedAt(0); setProblem(null); setClosed(true); return; }
         // Post-#227 audit F10: access removed or the role changed (401/403/404): clear every figure and redraw the page
         // for the person's current access. Other failures keep the last figures with the time they were checked.
         if (authorityLost(error)) { setData(null); setCheckedAt(0); setProblem('Your access changed. The overview was cleared.'); router.refresh(); return; }
@@ -319,7 +329,7 @@ export function LandingPage(props: Props) {
   const dayTotal = moneyTotals.length === 0 ? null : moneyTotals.reduce((a, b) => a + b, 0);
   const done = data?.locations.reduce((sum, place) => sum + place.done, 0) ?? 0, total = data?.locations.reduce((sum, place) => sum + place.total, 0) ?? 0;
   const gallonsSold = (data?.locations ?? []).map((place) => place.fuel?.sold_gallons ?? null).filter((value): value is number => value !== null);
-  const pay = data?.locations.reduce((sum, place) => sum + (place.pay?.earned_cents ?? 0), 0) ?? 0;
+  const pay = sumKnown((data?.locations ?? []).map((place) => place.pay?.earned_cents));
   const firstName = props.userName.trim().split(/\s+/u)[0] ?? '';
   const hello = useGreeting();
   const moneyLabel = date >= today ? 'Yesterday ±' : `${longDay(date)} ±`;
@@ -335,7 +345,8 @@ export function LandingPage(props: Props) {
     </div>
     <MessagesHomeCard selection={props.selection} />
     {problem !== null && <p className="module-message module-message--error" role="alert">{problem}{loaded && checkedAt > 0 ? ` Showing what was checked at ${checkedClock(checkedAt)}.` : ''} <button type="button" className="module-button module-button--secondary" onClick={() => setAttempt((value) => value + 1)}>Try again</button></p>}
-    {!loaded && problem === null && <p role="status" className="ld-note">Loading your overview…</p>}
+    {closed && <p role="status" className="ld-card ld-note">Nothing on this page is open to you at this store. The owner can change that in People &amp; access.</p>}
+    {!loaded && !closed && problem === null && <p role="status" className="ld-note">Loading your overview…</p>}
     {loaded && data.unavailable > 0 && <p className="ld-note" role="status">{data.unavailable} location{data.unavailable === 1 ? ' is' : 's are'} unavailable right now.</p>}
     {loaded && all && <>
       <div className="ld-tiles">
@@ -343,7 +354,7 @@ export function LandingPage(props: Props) {
         <div className="ld-tile"><span>{moneyLabel}</span><strong className={tone(dayTotal)}>{signed(dayTotal)}</strong></div>
         <div className="ld-tile"><span>{date >= today ? 'Today' : 'Entries'}</span><strong>{done} of {total}</strong>{date >= today && <small>in progress</small>}</div>
         <div className="ld-tile ld-tile--wide"><span>Gallons {date >= today ? 'yesterday' : 'that day'}</span><strong>{gallonsSold.length === 0 ? '—' : gallons(gallonsSold.reduce((a, b) => a + b, 0))}</strong><small>{gallonsSold.length} station{gallonsSold.length === 1 ? '' : 's'}</small></div>
-        <div className="ld-tile ld-tile--wide"><span>Pay this period</span><strong>{roundDollars(pay)}</strong><small>so far</small></div>
+        <div className="ld-tile ld-tile--wide"><span>Pay this period</span><strong>{pay === null ? '—' : roundDollars(pay)}</strong>{pay !== null && <small>so far</small>}</div>
       </div>
       <AllLocations data={data} owner={props.owner} version={version} />
     </>}

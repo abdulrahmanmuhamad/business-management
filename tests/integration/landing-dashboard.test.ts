@@ -78,6 +78,9 @@ describe("landing page", () => {
     // Nothing they may not see slips in, and people of another store or role still get nothing.
     await expect(readSalesHistory(pool, { sessionId: limited, locationId: location, from: day(-5), through: today })).rejects.toThrow();
     await expect(readLandingLocationInfo(pool, { sessionId: limited, locationId: randomUUID() })).rejects.toThrow();
+    // Everything taken away at the store: not even its name.
+    await withTenantTransaction(pool, tenant, (client) => client.query("UPDATE bm.permission_grants SET revoked_at=statement_timestamp(), version=version+1 WHERE tenant_id=$1 AND membership_id=$2 AND revoked_at IS NULL", [tenant, membership]));
+    await expect(read(limited)).rejects.toThrow();
     await expect(readLandingLocationInfo(pool, { sessionId: worker, locationId: location })).rejects.toThrow();
   });
   it("keeps today in progress, lists missed days until they are done, and shows over / short", async () => {

@@ -453,6 +453,9 @@ test('Messages is one tap away for everyone: in the top bar of every page and ne
       await expect(top).toBeInViewport({ ratio: 1 }); await expect(card).toContainText('New announcement: Ice machine is off'); await expect(card).toBeInViewport({ ratio: 1 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `${name} ${width}`).toBe(true);
       expect(await page.locator('.header-messages, .header-notifications, .home-messages').evaluateAll(items => items.every(item => item.getBoundingClientRect().right <= document.documentElement.clientWidth))).toBe(true);
+      // This manager has no Daily operations here: the page still opens and says so.
+      if (name === 'manager') await expect(page.getByText(/Daily operations is not open to you at this store/u)).toBeVisible();
+      await expect(page.getByText('The overview is unavailable right now.')).toHaveCount(0);
       if (shots) await page.screenshot({ path: `${shots}/entry-${name}-${width}.png` });
       // Seeing the title here is not reading it.
       await page.waitForTimeout(1300); await page.reload(); await expect(top).toBeVisible();

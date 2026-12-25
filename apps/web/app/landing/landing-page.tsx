@@ -176,14 +176,16 @@ function OneLocation({ item, owner, version }: { readonly item: LandingLocation;
   </section>;
   const otherBox = others.length > 0 && <section className="ld-card ld-card--tight" aria-labelledby={`needs-${item.location_id}`}>
     <h2 id={`needs-${item.location_id}`}>Needs you</h2>{others.map((need) => <NeedRow key={need.key} need={need} place={null} wordy={false} />)}</section>;
-  const sales = gas && <SalesChart location={item.location_id} anchor={item.date} single full={false} heading="Sales" version={version} />;
+  // A station always has a fuel answer; none means this person's Daily operations are off here (or it could not be read).
+  const noOperations = gas && item.fuel === null;
+  const sales = gas && !noOperations && <SalesChart location={item.location_id} anchor={item.date} single full={false} heading="Sales" version={version} />;
   return <>
     <nav className="ld-jump" aria-label="Jump to">
-      <a href="#today">Today</a><a href="#money">Over / short</a>{gas && <><a href="#fuel">Fuel</a><a href="#sales">Sales</a></>}<a href="#people">People</a><a href="#out">Money out</a>
+      {!noOperations && <a href="#today">Today</a>}{!noOperations && <a href="#money">Over / short</a>}{gas && !noOperations && <><a href="#fuel">Fuel</a><a href="#sales">Sales</a></>}<a href="#people">People</a>{item.money_out !== null && <a href="#out">Money out</a>}
     </nav>
     <div className="ld-columns">
-      <div className="ld-col">{missingBox}{otherBox}<TodayEntries item={item} /><div className="ld-desktop-only ld-col"><Tanks item={item} /></div></div>
-      <div className="ld-col"><OverShort item={item} /><div className="ld-phone-only ld-col"><Tanks item={item} anchor /></div>{sales}</div>
+      <div className="ld-col">{missingBox}{otherBox}{noOperations ? <p className="ld-card ld-note" role="status">Entries, fuel and sales are not shown, because Daily operations is not open to you at this store. The owner can switch it on in People &amp; access.</p> : <TodayEntries item={item} />}<div className="ld-desktop-only ld-col"><Tanks item={item} /></div></div>
+      <div className="ld-col">{!noOperations && <OverShort item={item} />}<div className="ld-phone-only ld-col"><Tanks item={item} anchor /></div>{sales}</div>
       <div className="ld-col"><People item={item} owner={owner} /><MoneyOut item={item} /></div>
     </div>
   </>;

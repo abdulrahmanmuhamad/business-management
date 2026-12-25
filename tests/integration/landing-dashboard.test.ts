@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, applyLocationOperationsPreset, assignLocation, commitEntryPhotoContent, configureLottery, createDatabasePool, createTenantFoundation, listSalesHistoryUploads,
-  provisionIdentity, provisionTenantPrimaryOwner, readLandingLocationInfo, readLotteryDay, readSalesHistory, saveFuelLedgerDay,
+  provisionIdentity, provisionTenantPrimaryOwner, readLandingLocationInfo, readPersonAccess, setPersonAccess, withTenantTransaction, readLotteryDay, readSalesHistory, saveFuelLedgerDay,
   saveFuelLedgerSettings, saveLotteryDay, setFuelLedgerStart, startEntryPhotoIntake, undoSalesHistoryUpload, uploadSalesHistory
 } from "@bm/database";
 import { landingAdvances, landingLocation } from "../../apps/web/lib/landing";
@@ -66,6 +66,20 @@ describe("landing page", () => {
     await expect(readLandingLocationInfo(pool, { sessionId: worker, locationId: location })).rejects.toThrow();
   });
 
+  it("a manager without Daily operations still gets a home page, with only the parts they may use", async () => {
+    const limited = await member("Lena", "manager"), read = (sessionId: string) => landingLocation(pool, { sessionId, locationId: location, date: today, owner: false, advances: null });
+    const who = (await pool.query<{ user_id: string }>("SELECT user_id FROM bm_auth.sessions WHERE id=$1", [limited])).rows[0]?.user_id ?? "";
+    expect((await read(limited)).fuel).not.toBeNull();
+    const membership = await withTenantTransaction(pool, tenant, async (client) => (await client.query<{ id: string }>("SELECT id FROM bm.tenant_memberships WHERE user_id=$1", [who])).rows[0]?.id ?? "");
+    const access = await readPersonAccess(pool, { sessionId: owner, membershipId: membership, locationId: location });
+    await setPersonAccess(pool, { sessionId: owner, membershipId: membership, locationId: location, version: access.version, changes: [{ area: "operations", on: false, chosen: [] }] });
+    const home = await read(limited);
+    expect(home).toMatchObject({ location_id: location, today, entries: [], needs: [], fuel: null, money: { rows: [], total_cents: null }, money_out: null });
+    // Nothing they may not see slips in, and people of another store or role still get nothing.
+    await expect(readSalesHistory(pool, { sessionId: limited, locationId: location, from: day(-5), through: today })).rejects.toThrow();
+    await expect(readLandingLocationInfo(pool, { sessionId: limited, locationId: randomUUID() })).rejects.toThrow();
+    await expect(readLandingLocationInfo(pool, { sessionId: worker, locationId: location })).rejects.toThrow();
+  });
   it("keeps today in progress, lists missed days until they are done, and shows over / short", async () => {
     const save = (businessDate: string, lotto: [number, number]) => readLotteryDay(pool, { sessionId: owner, locationId: location, businessDate })
       .then(async (view) => saveLotteryDay(pool, { sessionId: owner, locationId: location, businessDate, expectedVersion: view.day?.version ?? 0,

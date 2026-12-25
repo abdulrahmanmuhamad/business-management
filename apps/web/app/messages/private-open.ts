@@ -1,6 +1,6 @@
 import type { MsgPrivateMessage, MsgPublicKey } from '@bm/database';
-import { decryptMessage, decryptPhoto, type PrivateContent } from '../../lib/message-crypto';
-import { checkContactKeys, deviceKeyFor, type DeviceKey } from '../../lib/message-keys';
+import { decryptMessage, decryptPhoto, keysForMessage, type PrivateContent } from '../../lib/message-crypto';
+import { checkContactKeys } from '../../lib/message-keys';
 import { photoBytes } from './messages-api';
 import type { ContactKeyState } from './model';
 
@@ -24,18 +24,14 @@ export async function contactFrom(userId: string, theirs: readonly MsgPublicKey[
  * The one way a private message is opened, for the open chat and for the list. It never throws and never hides: a message
  * that cannot be opened, or that names a key this phone never accepted, is marked as such and its text is not shown.
  */
-export async function openMessage(item: MsgPrivateMessage, chatId: string, me: string, key: DeviceKey, contact: Contact): Promise<Opened> {
+export async function openMessage(item: MsgPrivateMessage, chatId: string, me: string, held: ReadonlyMap<string, CryptoKey>, contact: Contact): Promise<Opened> {
   if (item.removed) return { state: 'removed' };
   const envelope = item.envelope, mine = item.sender_user_id === me;
   if (envelope === null || !mine && item.sender_user_id !== contact.userId) return { state: 'cannot' };
   // Who sent it decides which key is theirs. The sender's id is also sealed into the message, so a wrong one fails to open.
-  const theirKey = mine ? envelope.recipient_key_id : envelope.sender_key_id, myKey = mine ? envelope.sender_key_id : envelope.recipient_key_id;
-  const found = contact.theirs.find(candidate => candidate.key_id === theirKey);
-  if (found === undefined || contact.untrusted.includes(theirKey)) return { state: 'unverified' };
-  // After "Start again" this phone may still hold the older key that opens the older messages.
-  const own = myKey === key.keyId ? key : await deviceKeyFor(me, [myKey]).catch(() => null);
-  if (own === null) return { state: 'cannot' };
-  try { return { state: 'open', content: await decryptMessage({ myPrivate: own.privateKey, otherPublicKey: found.public_key, conversationId: chatId, messageId: item.id, senderUserId: item.sender_user_id, envelope }) }; }
+  const keys = keysForMessage(envelope, mine, held, contact.theirs, contact.untrusted);
+  if (keys.state !== 'ready') return { state: keys.state === 'untrusted' ? 'unverified' : 'cannot' };
+  try { return { state: 'open', content: await decryptMessage({ myPrivate: keys.myPrivate, otherPublicKey: keys.otherPublicKey, conversationId: chatId, messageId: item.id, senderUserId: item.sender_user_id, envelope }) }; }
   catch { return { state: 'cannot' }; }
 }
 export async function openPhoto(content: PrivateContent, chatId: string): Promise<Blob> {

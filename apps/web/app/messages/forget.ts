@@ -1,6 +1,7 @@
 'use client';
 import { discardAllUnsaved } from '../form-session';
 import { forgetSharedPhoneKeys } from '../../lib/message-keys';
+import { forgetPrivateDrafts } from './private-draft';
 import { forgetSeen } from './seen';
 import { forgetUnread } from './unread';
 
@@ -9,4 +10,4 @@ import { forgetUnread } from './unread';
  * unsent words, what was read, and the unread count. Opened messages live only in the chat on screen, which goes away with
  * the full page load that must follow this.
  */
-export function forgetMessages(): void { forgetSharedPhoneKeys(); forgetSeen(); forgetUnread(); discardAllUnsaved(); }
+export function forgetMessages(): void { forgetSharedPhoneKeys(); forgetPrivateDrafts(); forgetSeen(); forgetUnread(); discardAllUnsaved(); }

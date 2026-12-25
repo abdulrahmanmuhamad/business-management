@@ -2,8 +2,9 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useKeptState } from '../form-session';
 import { clock, attemptFor, dayName, firstUnread, type Attempt } from './model';
-import { sendProblem, uncertain } from './messages-api';
+import { isStatus, sendProblem, uncertain } from './messages-api';
 import { PhotoButton, PhotoDraft } from './photos';
+import { forgetPrivateDraft, usePrivateDraft } from './private-draft';
 import { useSeen, type Seen } from './seen';
 import type { Thread } from './use-thread';
 
@@ -102,7 +103,8 @@ export interface Draft { readonly attempt: Attempt; readonly text: string; reado
  * The box at the bottom. What was typed stays in it until the message is really sent. The same words and photo keep the
  * same message id, so a second press after a lost answer never sends it twice. Typing is kept in this tab's memory only.
  */
-export function Composer({ keepAs, label, ids, onSend, onProblem, needsText = false }: {
+export function Composer({ keepAs, label, ids, onSend, onProblem, needsText = false, privately = false }: {
+  /** A private chat: what is typed is kept by this page alone, in memory. */ readonly privately?: boolean;
   /** Team chat: a photo goes with a few words. */ readonly needsText?: boolean;
   readonly keepAs: string; readonly label: string; /** Messages already in the chat: a send whose answer was lost shows up here. */ readonly ids: ReadonlySet<string>;
   readonly onSend: (draft: Draft) => Promise<void>; readonly onProblem?: (error: unknown) => string | null;
@@ -111,9 +113,11 @@ export function Composer({ keepAs, label, ids, onSend, onProblem, needsText = fa
   const [pending, setPending] = useState<string | null>(null);
   const attempt = useRef<Attempt | null>(null), sending = useRef(false), field = useRef<HTMLTextAreaElement>(null), problemId = useId();
   const signature = JSON.stringify([text.trim(), photo === null ? null : [photo.name, photo.size, photo.lastModified]]);
-  const kept = useKeptState({ kind: 'messages.composer', path: '', record: keepAs, label, value: text, initial: '', restore: setText });
+  // Team words use the app's in-tab memory with its "unsent" question. Private words stay out of every shared helper.
+  const kept = useKeptState({ kind: 'messages.composer', path: '', record: keepAs, label, value: text, initial: '', restore: setText, ready: !privately });
+  usePrivateDraft(privately ? keepAs : null, text, setText);
   const clear = useRef(kept.cancel);
-  useEffect(() => { clear.current = kept.cancel; });
+  useEffect(() => { clear.current = privately ? () => forgetPrivateDraft(keepAs) : kept.cancel; });
   const sent = useCallback(() => { attempt.current = null; setPending(null); setProblem(''); setText(''); setPhoto(null); clear.current(); }, []);
   // The answer was lost but the message is there: it was sent.
   useEffect(() => {
@@ -133,7 +137,7 @@ export function Composer({ keepAs, label, ids, onSend, onProblem, needsText = fa
     const mine = attemptFor(attempt.current, signature, () => crypto.randomUUID());
     attempt.current = mine;
     try { await onSend({ attempt: mine, text: text.trim(), photo }); sent(); field.current?.focus({ preventScroll: true }); }
-    catch (error) { if (uncertain(error)) setPending(mine.id); setProblem(onProblem?.(error) ?? sendProblem(error)); }
+    catch (error) { if (uncertain(error) || isStatus(error, 409)) setPending(mine.id); setProblem(onProblem?.(error) ?? sendProblem(error)); }
     finally { sending.current = false; setBusy(false); }
   }
   return <form className="msg-composer" aria-label={label} onSubmit={event => { event.preventDefault(); void submit(); }}>

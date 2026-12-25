@@ -26,7 +26,8 @@ export function TeamRoom({ me, locationId, locationName, people, unread, wide, b
     receipt: item.mine && !item.removed && item.receipt !== undefined ? <button type="button" className="msg-receipt" onClick={() => setOpened(`read:${item.id}`)}>{receiptText(item.receipt)}</button> : null,
     onOptions: item.mine && !item.removed ? () => setOpened(item.id) : null
   })), [thread.items, me]);
-  async function post({ attempt, text, photo }: Draft) {
+  async function post(draft: Draft) { try { await sendIt(draft); } catch (error) { if (isStatus(error, 409)) void refresh(true); throw error; } }
+  async function sendIt({ attempt, text, photo }: Draft) {
     if (photo !== null && !attempt.uploaded) {
       try { await sendPhoto({ location: locationId }, attempt.photoId, 'image/jpeg', photo); } catch (error) { if (!isStatus(error, 409)) throw error; }
       attempt.uploaded = true;

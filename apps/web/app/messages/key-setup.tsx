@@ -4,6 +4,7 @@ import { addPasskeyUnlock, MessageKeysError, passkeyUnlockSupported, replaceReco
 import { MessageCryptoError, normalizeRecoveryCode, recoveryCodeGroups, recoveryGroupMatches } from '../../lib/message-crypto';
 import { confirmWithPasskey } from '../module-client-utils';
 import { ModalDialog } from '../modal-dialog';
+import { useToast } from '../toast';
 import { useConfirm } from '../confirm-dialog';
 import { twoGroups } from './model';
 
@@ -107,6 +108,7 @@ export function StartedAgain() {
 export function KeyUnlock({ userId, older = false, onDone, onStartAgain }: {
   /** This phone still holds an older key. */ readonly older?: boolean; readonly userId: string; readonly onDone: () => void; readonly onStartAgain: () => void }) {
   const [shared, setShared] = useState<boolean | null>(null), [code, setCode] = useState(''), [busy, setBusy] = useState<'code' | 'passkey' | null>(null), [problem, setProblem] = useState(''), [passkey, setPasskey] = useState(false);
+  const toast = useToast();
   useEffect(() => {
     let live = true;
     void Promise.all([passkeyUnlockSupported(), serverKeyState(userId)]).then(([supported, state]) => { if (live) setPasskey(supported && state.wraps.some(wrap => wrap.kind === 'passkey')); }, () => undefined);
@@ -117,7 +119,13 @@ export function KeyUnlock({ userId, older = false, onDone, onStartAgain }: {
     if (shared === null) { setProblem('First say whose phone this is.'); return; }
     if (kind === 'code' && normalizeRecoveryCode(code) === null) { setProblem('The code has 7 groups of 4 letters and numbers. Check that nothing is missing.'); return; }
     setBusy(kind); setProblem('');
-    try { if (kind === 'code') await unlockWithCode(code, { userId, sharedPhone: shared }); else await unlockWithPasskey({ userId, sharedPhone: shared }); setCode(''); onDone(); }
+    try {
+      const result = kind === 'code' ? await unlockWithCode(code, { userId, sharedPhone: shared }) : await unlockWithPasskey({ userId, sharedPhone: shared });
+      if (!result.stored && !shared) toast.info('This browser would not keep your key. You will need your code each time you open private chat here.');
+      // An older code opens the older messages only. The chat says so; here it keeps asking for the newer one.
+      if (!result.active && older) { setProblem('That is an older code. It opens your older messages only. Use the newer code.'); return; }
+      setCode(''); onDone();
+    }
     catch (error) { setProblem(problemText(error)); } finally { setBusy(null); }
   }
   return <section className="msg-card msg-setup"><h2>{older ? 'Open private chat here' : 'Open my old messages'}</h2>{older ? <><StartedAgain /><p>Use the newer code from that device{passkey ? ', or your passkey' : ''}. Older messages stay open on this phone.</p></> : <p>Your private chats are locked on this phone. Your code{passkey ? ' or your passkey' : ''} opens all of them.</p>}

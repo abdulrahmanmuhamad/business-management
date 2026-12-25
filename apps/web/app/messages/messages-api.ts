@@ -39,6 +39,7 @@ export const isStatus = (error: unknown, ...statuses: readonly number[]) => stat
 /** Nobody can tell whether the server got it: no answer, or the server failed. */
 export const uncertain = (error: unknown) => { const status = statusOf(error); return typeof status === 'number' && (status === 0 || status >= 500); };
 export function sendProblem(error: unknown): string {
+  if (error instanceof ApiRequestError && ['BUSY', 'OWN_KEY_CHANGED', 'ID_USED', 'CANNOT_SEND'].includes(error.code ?? '')) return `Not sent. ${error.message}`;
   if (uncertain(error)) return "Not sent yet. Check your connection, then press Try again. It won't be sent twice.";
   if (isStatus(error, 401)) return 'You were signed out. Sign in again, then send it.';
   if (isStatus(error, 403, 404)) return "Not sent. You can't write here any more.";

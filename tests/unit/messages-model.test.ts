@@ -88,6 +88,10 @@ describe('Messages: what the screens never do', () => {
   it('writes nothing to browser storage, the online drafts, the console or the page title', () => {
     for (const [name, text] of files) expect(text, name).not.toMatch(/localStorage|sessionStorage|form-drafts|persist|console\.|document\.title/u);
   });
+  it('keeps private chat away from the shared draft, saved-command and submission helpers', () => {
+    for (const [name, text] of files.filter(([file]) => /^(private|key-setup|account-key)/u.test(file))) expect(text, name).not.toMatch(/form-session|apiSend|useKept|KeptForm|intent/u);
+    expect(files.find(([name]) => name === 'room.tsx')?.[1]).toContain('ready: !privately');
+  });
   it('has no button to say something was read', () => {
     for (const [name, text] of files) expect(text, name).not.toMatch(/mark (as )?read|i read (it|this)/iu);
   });

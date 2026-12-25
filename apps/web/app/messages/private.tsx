@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { MsgEnvelope, MsgPrivateChat, MsgPrivateMessage, MsgPublicKey } from '@bm/database';
 import { encryptMessage, encryptPhoto, securityNumber, type PrivatePhoto } from '../../lib/message-crypto';
-import { acceptContactKeys, type DeviceKey } from '../../lib/message-keys';
+import { acceptContactKeys, loadDeviceKeys, type DeviceKey } from '../../lib/message-keys';
 import { ModalDialog } from '../modal-dialog';
 import { useConfirm } from '../confirm-dialog';
 import { API, ApiRequestError, isStatus, send, sendPhoto, sendProblem } from './messages-api';
@@ -22,12 +22,17 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
   const confirm = useConfirm();
   // Opened once per message: the text is kept in this page's memory only, and goes away with it.
   const opened = useRef(new Map<string, Opened>()), latest = useRef<Talk | null>(null);
-  const openAll = useCallback(async (items: readonly MsgPrivateMessage[], from: Contact) => await Promise.all(items.map(async (item): Promise<OpenedMessage> => {
+  const openAll = useCallback(async (items: readonly MsgPrivateMessage[], from: Contact) => {
+    if (items.length === 0) return [];
+    // Every key of mine this phone holds: older messages may need an older one.
+    const held = await loadDeviceKeys(me);
+    return await Promise.all(items.map(async (item): Promise<OpenedMessage> => {
     const before = item.removed ? undefined : opened.current.get(item.id);
-    const value = before ?? await openMessage(item, chatId, me, accountKey, from);
+    const value = before ?? await openMessage(item, chatId, me, held, from);
     if (value.state === 'open') opened.current.set(item.id, value); else opened.current.delete(item.id);
     return { ...item, opened: value };
-  })), [chatId, me, accountKey]);
+    }));
+  }, [chatId, me]);
   const { thread, refresh, loadOlder, put } = useThread<MsgPrivateMessage, OpenedMessage, PrivatePage>(`${API}/private/${chatId}`, async page => {
     const next: Talk = { chat: { ...page.chat, last: null }, contact: await contactFrom(page.chat.other.user_id, page.keys.theirs) };
     latest.current = next;
@@ -107,7 +112,7 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
     {problem !== '' && <p role="alert" className="msg-problem msg-problem--bar">{problem}</p>}
     <MessageList names={false} thread={thread} rows={rows} unread={startUnread ?? 0} label={`Messages with ${name}`} empty={why === null ? `No messages yet. Write to ${first}.` : 'No messages yet.'} onOlder={() => void loadOlder()} onRetry={() => void refresh(true)} />
     {older !== null ? <div className="msg-closed" role="region" aria-label="Sending is stopped">{older}</div> : thread.phase === 'ready' && talk !== null && (why === null
-      ? <Composer keepAs={`${me}:private:${chatId}`} label={`Message to ${name}`} ids={ids} onSend={post} onProblem={error => isStatus(error, 409) ? `Not sent. ${first}'s security key may have changed. Check below, then try again.` : null} />
+      ? <Composer keepAs={`${me}:private:${chatId}`} label={`Message to ${name}`} ids={ids} onSend={post} onProblem={error => error instanceof ApiRequestError && error.code === 'KEY_CHANGED' ? `Not sent. ${first}'s security key changed. Check it first.` : null} privately />
       : <div className="msg-closed" role="region" aria-label="Sending is stopped">
         {why === 'blocked_by_me' && <><p>You blocked {first}.</p><button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void block(false)}>Unblock</button></>}
         {why === 'closed' && <p>You can&rsquo;t write here now. You two may no longer work at the same store, or this chat was turned off. You can still read it.</p>}

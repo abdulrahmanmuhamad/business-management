@@ -117,11 +117,11 @@ test('Announcements: an employee posts, reading is recorded by itself, and only 
     await expect(adam.page.getByText('Fixed at 5 PM.')).toBeVisible(); await expect(adam.page.getByText(/· Edited/u)).toBeVisible();
     // The edited one is new again for everyone else, and counts only when it was on screen again.
     await expect(adam.page.getByRole('button', { name: 'Not read yet' })).toBeVisible();
-    await sara.page.reload(); await expect(card).toContainText('New'); await card.click(); await expect(sara.page.getByText('Fixed at 5 PM.')).toBeVisible(); await expect(card).not.toContainText('New');
+    await sara.page.reload(); await expect(card).toContainText('New'); await card.click(); await expect(sara.page.getByRole('article').getByText('Fixed at 5 PM.')).toBeVisible(); await expect(card).not.toContainText('New');
     await adam.page.reload(); await expect(adam.page.getByRole('button', { name: 'Read by 1 of 3' })).toBeVisible();
     await adam.page.getByRole('button', { name: 'Edit' }).click(); await adam.page.getByRole('textbox', { name: 'Message' }).fill('Fixed at 6 PM.'); await adam.page.getByRole('button', { name: 'Save' }).click();
     // Sara has it open: the change arrives there by itself and is recorded again without a press.
-    await expect(sara.page.getByText('Fixed at 6 PM.')).toBeVisible({ timeout: 35_000 }); await expect.poll(async () => (await get(adam.page, `/items/${id}/readers`)).text, { timeout: 10_000 }).toContain('Sara Haddad","role":"manager"},"at"');
+    await expect(sara.page.getByRole('article').getByText('Fixed at 6 PM.')).toBeVisible({ timeout: 35_000 }); await expect.poll(async () => (JSON.parse((await get(adam.page, `/items/${id}/readers`)).text) as { read: { person: { name: string } }[] }).read.map(item => item.person.name), { timeout: 10_000 }).toEqual(['Sara Haddad']);
     await adam.page.getByRole('button', { name: 'Delete' }).click(); await adam.page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(adam.page.getByRole('link', { name: /Christmas Day hours/u })).toBeVisible(); await expect(adam.page.getByRole('link', { name: /Pump 4/u })).toHaveCount(0);
   } finally { await close(at, adam.context, sara.context, owner.context); }
@@ -289,7 +289,7 @@ test('Private chat: a changed key stops sending, a new code replaces the old one
     // A new recovery code: the old one stops working.
     await adam.page.goto(`${home(at)}&view=keys`); await adam.page.getByRole('button', { name: 'New recovery code' }).click();
     const sheet = adam.page.getByRole('dialog', { name: 'New recovery code' }); await sheet.getByLabel('Current code').fill(first); await sheet.getByRole('button', { name: 'Use my code' }).click();
-    const second = await sheet.getByRole('list', { name: 'Your recovery code' }).locator('code').allTextContents(); expect(second).toHaveLength(7); await sheet.getByRole('button', { name: 'I saved it' }).click(); await typeBack(adam.page, second, 'Use the new code');
+    await expect(sheet.locator('.msg-code code')).toHaveCount(7); const second = await sheet.getByRole('list', { name: 'Your recovery code' }).locator('code').allTextContents(); expect(second).toHaveLength(7); await sheet.getByRole('button', { name: 'I saved it' }).click(); await typeBack(adam.page, second, 'Use the new code');
     await expect(adam.page.getByText('Your new recovery code works now. The old one does not.')).toBeVisible();
     const phone = await as(browser, at.adam); fresh.push(phone.context);
     await phone.page.goto(chat); await phone.page.getByRole('radio', { name: /my own phone/u }).check();
@@ -312,7 +312,7 @@ test('Private chat: a changed key stops sending, a new code replaces the old one
     await adam.page.goto(chat); const older = adam.page.getByRole('region', { name: 'Sending is stopped' });
     await expect(older).toContainText('Private chat was started again on another device.'); await expect(older).toContainText('check it now'); await expect(composer(adam.page)).toHaveCount(0);
     await expect(adam.page.locator('.msg-bubble').filter({ hasText: 'First words' })).toBeVisible(); await expect(adam.page.locator('.msg-bubble').last()).toContainText("can't be opened here");
-    await older.getByRole('button', { name: 'Open private chat here' }).click(); await expect(adam.page.getByLabel('Recovery code')).toBeVisible();
+    await older.getByRole('button', { name: 'Open private chat here' }).click(); await adam.page.getByRole('radio', { name: /my own phone/u }).check(); await adam.page.getByLabel('Recovery code').fill(second.join('-')); await adam.page.getByRole('button', { name: 'Open with my code' }).click(); await expect(adam.page.getByText('That is an older code.', { exact: false })).toBeVisible();
     // The older code still opens the older messages on a new phone, and says the same.
     const third = await as(browser, at.adam); fresh.push(third.context); await third.page.goto(chat); await third.page.getByRole('radio', { name: /my own phone/u }).check(); await third.page.getByLabel('Recovery code').fill(second.join('-')); await third.page.getByRole('button', { name: 'Open with my code' }).click();
     await expect(third.page.getByRole('region', { name: 'Sending is stopped' })).toContainText('started again on another device'); await expect(third.page.locator('.msg-bubble').filter({ hasText: 'First words' })).toBeVisible();

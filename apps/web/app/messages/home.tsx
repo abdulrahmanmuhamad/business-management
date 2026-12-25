@@ -4,6 +4,7 @@ import type { MsgPerson, MsgPost, MsgPrivateChat, MsgPublicKey, MsgReceipt, MsgT
 import { useToast } from '../toast';
 import { API, apiGet, readProblem, send, sendProblem } from './messages-api';
 import { firstName, messagesHref, nameAndRole, receiptText, roleWord, teamLine, whenText, type Place } from './model';
+import { loadDeviceKeys } from '../../lib/message-keys';
 import type { AccountKey } from './account-key';
 import { contactFrom, openMessage } from './private-open';
 import { Avatar } from './readers';
@@ -80,7 +81,7 @@ function PrivateLine({ chat, me, account }: { readonly chat: MsgPrivateChat; rea
       const { chat: current, key: mine } = now.current, message = current.last;
       if (!live || message === null || mine === null) return;
       const page = await apiGet<{ keys: { theirs: readonly MsgPublicKey[] } }>(`${API}/private/${current.id}`);
-      const opened = await openMessage(message, current.id, me, mine, await contactFrom(current.other.user_id, page.keys.theirs));
+      const opened = await openMessage(message, current.id, me, await loadDeviceKeys(me), await contactFrom(current.other.user_id, page.keys.theirs));
       if (live) setLine({ mark, text: opened.state === 'open' ? `${message.sender_user_id === me ? 'You: ' : ''}${opened.content.text === '' ? 'Photo' : opened.content.text}` : opened.state === 'unverified' ? 'Message could not be verified' : "Message can't be opened" });
     };
     queue = queue.then(show).catch(() => undefined);

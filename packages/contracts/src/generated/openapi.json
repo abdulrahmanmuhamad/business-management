@@ -118776,7 +118776,7 @@
               "mine",
               "theirs"
             ],
-            "description": "The two active keys and any other key named by the messages on this page."
+            "description": "On every page: the active keys and every key used by any message still kept in this chat."
           }
         },
         "required": [

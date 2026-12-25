@@ -79,6 +79,16 @@ describe('FE-01 R1 role-specific Administration capability', () => {
   });
 });
 
+describe('Messages in the menu', () => {
+  it('is there for everyone who belongs to a store, and never for support or without a store', () => {
+    for (const role of ['employee', 'manager', 'partner'] as const) {
+      expect(ids(role, [])).toContain('messages');
+      expect(ids(role, [], [])).not.toContain('messages');
+    }
+    expect(shellNavigation('support').map(item => item.id)).not.toContain('messages');
+  });
+});
+
 describe('FX-05 cash menu follows the cash workflow rule', () => {
   const operations = (locationId: string): EffectiveGrant => ({ locationId, feature: 'operations', actions: ['view'], fields: ['operations.*'], canDelegate: false });
   const cashIds = (role: 'manager' | 'partner' | 'employee' | 'support', locations: readonly string[], cash: ReadonlySet<string> | null | undefined) =>

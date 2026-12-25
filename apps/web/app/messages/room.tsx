@@ -1,0 +1,157 @@
+'use client';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useKeptState } from '../form-session';
+import { clock, attemptFor, dayName, firstUnread, type Attempt } from './model';
+import { sendProblem, uncertain } from './messages-api';
+import { PhotoButton, PhotoDraft } from './photos';
+import { useSeen } from './seen';
+import type { Thread } from './use-thread';
+
+export interface RoomRow {
+  readonly id: string; readonly seq: number; readonly mine: boolean; readonly who: string; readonly at: string; readonly text: string;
+  /** Shown instead of the text: removed, or a message that cannot be opened. */
+  readonly note: string | null; readonly photo: ReactNode; readonly edited: boolean;
+  /** Only on one's own messages. */
+  readonly receipt: ReactNode; readonly onOptions: (() => void) | null;
+  /** Null for one's own and for anything not really shown. */
+  readonly seenId: string | null;
+}
+
+function Bubble({ row, showWho }: { readonly row: RoomRow; readonly showWho: boolean }) {
+  const seen = useSeen(row.seenId);
+  return <li ref={seen} className={`msg-bubble${row.mine ? ' msg-bubble--mine' : ''}`} data-message={row.id}>
+    {showWho && <span className="msg-bubble__who">{row.who}</span>}
+    <div className={`msg-bubble__box${row.note === null ? '' : ' msg-bubble__box--note'}`}>
+      {row.mine && <span className="visually-hidden">You: </span>}
+      {row.note ?? <>{row.photo}{row.text !== '' && <p>{row.text}</p>}</>}</div>
+    <span className="msg-bubble__meta"><time dateTime={row.at}>{clock(row.at)}</time>{row.edited && row.note === null && <span>Edited</span>}{row.receipt}
+      {row.onOptions !== null && <button type="button" className="msg-options" aria-label={`Options for your message of ${clock(row.at)}`} onClick={row.onOptions}><span aria-hidden="true">•••</span></button>}</span>
+  </li>;
+}
+
+/** The messages of one chat: keeps the place where the person is reading, and follows new ones only at the bottom. */
+export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, onRetry }: {
+  readonly thread: Thread<T>; readonly rows: readonly RoomRow[]; readonly unread: number; readonly label: string; readonly empty: string; readonly onOlder: () => void; readonly onRetry: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null), bottom = useRef(true), shown = useRef<{ first: string; last: string; height: number } | null>(null);
+  const [away, setAway] = useState(false), [spoken, setSpoken] = useState('');
+  // The line stays where it was when the chat was opened.
+  const [line, setLine] = useState<string | null>(null);
+  const placed = useRef(false);
+  const first = rows[0]?.id ?? '', last = rows.at(-1);
+  const now = new Date();
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null || last === undefined) return;
+    const before = shown.current, height = element.scrollHeight;
+    if (!placed.current) {
+      placed.current = true;
+      const start = firstUnread(rows, unread), mark = start === null ? null : element.querySelector<HTMLElement>(`[data-message="${start}"]`);
+      element.scrollTop = height;
+      if (mark !== null) {
+        const top = mark.getBoundingClientRect().top - element.getBoundingClientRect().top;
+        if (top < 0) element.scrollTop += top - 48;
+      }
+      bottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 60;
+      window.setTimeout(() => setLine(start), 0);
+    } else if (before !== null && before.first !== first) {
+      // Older messages were added above: what the person was looking at stays put.
+      element.scrollTop += height - before.height;
+    } else if (before !== null && before.last !== last.id) {
+      if (bottom.current || last.mine) { element.scrollTop = height; bottom.current = true; }
+      else window.setTimeout(() => setAway(true), 0);
+      if (!last.mine) { const text = `${last.who}: ${last.note ?? (last.text === '' ? 'Photo' : last.text)}`; window.setTimeout(() => setSpoken(text), 0); }
+    } else if (bottom.current) element.scrollTop = height;
+    shown.current = { first, last: last.id, height: element.scrollHeight };
+  }, [rows, first, last, unread]);
+  useEffect(() => {
+    const element = box.current;
+    if (element === null) return;
+    // The keyboard opening makes the list shorter: stay at the newest message.
+    const observer = new ResizeObserver(() => { if (bottom.current) element.scrollTop = element.scrollHeight; });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [thread.phase]);
+  if (thread.phase === 'loading') return <div className="msg-list"><p role="status" className="msg-note">Loading messages…</p></div>;
+  if (thread.phase === 'denied') return <div className="msg-list"><p role="alert" className="module-message module-message--error">This chat is not available to you.</p></div>;
+  if (thread.phase === 'failed') return <div className="msg-list"><p role="alert" className="module-message module-message--error">The messages could not be loaded. Check your connection. <button type="button" className="msg-link" onClick={onRetry}>Try again</button></p></div>;
+  return <>
+    <div ref={box} className="msg-list" tabIndex={0} role="region" aria-label={label} onScroll={event => {
+      const element = event.currentTarget; bottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 60;
+      if (bottom.current && away) setAway(false);
+    }}>
+      {thread.older && <button type="button" className="module-button module-button--secondary msg-older" disabled={thread.loadingOlder} onClick={onOlder}>{thread.loadingOlder ? 'Loading…' : 'Show older messages'}</button>}
+      {rows.length === 0 && <p className="msg-note msg-empty">{empty}</p>}
+      <ol className="msg-rows">{rows.map((row, at) => {
+        const previous = rows[at - 1], day = dayName(row.at, now), newDay = previous === undefined || dayName(previous.at, now) !== day;
+        return <Fragment key={row.id}>
+          {newDay && <li className="msg-day"><span>{day}</span></li>}
+          {row.id === line && <li className="msg-day msg-day--new"><span>New messages</span></li>}
+          <Bubble row={row} showWho={!row.mine && (newDay || previous === undefined || previous.mine || previous.who !== row.who)} /></Fragment>;
+      })}</ol>
+    </div>
+    <div className="visually-hidden" role="log" aria-live="polite" aria-label="New messages">{spoken}</div>
+    {away && <button type="button" className="module-button msg-jump" onClick={() => { const element = box.current; if (element) { element.scrollTop = element.scrollHeight; bottom.current = true; } setAway(false); }}>New messages below</button>}
+    {thread.offline && <p role="status" className="msg-offline">No connection. New messages may be missing. Trying again…</p>}
+  </>;
+}
+
+export interface Draft { readonly attempt: Attempt; readonly text: string; readonly photo: File | null }
+/**
+ * The box at the bottom. What was typed stays in it until the message is really sent. The same words and photo keep the
+ * same message id, so a second press after a lost answer never sends it twice. Typing is kept in this tab's memory only.
+ */
+export function Composer({ keepAs, label, ids, onSend, onProblem, needsText = false }: {
+  /** Team chat: a photo goes with a few words. */ readonly needsText?: boolean;
+  readonly keepAs: string; readonly label: string; /** Messages already in the chat: a send whose answer was lost shows up here. */ readonly ids: ReadonlySet<string>;
+  readonly onSend: (draft: Draft) => Promise<void>; readonly onProblem?: (error: unknown) => string | null;
+}) {
+  const [text, setText] = useState(''), [photo, setPhoto] = useState<File | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState('');
+  const [pending, setPending] = useState<string | null>(null);
+  const attempt = useRef<Attempt | null>(null), sending = useRef(false), field = useRef<HTMLTextAreaElement>(null), problemId = useId();
+  const signature = JSON.stringify([text.trim(), photo === null ? null : [photo.name, photo.size, photo.lastModified]]);
+  const kept = useKeptState({ kind: 'messages.composer', path: '', record: keepAs, label, value: text, initial: '', restore: setText });
+  const clear = useRef(kept.cancel);
+  useEffect(() => { clear.current = kept.cancel; });
+  const sent = useCallback(() => { attempt.current = null; setPending(null); setProblem(''); setText(''); setPhoto(null); clear.current(); }, []);
+  // The answer was lost but the message is there: it was sent.
+  useEffect(() => {
+    if (pending === null || sending.current || !ids.has(pending) || attempt.current?.signature !== signature) return;
+    const timer = window.setTimeout(sent, 0);
+    return () => window.clearTimeout(timer);
+  }, [ids, pending, signature, sent, busy]);
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (element === null) return;
+    element.style.height = 'auto'; element.style.height = `${Math.min(element.scrollHeight + 2, 140)}px`;
+  }, [text]);
+  async function submit() {
+    if (sending.current || (text.trim() === '' && photo === null)) return;
+    if (needsText && text.trim() === '') { setProblem('Write a few words with the photo.'); field.current?.focus(); return; }
+    sending.current = true; setBusy(true); setProblem('');
+    const mine = attemptFor(attempt.current, signature, () => crypto.randomUUID());
+    attempt.current = mine;
+    try { await onSend({ attempt: mine, text: text.trim(), photo }); sent(); field.current?.focus({ preventScroll: true }); }
+    catch (error) { if (uncertain(error)) setPending(mine.id); setProblem(onProblem?.(error) ?? sendProblem(error)); }
+    finally { sending.current = false; setBusy(false); }
+  }
+  return <form className="msg-composer" aria-label={label} onSubmit={event => { event.preventDefault(); void submit(); }}>
+    {problem !== '' && <p id={problemId} role="alert" className="msg-problem">{problem}</p>}
+    {photo !== null && <PhotoDraft file={photo} disabled={busy} onRemove={() => setPhoto(null)} />}
+    <div className="msg-composer__row">
+      <PhotoButton compact disabled={busy} onPhoto={file => { setPhoto(file); setProblem(''); }} onProblem={setProblem} />
+      <textarea ref={field} rows={1} value={text} maxLength={4000} readOnly={busy} aria-label="Message" placeholder="Message" enterKeyHint="enter" aria-describedby={problem === '' ? undefined : problemId}
+        onChange={event => setText(event.target.value)} onKeyDown={event => {
+          // On a computer Enter sends and Shift+Enter makes a new line; on a phone Enter is a new line.
+          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || !window.matchMedia('(pointer: fine)').matches) return;
+          event.preventDefault(); void submit();
+        }} />
+      <button type="submit" className="module-button msg-send" disabled={busy || (text.trim() === '' && photo === null)}>{busy ? 'Sending…' : problem === '' ? 'Send' : 'Try again'}</button></div>
+  </form>;
+}
+
+export function RoomHead({ title, sub, wide, backHref, children }: { readonly title: string; readonly sub: string; readonly wide: boolean; readonly backHref: string; readonly children?: ReactNode }) {
+  return <header className="msg-room__head">
+    {!wide && <a className="msg-back" href={backHref}>Back to messages</a>}
+    <div className="msg-room__title"><div>{wide ? <h2>{title}</h2> : <h1>{title}</h1>}<p>{sub}</p></div>{children}</div></header>;
+}

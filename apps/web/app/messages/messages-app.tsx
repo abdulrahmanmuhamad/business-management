@@ -1,0 +1,72 @@
+'use client';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useAuthorizedRead } from '../use-authorized-read';
+import { useAccountKey, type AccountKey } from './account-key';
+import { Home, type HomeData } from './home';
+import { KeySettings, KeySetup, KeyUnlock } from './key-setup';
+import { API } from './messages-api';
+import { messagesHref, placeFrom, type Place } from './model';
+import { NewPost, PostView } from './posts';
+import { PrivateRoom } from './private';
+import { onRead } from './seen';
+import { TeamRoom } from './team';
+import { messagesChanged } from './unread';
+import './messages.css';
+
+const WIDE = '(min-width: 64.0625rem)';
+function useWide(): boolean {
+  return useSyncExternalStore(listener => { const query = window.matchMedia(WIDE); query.addEventListener('change', listener); return () => query.removeEventListener('change', listener); }, () => window.matchMedia(WIDE).matches, () => false);
+}
+
+/**
+ * Messages (owner, 25 Dec 2026): announcements, the team chat and private chats of one location. Moving between them
+ * does not load a new page, so a key kept only in this tab (a shared phone) stays open and unsent words stay in their box.
+ */
+export function MessagesApp({ locationId }: { readonly locationId: string }) {
+  const query = useSearchParams(), place = useMemo(() => placeFrom(query), [query]), wide = useWide();
+  const { data: home, error, denied, refresh } = useAuthorizedRead<HomeData>(`${API}/home?location=${locationId}`);
+  const { account, reload } = useAccountKey(home?.me.user_id ?? null, home === null ? undefined : home.key.key_id);
+  const go = useCallback((next: Place) => { window.history.pushState(null, '', messagesHref(locationId, next.view, next.id)); window.scrollTo(0, 0); }, [locationId]);
+  const changed = useCallback(() => { void refresh(); messagesChanged(); }, [refresh]);
+  useEffect(() => onRead(() => void refresh()), [refresh]);
+  // Links of this page change what it shows; anything else in the app still loads its own page.
+  function follow(event: MouseEvent) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const anchor = event.target instanceof Element ? event.target.closest('a[href^="/messages?"]') : null;
+    if (!(anchor instanceof HTMLAnchorElement)) return;
+    event.preventDefault();
+    go(placeFrom(new URL(anchor.href).searchParams));
+  }
+  const room = place.view === 'team' || place.view === 'private';
+  if (home === null) return <div className="msg"><h1>Messages</h1>{error === '' ? <p role="status" className="msg-note">Loading messages…</p>
+    : <p role="alert" className="module-message module-message--error">{denied ? 'Messages are not available to you at this store.' : 'Messages could not be loaded. Check your connection.'} <button type="button" className="msg-link" onClick={() => void refresh()}>Try again</button></p>}</div>;
+  const backHref = messagesHref(locationId), here = home.location.name;
+  const pane = place.view === 'private' ? <PrivatePane key={place.id} userId={home.me.user_id} account={account} wide={wide} backHref={backHref} reload={reload} refresh={refresh}>{key => <PrivateRoom key={`${place.id}:${key.keyId}`} chatId={place.id} me={home.me.user_id} accountKey={key} wide={wide} backHref={backHref} onChanged={changed} />}</PrivatePane>
+    : place.view === 'keys' ? <PrivatePane key="keys" userId={home.me.user_id} account={account} wide={wide} backHref={backHref} reload={reload} refresh={refresh}>{(_key, startAgain) => <KeySettings userId={home.me.user_id} onChanged={reload} onStartAgain={startAgain} />}</PrivatePane>
+      : place.view === 'post' ? <PostView key={place.id} id={place.id} onChanged={changed} onGone={() => { go({ view: 'home', id: '' }); changed(); }} />
+        : place.view === 'new' ? <NewPost locationId={locationId} locationName={here} canPin={home.can_pin} canUrgent={home.can_urgent} onCancel={() => go({ view: 'home', id: '' })} onPosted={() => { go({ view: 'home', id: '' }); changed(); }} />
+          : place.view === 'team' || wide ? <TeamRoom locationId={locationId} locationName={here} people={home.people_count} unread={home.team.unread} wide={wide} backHref={backHref} onChanged={changed} /> : null;
+  // data-keeps-forms: the app's "unsent typing" question is not needed for moves inside this page, which keep it.
+  return <div className={`msg${wide ? ' msg--wide' : ''}`} data-keeps-forms="" data-room={!wide && room ? '' : undefined} data-inner={!wide && place.view !== 'home' ? '' : undefined} onClick={follow}>
+    {error !== '' && <p role="status" className="msg-offline">No connection. This may not be the latest. <button type="button" className="msg-link" onClick={() => void refresh()}>Try again</button></p>}
+    {(wide || place.view === 'home') && <header className="msg-head"><div><h1>Messages</h1><p>{here}</p></div>{wide && <a className="module-button" href={messagesHref(locationId, 'new')}>New announcement</a>}</header>}
+    <div className="msg-columns">
+      {(wide || place.view === 'home') && <Home home={home} place={place} wide={wide} account={account} onOpen={go} />}
+      {pane !== null && <div className={`msg-pane${!wide && !room ? ' msg-pane--page' : ''}`}>{!wide && !room && <a className="msg-back" href={backHref}>Back to messages</a>}{pane}</div>}</div></div>;
+}
+
+/** Private chat needs this person's own key: first set it up, or open it on this phone. */
+function PrivatePane({ userId, account, wide, backHref, reload, refresh, children }: {
+  readonly userId: string; readonly account: AccountKey; readonly wide: boolean; readonly backHref: string; readonly reload: () => void; readonly refresh: () => Promise<unknown>;
+  readonly children: (key: Extract<AccountKey, { status: 'ready' }>['key'], startAgain: () => void) => React.ReactNode;
+}) {
+  // Held until the last step is finished, so a refresh in between does not take the screen away.
+  const [flow, setFlow] = useState<'setup' | 'again' | null>(null);
+  const done = async () => { await refresh(); reload(); setFlow(null); };
+  if (account.status === 'ready' && flow === null) return children(account.key, () => setFlow('again'));
+  const inside = account.status === 'loading' && flow === null ? <p role="status" className="msg-note">Opening private chat…</p>
+    : account.status === 'setup' || flow !== null ? <KeySetup key={flow === 'again' ? 'again' : 'first'} userId={userId} again={flow === 'again'} onCancel={flow === 'again' ? () => setFlow(null) : undefined} onSaved={() => setFlow(now => now ?? 'setup')} onDone={() => void done()} onConflict={() => void done()} />
+      : <KeyUnlock userId={userId} onDone={() => void done()} onStartAgain={() => setFlow('again')} />;
+  return <div className="msg-page msg-keys">{!wide && <a className="msg-back" href={backHref}>Back to messages</a>}{!wide && <h1>Private chat</h1>}{inside}</div>;
+}

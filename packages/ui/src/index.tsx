@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
 
-export type IconName = "home" | "operations" | "schedule" | "workforce" | "pay" | "reports" | "documents" | "administration" | "settings" | "notifications" | "account" | "my_entries" | "pos" | "pnc" | "vendors" | "setup" | "locations" | "people" | "upload" | "brand" | "pin" | "back" | "clock" | "cash" | "transfers" | "guests";
+export type IconName = "home" | "operations" | "schedule" | "workforce" | "pay" | "reports" | "documents" | "administration" | "settings" | "notifications" | "account" | "my_entries" | "pos" | "pnc" | "vendors" | "setup" | "locations" | "people" | "upload" | "brand" | "pin" | "back" | "clock" | "cash" | "transfers" | "guests" | "messages";
 
 const iconPaths: Record<IconName, string> = {
   pnc: "M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h8",
@@ -23,6 +23,7 @@ const iconPaths: Record<IconName, string> = {
   workforce: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2",
   pay: "M6 3h9l4 4v14H6zM14 3v5h5M9 12h7m-7 4h5",
   reports: "M4 21V11h4v10m2 0V7h4v14m2 0V3h4v18",
+  messages: "M4 4h16v12H10l-5 4v-4H4zM8 8h8M8 12h5",
   documents: "M6 3h9l4 4v14H6zM14 3v5h5M9 12h7m-7 4h7",
   administration: "M8 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21v-3a6 6 0 0 1 12 0v3m3-18a4 4 0 0 1 0 8m0 4a6 6 0 0 1 5 6",
   settings: "m9 3-1 3-3 1-2 4 2 2v3l3 2 1 3h6l1-3 3-2v-3l2-2-2-4-3-1-1-3zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6",

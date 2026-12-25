@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { navigationGroups, type ShellNavigationItem } from "../lib/ui-shell";
 import { locationSwitchQuery } from "../lib/route-context";
 import { confirmLeave, discardAllUnsaved } from "./form-session";
+import { MessagesNavigationItem, MoreUnread } from "./messages/unread";
 import { ReportProblem } from "./report-problem";
 
 export interface LocationOption {
@@ -80,9 +81,11 @@ export interface MobileNavigationProps {
   readonly userName: string;
   readonly role: string;
   readonly employeeTabs?: boolean;
+  /** Unread messages when the page was drawn; the count then keeps itself current. */
+  readonly unreadMessages?: string | undefined;
 }
 
-export function MobileNavigation({ items, activeId, userName, role, employeeTabs = false }: MobileNavigationProps) {
+export function MobileNavigation({ items, activeId, userName, role, employeeTabs = false, unreadMessages }: MobileNavigationProps) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -133,7 +136,7 @@ export function MobileNavigation({ items, activeId, userName, role, employeeTabs
     <div className={employeeTabs ? 'mobile-navigation employee-mobile-navigation' : 'mobile-navigation'}>
       {employeeTabs ? <nav className="employee-bottom-navigation" aria-label="Employee navigation">
         {tabs.map(tab => { const item = items.find(item => item.id === tab.id); return item?.href ? <a key={tab.id} href={item.href} aria-current={!moreActive && activeId === tab.id ? 'page' : undefined}><OutlineIcon name={tab.id} /><span>{tab.label}</span></a> : <span key={tab.id} aria-disabled="true"><OutlineIcon name={tab.id} /><span>{tab.label}</span></span>; })}
-        <button type="button" ref={triggerRef} aria-label="Open navigation menu" aria-expanded={open} aria-controls="mobile-navigation-panel" aria-current={moreActive ? 'page' : undefined} onClick={() => setOpen(true)}><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="4" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="20" cy="12" r="2"/></svg><span>More</span></button>
+        <button type="button" ref={triggerRef} aria-label="Open navigation menu" aria-describedby="more-unread" aria-expanded={open} aria-controls="mobile-navigation-panel" aria-current={moreActive ? 'page' : undefined} onClick={() => setOpen(true)}><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="4" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="20" cy="12" r="2"/></svg><span>More</span><MoreUnread initial={unreadMessages} /></button>
       </nav> :
       <button
         className="mobile-navigation__trigger"
@@ -170,7 +173,8 @@ export function MobileNavigation({ items, activeId, userName, role, employeeTabs
         <nav className="primary-navigation primary-navigation--mobile" aria-label="Mobile primary navigation">
           {navigationGroups(items).map(([group, groupItems]) => <div className="navigation-group" key={group || "workspace"}>
             {group ? <p className="navigation-label">{group}</p> : null}
-          {groupItems.map((item) => (
+          {groupItems.map((item) => item.id === "messages" && item.href !== undefined
+            ? <MessagesNavigationItem key={item.id} label={item.label} icon="messages" href={item.href} active={item.id === activeId} initial={unreadMessages} onNavigate={closeNavigation} /> : (
               <NavigationItem
                 key={item.id}
                 label={item.label}

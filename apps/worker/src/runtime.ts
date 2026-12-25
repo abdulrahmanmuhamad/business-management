@@ -25,6 +25,7 @@ import {
   endDueGuests,
   convertDueWeekendCash,
   runAuthHousekeeping,
+  purgeExpiredMessages,
   listenForWorkerWake,
   runCalendarAutocopy,
   runFuelAutoFill,
@@ -65,6 +66,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let nextCashCheck = 0;
   // Security review L3 (migration 277): expired sessions, one-time codes and rate-limit counters, removed hourly.
   let nextAuthHousekeeping = Date.now() + 5 * 60_000;
+  let nextMessagePurge = Date.now() + 7 * 60_000;
   let nextAutocopyCheck = 0;
   let nextClockStopCheck = 0;
   let nextMonthCopyCheck = 0;
@@ -237,6 +239,14 @@ export function createWorkerRuntime(config: WorkerConfig) {
           if (result.more) nextAuthHousekeeping = Date.now() + 60_000;
         }).catch((error: unknown) =>
           console.error("BM worker sign-in housekeeping failed", { code: databaseErrorCode(error) }));
+      }
+      // Messages past their time (chat one year, announcements three) and photos never sent, a small batch at a time.
+      if (Date.now() >= nextMessagePurge) {
+        nextMessagePurge = Date.now() + 60 * 60_000;
+        await purgeExpiredMessages(pool).then((result) => {
+          if (result.more) nextMessagePurge = Date.now() + 30_000;
+        }).catch((error: unknown) =>
+          console.error("BM worker message purge failed", { code: databaseErrorCode(error) }));
       }
       // Schedule: from Friday, an empty coming week is filled from last week and published (checked every 10 minutes).
       if (Date.now() >= nextAutocopyCheck) {

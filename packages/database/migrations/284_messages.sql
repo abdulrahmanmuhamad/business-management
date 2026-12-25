@@ -593,12 +593,13 @@ END $$;
 -- Reading and removing
 
 -- Marks what was on the screen as read. Own messages, and ones the person cannot see, are skipped without a word.
-CREATE FUNCTION bm.msg_read(session_id uuid, ids uuid[]) RETURNS jsonb
+-- versions: what was on the screen, one for each id. An item edited since then is not read yet: its new words were not seen.
+CREATE FUNCTION bm.msg_read(session_id uuid, ids uuid[], versions integer[] DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE s record; seen uuid[]; channels uuid[]; cleared uuid[];
 BEGIN
   SELECT * INTO s FROM bm.msg_session(session_id);
-  IF ids IS NULL OR cardinality(ids) > 100 THEN RAISE EXCEPTION 'Too many messages' USING ERRCODE = 'BM422', CONSTRAINT = 'msg_ids'; END IF;
+  IF ids IS NULL OR cardinality(ids) > 100 OR (versions IS NOT NULL AND (cardinality(versions) <> cardinality(ids) OR array_position(versions, NULL) IS NOT NULL)) THEN RAISE EXCEPTION 'Too many messages' USING ERRCODE = 'BM422', CONSTRAINT = 'msg_ids'; END IF;
   -- With bm.msg_notify under the same lock, a message arriving now keeps its notice.
   PERFORM pg_advisory_xact_lock(hashtextextended('inbox:' || s.membership_id::text, 0));
   SELECT array_agg(h.id) INTO channels FROM bm.msg_channels h
@@ -611,6 +612,7 @@ BEGIN
   -- A person who joined the location later has no row yet for what was said before.
   INSERT INTO bm.msg_reads AS r (tenant_id, message_id, user_id, channel_id, read_at)
   SELECT m.tenant_id, m.id, s.actor_id, m.channel_id, clock_timestamp() FROM bm.msg_messages m WHERE m.tenant_id = s.tenant_id AND m.id = ANY (seen)
+     AND (versions IS NULL OR EXISTS (SELECT 1 FROM unnest(ids, versions) AS u(id, version) WHERE u.id = m.id AND u.version = m.version))
   ON CONFLICT ON CONSTRAINT msg_reads_pkey DO UPDATE SET read_at = EXCLUDED.read_at WHERE r.read_at IS NULL;
   WITH done AS (UPDATE bm.notification_inbox i SET read = true, read_at = clock_timestamp()
      WHERE i.tenant_id = s.tenant_id AND i.recipient_id = s.membership_id AND NOT i.read AND i.kind IN ('announcement', 'message')
@@ -936,7 +938,7 @@ BEGIN
 END $$;
 CREATE FUNCTION bm.msg_wrap_set(session_id uuid, key text, wrap jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE s record;
+DECLARE s record; part_of_setup boolean;
 BEGIN
   SELECT * INTO s FROM bm.msg_session(session_id);
   PERFORM pg_advisory_xact_lock(hashtextextended('msg-key:' || s.membership_id::text, 0));
@@ -946,9 +948,12 @@ BEGIN
   IF (SELECT count(*) FROM bm.msg_key_wraps w WHERE w.tenant_id = s.tenant_id AND w.user_id = s.actor_id AND w.added_later AND w.created_at > statement_timestamp() - interval '24 hours') >= 10 THEN
     RAISE EXCEPTION 'Too many changes today' USING ERRCODE = 'BM422', CONSTRAINT = 'msg_wrap_limit';
   END IF;
+  -- The first passkey, right after making the key, is the last step of setup and not a change to warn about.
+  part_of_setup := wrap->>'kind' = 'passkey' AND NOT EXISTS (SELECT 1 FROM bm.msg_key_wraps w WHERE w.tenant_id = s.tenant_id AND w.user_id = s.actor_id AND w.key_id = key AND w.kind = 'passkey')
+    AND EXISTS (SELECT 1 FROM bm.msg_user_keys k WHERE k.tenant_id = s.tenant_id AND k.user_id = s.actor_id AND k.key_id = key AND k.created_at > statement_timestamp() - interval '15 minutes');
   -- Not refused without a recent passkey (that would lock out someone who lost it), only kept much longer.
   PERFORM bm.msg_wrap_save(s.tenant_id, s.actor_id, key, wrap, true, CASE WHEN bm.session_passkey_recent(session_id) THEN interval '30 days' ELSE interval '365 days' END);
-  PERFORM bm.msg_key_notice(s.tenant_id, s.actor_id, s.membership_id);
+  IF NOT part_of_setup THEN PERFORM bm.msg_key_notice(s.tenant_id, s.actor_id, s.membership_id); END IF;
   RETURN bm.msg_key_state_of(s.tenant_id, s.actor_id);
 END $$;
 
@@ -1148,7 +1153,7 @@ END $own$;
 GRANT EXECUTE ON FUNCTION bm.msg_home(uuid,uuid), bm.msg_unread(uuid), bm.msg_posts(uuid,uuid,uuid), bm.msg_post(uuid,uuid),
   bm.msg_post_create(uuid,uuid,uuid,text,text,uuid,boolean,boolean), bm.msg_post_edit(uuid,uuid,text,text,integer), bm.msg_post_pin(uuid,uuid,boolean),
   bm.msg_team(uuid,uuid,bigint,bigint), bm.msg_team_send(uuid,uuid,uuid,text,uuid), bm.msg_team_edit(uuid,uuid,text,integer),
-  bm.msg_read(uuid,uuid[]), bm.msg_remove(uuid,uuid), bm.msg_readers(uuid,uuid), bm.msg_people(uuid,uuid), bm.msg_private_open(uuid,uuid),
+  bm.msg_read(uuid,uuid[],integer[]), bm.msg_remove(uuid,uuid), bm.msg_readers(uuid,uuid), bm.msg_people(uuid,uuid), bm.msg_private_open(uuid,uuid),
   bm.msg_private_messages(uuid,uuid,bigint,bigint), bm.msg_private_send(uuid,uuid,uuid,jsonb,uuid), bm.msg_block(uuid,uuid,boolean),
   bm.msg_photo_add(uuid,uuid,uuid,uuid,text,bytea), bm.msg_photo(uuid,uuid), bm.msg_key_state(uuid), bm.msg_key_create(uuid,text,text,jsonb,text),
   bm.msg_wrap_set(uuid,text,jsonb), bm.msg_pin_access_read(uuid,uuid,uuid), bm.msg_pin_access_set(uuid,uuid,uuid,boolean),

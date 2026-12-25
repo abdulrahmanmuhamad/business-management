@@ -44,8 +44,8 @@ export function Home({ home, place, wide, account, onOpen }: { readonly home: Ho
     <section aria-labelledby="msg-private"><div className="msg-section"><h2 id="msg-private">Private</h2><button type="button" className="msg-new" aria-expanded={picking} onClick={() => setPicking(value => !value)}>{picking ? 'Close list' : 'New private chat'}</button></div>
       {picking ? <People locationId={here} onPick={id => { setPicking(false); onOpen({ view: 'private', id }); }} />
         : home.private.length === 0 ? <p className="msg-card msg-note">No private chats yet. Only you and the other person can read a private chat.</p>
-          : <ul className="msg-card msg-list-card">{home.private.map(chat => <li key={chat.id}><a className="msg-row" {...link('private', chat.id)}><Avatar name={chat.other.name} />
-            <span className="msg-row__text"><strong>{chat.other.name}</strong><PrivateLine chat={chat} me={home.me.user_id} account={account} /></span><Count unread={chat.unread} /></a></li>)}</ul>}
+          : <ul className="msg-card msg-list-card">{home.private.map((chat, place) => <li key={chat.id}><a className="msg-row" {...link('private', chat.id)}><Avatar name={chat.other.name} />
+            <span className="msg-row__text"><strong>{chat.other.name}</strong><PrivateLine chat={chat} me={home.me.user_id} account={account} open={place < LINES} /></span><Count unread={chat.unread} /></a></li>)}</ul>}
       {account.status !== 'loading' && account.status !== 'setup' && <a className="msg-new" href={messagesHref(here, 'keys')}>{account.status === 'locked' ? 'Open my old messages' : account.status === 'older' ? 'Open private chat here' : 'Private chat settings'}</a>}</section></div>;
 }
 
@@ -65,15 +65,17 @@ function People({ locationId, onPick }: { readonly locationId: string; readonly 
       {shown.length === 0 && <p className="msg-note">No one matches.</p>}</>}</div>;
 }
 
+/** Only the newest chats show their last words here: each one costs a request, and an open chat shares the same limit. */
+const LINES = 10;
 /** One chat at a time, so a long list does not ask for everything at once. */
 let queue: Promise<unknown> = Promise.resolve();
 /** The last message of a private chat, opened on this phone by the same rules as the open chat. */
-function PrivateLine({ chat, me, account }: { readonly chat: MsgPrivateChat; readonly me: string; readonly account: AccountKey }) {
+function PrivateLine({ chat, me, account, open }: { readonly open: boolean; readonly chat: MsgPrivateChat; readonly me: string; readonly account: AccountKey }) {
   const [line, setLine] = useState<{ readonly mark: string; readonly text: string } | null>(null);
   const last = chat.last, key = account.status === 'ready' || account.status === 'older' ? account.key : null, mark = last === null ? '' : `${last.id}:${last.removed}:${key?.keyId ?? ''}`;
   const now = useRef({ chat, key });
   useEffect(() => { now.current = { chat, key }; });
-  const wanted = last !== null && !last.removed && key !== null;
+  const wanted = open && last !== null && !last.removed && key !== null;
   useEffect(() => {
     if (!wanted) return;
     let live = true;

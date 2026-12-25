@@ -203,14 +203,14 @@ export async function messageTeamItemPATCH(request: Request, { params }: IdParam
 }
 
 // ---------- reading and removing, any kind ----------
-/** POST /api/v1/messages/reads {ids} : these were on the person's screen. */
+/** POST /api/v1/messages/reads {ids, versions} : these were on the person's screen, in these versions. */
 export async function messageReadsPOST(request: Request) {
   const ctx = await session(request, { write: "messages.reads.write" }); if (ctx instanceof Response) return ctx;
-  const input = strictObjectBody(await body(request), ["ids"]);
+  const input = strictObjectBody(await body(request), ["ids", "versions"]);
   if (input === null || !Array.isArray(input.ids) || input.ids.length < 1 || input.ids.length > 100) return invalid();
   const ids = input.ids.flatMap((value: unknown) => uuidString(value) ?? []);
-  if (ids.length !== input.ids.length) return invalid();
-  try { return success(await msgRead(policyPool(), { ...ctx, ids })); } catch (e) { return refused(e); }
+  if (ids.length !== input.ids.length || !Array.isArray(input.versions) || input.versions.length !== ids.length || !input.versions.every(version)) return invalid();
+  try { return success(await msgRead(policyPool(), { ...ctx, ids, versions: input.versions })); } catch (e) { return refused(e); }
 }
 /** DELETE /api/v1/messages/items/{id} : remove your own announcement, team message or private message. */
 export async function messageItemDELETE(request: Request, { params }: IdParams) {

@@ -21,7 +21,7 @@
     "get /messages/private/{chatId}": "0e8b47078f592597e5e62d941b4e149e90da62181861ae99341be49067adda88",
     "post /messages/private/{chatId}": "9f24c007878a358e9c619c87072dd5de3badd8f0e90b9151bf8261478d89a430",
     "post /messages/private": "7d599887965016572f55ca366d9675edb0aef135751b51b8141f89178c3fe809",
-    "post /messages/reads": "b9f223525d29a26e6b1a743304f8d0efeac1f64d31c502a7db256f82a5ef8273",
+    "post /messages/reads": "d7ebe2676b5a8e953e532d4e828e89f7c7819d70916a7bda75795942fbcae57d",
     "patch /messages/team/{id}": "a5426935fb9082e90c1b4ee840f28e969cdb4706d552f0f3c43c051e343ed2eb",
     "get /messages/team": "d3909740f4c4d4dc585dde41e34c1fbfb3e9d4c115c4d72aeb84298d309ee7ea",
     "post /messages/team": "63ffbb64667d2b0ba323dffe49dd35655b38fc97e0d015814c63a98cd504e7b7",

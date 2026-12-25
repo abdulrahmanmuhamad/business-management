@@ -387,16 +387,21 @@ async function openWithCode(userId: string, code: string): Promise<Opened> {
 async function openWithPasskey(userId: string): Promise<Opened> {
   requireCrypto();
   const [{ state, ids }, passkeys] = await Promise.all([stateWithKey(userId), accountPasskeys()]);
-  // The current key's copy first: one touch answers for two salts at most.
+  // One touch answers for two salts at most: the current key's copy first, then the oldest, which nobody who came later could have
+  // written. Copies added by a stolen session can therefore not hide the real one; the rest are asked for with another touch.
   const mine = state.wraps.filter((wrap) => wrap.kind === "passkey" && wrap.credential_id !== null && wrap.prf_salt !== null)
-    .sort((a, b) => Number(b.key_id === ids.keyId && b.retired_at === null) - Number(a.key_id === ids.keyId && a.retired_at === null));
+    .sort((a, b) => Number(b.key_id === ids.keyId && b.retired_at === null) - Number(a.key_id === ids.keyId && a.retired_at === null) || Date.parse(a.retired_at ?? "9999-01-01") - Date.parse(b.retired_at ?? "9999-01-01"));
   const salts = new Map<string, string[]>();
   for (const wrap of mine) if (wrap.credential_id !== null && wrap.prf_salt !== null) salts.set(wrap.credential_id, [...new Set([...(salts.get(wrap.credential_id) ?? []), wrap.prf_salt])]);
-  const { credentialId, secrets } = await passkeySecrets(passkeys, salts);
-  const keys = await openAll(mine.filter((wrap) => wrap.credential_id === credentialId), (wrap) => {
-    const prf = secrets.get(wrap.prf_salt ?? ""); return prf === undefined ? null : unwrapWithPrf(wrap, prf, { userId, keyId: wrap.key_id });
-  });
-  for (const prf of secrets.values()) prf.fill(0);
+  const most = Math.max(0, ...[...salts.values()].map((list) => list.length));
+  let keys = new Map<string, CryptoKey>();
+  for (let from = 0; from === 0 || (keys.size === 0 && from < most); from += 2) {
+    const { credentialId, secrets } = await passkeySecrets(passkeys, new Map([...salts].map(([id, list]) => [id, list.slice(from, from + 2)])));
+    keys = await openAll(mine.filter((wrap) => wrap.credential_id === credentialId), (wrap) => {
+      const prf = secrets.get(wrap.prf_salt ?? ""); return prf === undefined ? null : unwrapWithPrf(wrap, prf, { userId, keyId: wrap.key_id });
+    });
+    for (const prf of secrets.values()) prf.fill(0);
+  }
   // Some passkeys give other bytes on another device. The code still works, so say that and not "wrong code".
   return keys.size === 0 ? fail("PASSKEY_UNSUPPORTED") : { state, ids, keys };
 }
@@ -418,7 +423,7 @@ async function putWrap(ids: KeyOwner, wrap: MsgWrap): Promise<void> {
 }
 /** How the person proves they can open their messages now: this device's own copy can't be read out to wrap it again. */
 export type CurrentAccess = { code: string } | { passkey: true };
-/** A new code for the same key. The old code works until confirm() is done. Same two steps as setup. */
+/** A new code for the same key. The server keeps the old copy for a while (a stolen session must not destroy it), so the old code still opens it. Same two steps as setup. */
 export function replaceRecoveryCode(options: { userId: string; current: CurrentAccess }): { prepare(): Promise<{ code: string }>; confirm(): Promise<void> } {
   let pending: { ids: KeyOwner; wrap: MsgWrap } | null = null;
   return {

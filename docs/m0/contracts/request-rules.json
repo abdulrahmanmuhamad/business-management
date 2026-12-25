@@ -658,6 +658,14 @@
           "type": "string",
           "format": "uuid"
         }
+      },
+      "versions": {
+        "minItems": 1,
+        "maxItems": 100,
+        "items": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     }
   },

@@ -334,6 +334,21 @@ describe("several keys of one person", () => {
     other.prf_salt = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
     expect((await (await device(new Disk())).unlockWithPasskey(own)).opened).toEqual([newId]); expect(passkey.asked.at(-1)?.extensions?.prf?.eval?.second).toBeDefined();
   });
+  it("copies a stolen session adds for the same passkey cannot hide the real one", async () => {
+    const first = (await device(new Disk())).setUpPrivateChat({ ...own, usePasskey: true }); await first.prepare(); await first.confirm();
+    const real = server.wraps.find((wrap) => wrap.kind === "passkey"); if (real === undefined) throw new Error("setup");
+    const random = (size: number) => toBase64Url(crypto.getRandomValues(new Uint8Array(size)));
+    for (const day of [1, 2, 3, 4]) {
+      server.wraps = server.wraps.map((wrap) => wrap.kind === "passkey" && wrap.retired_at === null ? { ...wrap, retired_at: `2027-01-0${day}T00:00:00.000Z` } : wrap);
+      server.wraps.unshift({ ...real, retired_at: null, prf_salt: random(32), wrapped: random(180) });
+    }
+    passkey.asked = [];
+    expect((await (await device(new Disk())).unlockWithPasskey(own)).active).toBe(true); expect(passkey.asked).toHaveLength(1);
+    // Even when the real copy is not the oldest one, another touch reaches it.
+    server.wraps = server.wraps.map((wrap) => wrap.wrapped === real.wrapped ? { ...wrap, retired_at: "2027-01-03T12:00:00.000Z" } : wrap);
+    passkey.asked = [];
+    expect((await (await device(new Disk())).unlockWithPasskey(own)).active).toBe(true); expect(passkey.asked).toHaveLength(2);
+  });
   it("a copy moved to another key id does not open", async () => {
     const { oldCode, oldId, newId } = await twoKeys(); server.wraps = server.wraps.filter((wrap) => wrap.key_id === oldId).map((wrap) => ({ ...wrap, key_id: newId }));
     expect(await failure((await device(new Disk())).unlockWithCode(oldCode, own))).toBe("WRONG_SECRET");

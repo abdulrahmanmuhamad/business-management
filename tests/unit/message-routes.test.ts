@@ -59,7 +59,7 @@ const writes: [string, Handler, string, string, unknown, Record<string, string>?
   ["msgPostCreate", routes.messagePostsPOST, "POST", `/posts?location=${store}`, { id, title: "T", body: "B", photo_id: null, pinned: false, urgent: false }],
   ["msgPostEdit", routes.messagePostPATCH, "PATCH", `/posts/${id}`, { title: "T", body: "B", expected_version: 1 }, { id }], ["msgPostPin", routes.messagePostPATCH, "PATCH", `/posts/${id}`, { pinned: true }, { id }],
   ["msgTeamSend", routes.messageTeamPOST, "POST", "/team", { id, location_id: store, body: "B" }], ["msgTeamEdit", routes.messageTeamItemPATCH, "PATCH", `/team/${id}`, { body: "B", expected_version: 2 }, { id }],
-  ["msgRead", routes.messageReadsPOST, "POST", "/reads", { ids: [id] }], ["msgRemove", routes.messageItemDELETE, "DELETE", `/items/${id}`, undefined, { id }],
+  ["msgRead", routes.messageReadsPOST, "POST", "/reads", { ids: [id], versions: [1] }], ["msgRemove", routes.messageItemDELETE, "DELETE", `/items/${id}`, undefined, { id }],
   ["msgPrivateOpen", routes.messagePrivatePOST, "POST", "/private", { user_id: person }], ["msgBlock", routes.messageBlocksPUT, "PUT", "/blocks", { user_id: person, blocked: true }],
   ["msgPinAccessSet", routes.messagePinAccessPUT, "PUT", "/pin-access", { membership_id: person, location_id: store, on: true }]
 ];
@@ -106,8 +106,10 @@ describe("what is accepted", () => {
     ["a long title", routes.messagePostPATCH, request(`/posts/${id}`, { method: "PATCH", body: { title: "a".repeat(121), body: "B", expected_version: 1 } }), { id }],
     ["an edit without its version", routes.messagePostPATCH, request(`/posts/${id}`, { method: "PATCH", body: { title: "T", body: "B" } }), { id }],
     ["pin mixed with an edit", routes.messagePostPATCH, request(`/posts/${id}`, { method: "PATCH", body: { title: "T", body: "B", expected_version: 1, pinned: true } }), { id }],
-    ["no ids", routes.messageReadsPOST, request("/reads", { method: "POST", body: { ids: [] } })], ["101 ids", routes.messageReadsPOST, request("/reads", { method: "POST", body: { ids: Array.from({ length: 101 }, () => id) } })],
-    ["one bad id", routes.messageReadsPOST, request("/reads", { method: "POST", body: { ids: [id, "x"] } })], ["not JSON", routes.messageReadsPOST, request("/reads", { method: "POST", headers: { "content-type": "text/plain" } })]
+    ["no ids", routes.messageReadsPOST, request("/reads", { method: "POST", body: { ids: [], versions: [] } })], ["101 ids", routes.messageReadsPOST, request("/reads", { method: "POST", body: { ids: Array.from({ length: 101 }, () => id), versions: Array.from({ length: 101 }, () => 1) } })],
+    ["reads without versions", routes.messageReadsPOST, request("/reads", { method: "POST", body: { ids: [id] } })], ["a version missing", routes.messageReadsPOST, request("/reads", { method: "POST", body: { ids: [id, id], versions: [1] } })],
+    ["a version that is no version", routes.messageReadsPOST, request("/reads", { method: "POST", body: { ids: [id], versions: [0] } })],
+    ["one bad id", routes.messageReadsPOST, request("/reads", { method: "POST", body: { ids: [id, "x"], versions: [1, 1] } })], ["not JSON", routes.messageReadsPOST, request("/reads", { method: "POST", headers: { "content-type": "text/plain" } })]
   ])("refuses %s before the database", async (_, handler, sent, params) => {
     expect(await ask(handler, sent, params)).toMatchObject({ status: 400, body: { code: "INVALID_REQUEST" } });
     for (const mock of Object.values(db)) expect(mock).not.toHaveBeenCalled();

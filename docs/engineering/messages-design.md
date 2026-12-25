@@ -112,7 +112,7 @@ msgPostPin({ id, pinned })           -> MsgPost
 msgTeam({ locationId, beforeSeq?, afterSeq? }) -> { items: MsgTeamMessage[] /* ascending, max 50 */; has_more: boolean; people_count: number }
 msgTeamSend({ id, locationId, body, photoId? }) -> MsgTeamMessage
 msgTeamEdit({ id, body, expectedVersion }) -> MsgTeamMessage
-msgRead({ ids })                     -> { ok: true }                                      // max 100; own and unavailable ids are ignored silently
+msgRead({ ids, versions? })                     -> { ok: true }                                      // max 100; own and unavailable ids are ignored silently
 msgRemove({ id })                    -> { ok: true }                                      // own only; private ciphertext and photo bytes are wiped
 msgReaders({ id })                   -> { read: { person: MsgPerson; at: string }[]; not_yet: MsgPerson[] }   // author only, otherwise BM404
 msgPeople({ locationId })            -> { items: (MsgPerson & { has_key: boolean; chat_id: string | null })[] }
@@ -153,7 +153,7 @@ Notices: new kinds `announcement`, `message` and `message_key` in the existing i
 | `/posts/{id}` | GET, PATCH `{title, body, expected_version}` or `{pinned}` |
 | `/team?location=&before=&after=` | GET, POST |
 | `/team/{id}` | PATCH `{body, expected_version}` |
-| `/reads` | POST `{ids}` |
+| `/reads` | POST `{ids, versions}` |
 | `/items/{id}` | DELETE |
 | `/items/{id}/readers` | GET |
 | `/people?location=` | GET |

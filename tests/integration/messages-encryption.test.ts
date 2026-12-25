@@ -97,8 +97,8 @@ it("two people write, one gets a new phone and starts again, and each reads exac
   expect(await read(ann, ben, a.app, chat)).toEqual(["words from Ann", "words from Ben", "a new start"]);
 
   // Neither what was sent nor what is stored has a code or any words in it.
-  const stored = JSON.stringify((await inspect.query("SELECT to_jsonb(m) AS m, convert_from(decode(replace(encode(m.ciphertext,'hex'),'00','20'),'hex'),'LATIN1') AS raw FROM bm.msg_messages m WHERE m.channel_id = $1", [chat])).rows);
-  for (const secret of [a.code, b.code, next.code, later.code, "words from", "new start"]) { expect(bodies.join("\n")).not.toContain(secret); expect(bodies.join("\n")).not.toContain(secret.replaceAll("-", "")); expect(stored).not.toContain(secret); }
+  const stored = JSON.stringify((await inspect.query("SELECT to_jsonb(m) AS m, encode(m.ciphertext,'hex') AS raw FROM bm.msg_messages m WHERE m.channel_id = $1", [chat])).rows);
+  for (const secret of [a.code, b.code, next.code, later.code, "words from", "new start"]) { expect(bodies.join("\n")).not.toContain(secret); expect(bodies.join("\n")).not.toContain(secret.replaceAll("-", "")); expect(stored).not.toContain(secret); expect(stored).not.toContain(Buffer.from(secret).toString("hex")); }
 });
 
 it("a new phone opens all history when the contact changed key and the older key is used only on an older page", async () => {

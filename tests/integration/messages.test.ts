@@ -449,6 +449,24 @@ describe("what the review found", () => {
     expect((await alerts(plain)).map((item) => item.dispatches)).toEqual([[]]);
   });
 
+  it("the first passkey right after setup is no warning; a second one, or a later one, is", async () => {
+    const who = await person("employee", [a], "Setup Employee"), k = await key(who);
+    await msgWrapSet(pool, { sessionId: who.sid, keyId: k, wrap: wrap("passkey") }); expect(await alerts(who)).toEqual([]);
+    await msgWrapSet(pool, { sessionId: who.sid, keyId: k, wrap: wrap("passkey") }); expect(await alerts(who)).toHaveLength(1);
+    const late = await person("employee", [a], "Late Passkey"), lateKey = await key(late);
+    await inspect.query("UPDATE bm.msg_user_keys SET created_at = created_at - interval '1 hour' WHERE tenant_id=$1 AND key_id=$2", [t.tenantId, lateKey]);
+    await msgWrapSet(pool, { sessionId: late.sid, keyId: lateKey, wrap: wrap("passkey") }); expect(await alerts(late)).toHaveLength(1);
+  });
+
+  it("a read of the words before an edit does not count for the new ones", async () => {
+    const line = await msgTeamSend(pool, { sessionId: ann.sid, id: randomUUID(), locationId: a, body: "Pizza at noon" });
+    await msgTeamEdit(pool, { sessionId: ann.sid, id: line.id, body: "Till shortages are checked at noon", expectedVersion: line.version });
+    const names = async () => (await msgReaders(pool, { sessionId: ann.sid, id: line.id })).read.map((item) => item.person.user_id);
+    await msgRead(pool, { sessionId: ben.sid, ids: [line.id], versions: [line.version] }); expect(await names()).toEqual([]);
+    await msgRead(pool, { sessionId: ben.sid, ids: [line.id], versions: [line.version + 1] }); expect(await names()).toEqual([ben.userId]);
+    expect(await refused(msgRead(pool, { sessionId: ben.sid, ids: [line.id], versions: [] }))).toBe("BM422 msg_ids");
+  });
+
   it("keys, wraps and photos have a daily limit", async () => {
     const who = await person("employee", [a], "Busy Employee"); let last = await key(who); const chatId = await chatOf(ann, who); await key(ann);
     const start = () => { const next = newKey(); return msgKeyCreate(pool, { sessionId: who.sid, ...next, wraps: [wrap()], replaces: last }).then(() => { last = next.keyId; }); };

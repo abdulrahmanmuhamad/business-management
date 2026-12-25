@@ -104,8 +104,9 @@ export const msgTeamSend = (pool: DatabasePool, input: Session & { readonly id: 
 export const msgTeamEdit = (pool: DatabasePool, input: Session & { readonly id: string; readonly body: string; readonly expectedVersion: number }) =>
   call<MsgTeamMessage>(pool, "SELECT bm.msg_team_edit($1,$2,$3,$4) AS result", [input.sessionId, input.id, input.body, input.expectedVersion]);
 
-export const msgRead = (pool: DatabasePool, input: Session & { readonly ids: readonly string[] }) =>
-  call<MsgOk>(pool, "SELECT bm.msg_read($1,$2::uuid[]) AS result", [input.sessionId, [...input.ids]]);
+/** `versions`: the version on the screen for each id. An item edited since then stays unread. */
+export const msgRead = (pool: DatabasePool, input: Session & { readonly ids: readonly string[]; readonly versions?: readonly number[] }) =>
+  call<MsgOk>(pool, "SELECT bm.msg_read($1,$2::uuid[],$3::integer[]) AS result", [input.sessionId, [...input.ids], input.versions === undefined ? null : [...input.versions]]);
 export const msgRemove = (pool: DatabasePool, input: Session & { readonly id: string }) =>
   call<MsgOk>(pool, "SELECT bm.msg_remove($1,$2) AS result", [input.sessionId, input.id]);
 /** The author only; BM404 for anyone else. */

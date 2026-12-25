@@ -10,7 +10,7 @@ import { messagesChanged } from './unread';
  */
 const LOOK = 1000;
 /** What this page already recorded, by person, item and version: an edited item is unread again and counts again. */
-const done = new Set<string>(), waiting = new Map<string, string>();
+const done = new Set<string>(), waiting = new Map<string, Seen>();
 const readers = new Set<(ids: readonly string[]) => void>();
 let timer: number | undefined, sending = false;
 
@@ -20,12 +20,12 @@ function flush(delay: number) {
 }
 async function post() {
   if (sending) { flush(500); return; }
-  const marks = [...waiting].slice(0, 100), ids = [...new Set(marks.map(([, id]) => id))];
+  const marks = [...waiting].slice(0, 100), ids = marks.map(([, item]) => item.id);
   if (ids.length === 0) return;
   sending = true;
   let wait = 300;
   try {
-    await send(`${API}/reads`, 'POST', { ids });
+    await send(`${API}/reads`, 'POST', { ids, versions: marks.map(([, item]) => item.version) });
     for (const [mark] of marks) if (waiting.delete(mark)) done.add(mark);
     for (const listener of readers) listener(ids);
     messagesChanged();
@@ -46,14 +46,14 @@ export interface Seen { readonly me: string; readonly id: string; readonly versi
 /** A ref for one item. `item` is null for one's own, removed or unopened items: those are never recorded. */
 export function useSeen(item: Seen | null): (element: HTMLElement | null) => void {
   const [element, setElement] = useState<HTMLElement | null>(null);
-  const id = item?.id ?? null, mark = item === null ? '' : `${item.me}:${item.id}:${item.version}`;
+  const me = item?.me ?? '', id = item?.id ?? null, version = item?.version ?? 0, mark = item === null ? '' : `${item.me}:${item.id}:${item.version}`;
   useEffect(() => {
     if (element === null || id === null || done.has(mark)) return;
     let look: number | undefined, showing = false;
     const check = () => {
       const now = showing && document.visibilityState === 'visible';
       if (!now) { window.clearTimeout(look); look = undefined; return; }
-      look ??= window.setTimeout(() => { waiting.set(mark, id); flush(200); observer.disconnect(); }, LOOK);
+      look ??= window.setTimeout(() => { waiting.set(mark, { me, id, version }); flush(200); observer.disconnect(); }, LOOK);
     };
     const observer = new IntersectionObserver(entries => {
       const entry = entries.at(-1);
@@ -64,6 +64,6 @@ export function useSeen(item: Seen | null): (element: HTMLElement | null) => voi
     observer.observe(element);
     document.addEventListener('visibilitychange', check);
     return () => { window.clearTimeout(look); observer.disconnect(); document.removeEventListener('visibilitychange', check); };
-  }, [element, id, mark]);
+  }, [element, me, id, version, mark]);
   return setElement;
 }

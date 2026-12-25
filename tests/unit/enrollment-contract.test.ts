@@ -144,7 +144,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("ca38a864a69525a23b7f6666b41e0b9ebf83ad28862122901de796905a086c15");
+      .toBe("418fae140af9b5c421e9f6e4ccefd2b93d4ba43af8326599021630fd828301dc");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -365,7 +365,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     // Messages (25 Dec 2026, migration 284) layers on that: the /messages operations with their schemas, and three notification
     // kinds on the two notification DTOs. Nothing else changed.
     const messagesDeltaBytes=readFileSync('docs/m0/contracts/messages-contract-delta.json');
-    expect(createHash('sha256').update(messagesDeltaBytes).digest('hex')).toBe('fafc73a58c1d11d7e3f017113c5af92a10c4a4b897eb88ba75fb8c9ef51961f7');
+    expect(createHash('sha256').update(messagesDeltaBytes).digest('hex')).toBe('e02f5dc003ead95f9d05dc1d34012c7d9f60f2ddef22c8bb9cdca1cd3bf41181');
     const messagesDelta=JSON.parse(messagesDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;changed_operations:object;new_schemas:Record<string,string>;changed_schemas:Record<string,{before:string;after:string}>};
     const messagesParentBytes=execFileSync('git',['show',messagesDelta.parent_blob],{maxBuffer:64*1024*1024});
     expect(createHash('sha256').update(messagesParentBytes).digest('hex')).toBe('c2eb80f716d9331544e4c934d8180b3450918add30c5e62b346dc3505dec28d5');

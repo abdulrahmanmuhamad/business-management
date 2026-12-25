@@ -293,7 +293,7 @@ test('Private chat: a changed key stops sending, a new code replaces the old one
     await adam.page.goto(`${home(at)}&view=keys`); await adam.page.getByRole('button', { name: 'New recovery code' }).click();
     const sheet = adam.page.getByRole('dialog', { name: 'New recovery code' }); await sheet.getByLabel('Current code').fill(first); await sheet.getByRole('button', { name: 'Use my code' }).click();
     await expect(sheet.locator('.msg-code code')).toHaveCount(7); const second = await sheet.getByRole('list', { name: 'Your recovery code' }).locator('code').allTextContents(); expect(second).toHaveLength(7); await sheet.getByRole('button', { name: 'I saved it' }).click(); await typeBack(adam.page, second, 'Use the new code');
-    await expect(adam.page.getByText('Your new recovery code works now. The old one does not.')).toBeVisible();
+    await expect(adam.page.getByText('For up to a year, the old one can still open your messages')).toBeVisible();
     const phone = await as(browser, at.adam); fresh.push(phone.context);
     await phone.page.goto(chat); await phone.page.getByRole('radio', { name: /my own phone/u }).check();
     await phone.page.getByLabel('Recovery code').fill('AAAA-'.repeat(6) + 'AAAA'); await phone.page.getByRole('button', { name: 'Open with my code' }).click(); await expect(phone.page.locator('.msg-problem')).toContainText('does not open your messages');

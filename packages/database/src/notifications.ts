@@ -11,7 +11,7 @@ export const NOTIFICATION_KINDS = [
   'cash_over_limit', 'fuel_variance', 'pnc_receipt_check', 'schedule_autocopy',
   'clock_autostop', 'clock_autostop_team', 'clock_forced', 'pos_flag', 'pos_till_alert', 'fuel_invoice_missing', 'pos_rescan', 'license_expiry', 'tank_gauge_alarm', 'tank_compliance',
   // Migration 284: staff messages. The notice never says who wrote or what; push only, never email.
-  'announcement', 'message'
+  'announcement', 'message', 'message_key'
 ] as const;
 export type NotificationKind = typeof NOTIFICATION_KINDS[number];
 export const isNotificationKind = (value: string): value is NotificationKind => (NOTIFICATION_KINDS as readonly string[]).includes(value);

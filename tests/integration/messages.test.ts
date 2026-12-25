@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addTenantMembership, assignLocation, createDatabasePool, createScheduleVersion, databaseErrorCode, databaseErrorConstraint, listNotificationPage, personalNotification, provisionIdentity,
   publishScheduleVersion, purgeExpiredMessages,
   msgBlock, msgHome, msgKeyCreate, msgKeyState, msgPeople, msgPhoto, msgPhotoAdd, msgPinAccess, msgPinAccessSet, msgPost, msgPostCreate, msgPostEdit, msgPostPin, msgPosts, msgPrivateMessages,
-  msgPrivateOpen, msgPrivateSend, msgRead, msgReaders, msgRemove, msgTeam, msgTeamEdit, msgTeamSend, msgUnread, msgWrapSet, type MsgEnvelope, type MsgWrap } from "@bm/database";
+  msgPrivateOpen, msgPrivateSend, msgRead, msgReaders, msgRemove, msgTeam, msgTeamEdit, msgTeamSend, msgUnread, msgWrapSet, type MsgEnvelope, type MsgWrap, type MsgWrapInput } from "@bm/database";
 import { createPosMigrationTenant } from "../support/pos-migration-fixture.js";
 
 // Owner, 25 Dec 2026: Messages (migration 284, docs/engineering/messages-design.md).
@@ -36,7 +36,7 @@ const post = (who: Person, over: Partial<Parameters<typeof msgPostCreate>[1]> = 
 const say = (who: Person, body = "hello", over: Partial<Parameters<typeof msgTeamSend>[1]> = {}) => msgTeamSend(pool, { sessionId: who.sid, id: randomUUID(), locationId: a, body, ...over });
 const b64 = (n: number) => randomBytes(n).toString("base64url");
 function newKey() { const raw = Buffer.concat([Buffer.from([4]), randomBytes(64)]); return { keyId: createHash("sha256").update(raw).digest("hex"), publicKey: raw.toString("base64url") }; }
-const wrap = (kind: "recovery" | "passkey" = "recovery", credential = b64(16)): MsgWrap => ({ kind, credential_id: kind === "passkey" ? credential : null, prf_salt: kind === "passkey" ? b64(32) : null, salt: b64(32), iv: b64(12), wrapped: b64(154) });
+const wrap = (kind: "recovery" | "passkey" = "recovery", credential = b64(16)): MsgWrapInput => ({ kind, credential_id: kind === "passkey" ? credential : null, prf_salt: kind === "passkey" ? b64(32) : null, salt: b64(32), iv: b64(12), wrapped: b64(154) });
 async function key(who: Person): Promise<string> {
   const state = await msgKeyState(pool, { sessionId: who.sid });
   if (state.key !== null) return state.key.key_id;
@@ -293,23 +293,27 @@ describe("private chats", () => {
 describe("keys", () => {
   it("one active key, made or replaced only knowingly, always with a recovery copy", async () => {
     const who = await person("employee", [a], "Key Employee"), sid = who.sid, one = newKey(), two = newKey(), first = { sessionId: sid, ...one, wraps: [wrap(), wrap("passkey")], replaces: null };
-    expect(await msgKeyState(pool, { sessionId: sid })).toEqual({ user_id: who.userId, key: null, wraps: [] });
+    expect(await msgKeyState(pool, { sessionId: sid })).toEqual({ user_id: who.userId, key: null, keys: [], wraps: [] });
     for (const wraps of [[], [wrap("passkey")], [wrap(), wrap()]]) expect(await refused(msgKeyCreate(pool, { ...first, wraps }))).toBe("BM422 msg_wrap");
     expect(await refused(msgKeyCreate(pool, { ...first, keyId: two.keyId }))).toBe("BM422 msg_key");
     expect(await refused(msgKeyCreate(pool, { ...first, replaces: two.keyId }))).toBe("BM409 msg_key_exists");
     const state = await msgKeyCreate(pool, first);
-    expect(state).toMatchObject({ user_id: who.userId, key: { key_id: one.keyId, public_key: one.publicKey, active: true }, wraps: first.wraps });
+    expect(state).toMatchObject({ user_id: who.userId, key: { key_id: one.keyId, public_key: one.publicKey, active: true } });
+    const used = (from: { readonly wraps: readonly MsgWrap[] }) => from.wraps.filter((item) => item.retired_at === null).map((item) => { const { key_id, retired_at, ...sent } = item; void key_id; void retired_at; return sent; }).sort((x, y) => y.kind.localeCompare(x.kind));
+    expect(used(state)).toEqual(first.wraps); expect(state.wraps.every((item) => item.key_id === one.keyId)).toBe(true);
     expect(await msgKeyCreate(pool, first)).toEqual(state);
     expect(await refused(msgKeyCreate(pool, { ...first, wraps: [wrap()] }))).toBe("BM409 msg_key_exists");
     for (const replaces of [null, two.keyId]) expect(await refused(msgKeyCreate(pool, { ...first, ...two, replaces }))).toBe("BM409 msg_key_exists");
     expect(await refused(msgKeyCreate(pool, { sessionId: ben.sid, ...one, wraps: [wrap()], replaces: await key(ben) }))).toBe("BM409 msg_key_exists");
     // A new recovery code takes the place of the old one; a passkey is added or renewed by itself.
     const code = wrap(), passkey = wrap("passkey");
-    expect((await msgWrapSet(pool, { sessionId: sid, keyId: one.keyId, wrap: code })).wraps).toEqual([code, first.wraps[1]]);
-    expect((await msgWrapSet(pool, { sessionId: sid, keyId: one.keyId, wrap: passkey })).wraps).toHaveLength(3);
-    expect((await msgWrapSet(pool, { sessionId: sid, keyId: one.keyId, wrap: { ...passkey, iv: b64(12) } })).wraps).toHaveLength(3);
+    expect(used(await msgWrapSet(pool, { sessionId: sid, keyId: one.keyId, wrap: code }))).toEqual([code, first.wraps[1]]);
+    expect(used(await msgWrapSet(pool, { sessionId: sid, keyId: one.keyId, wrap: passkey }))).toHaveLength(3);
+    expect(used(await msgWrapSet(pool, { sessionId: sid, keyId: one.keyId, wrap: { ...passkey, iv: b64(12) } }))).toHaveLength(3);
     expect(await refused(msgWrapSet(pool, { sessionId: ben.sid, keyId: one.keyId, wrap: code }))).toBe("BM409 msg_own_key_changed");
-    expect(await msgKeyCreate(pool, { sessionId: sid, ...two, wraps: [code], replaces: one.keyId })).toMatchObject({ key: { key_id: two.keyId }, wraps: [code] });
+    const again = await msgKeyCreate(pool, { sessionId: sid, ...two, wraps: [code], replaces: one.keyId });
+    expect(again.key?.key_id).toBe(two.keyId); expect(used(again)).toEqual([code]);
+    expect(again.keys.map((item) => [item.key_id, item.active])).toEqual([[two.keyId, true], [one.keyId, false]]);
     expect(await refused(msgKeyCreate(pool, { sessionId: sid, ...one, wraps: [wrap()], replaces: two.keyId }))).toBe("BM409 msg_key_exists");
     expect((await msgPeople(pool, { sessionId: ann.sid, locationId: a })).items.find((item) => item.user_id === who.userId)).toMatchObject({ has_key: true, chat_id: null });
   });
@@ -330,7 +334,8 @@ describe("photos", () => {
     expect(await refused(say(ann, "again", { photoId: id }))).toBe("BM404 msg_photo");
     await msgRemove(pool, { sessionId: ann.sid, id: line.id });
     expect(await refused(msgPhoto(pool, { sessionId: ann.sid, id }))).toBe("BM404 msg_photo");
-    expect((await inspect.query("SELECT 1 FROM bm.msg_photos WHERE id=$1", [id])).rowCount).toBe(0);
+    expect((await inspect.query("SELECT bytes FROM bm.msg_photos WHERE id=$1", [id])).rows).toEqual([{ bytes: null }]);
+    for (const reuse of [() => add(ann, { id }), () => say(ann, "again", { photoId: id })]) expect(await refused(reuse)).toMatch(/^BM40[49] msg_(id_used|photo)$/u);
     expect(await refused(add(ann, { mediaType: "image/svg+xml" }))).toBe("BM422 msg_photo_type");
     for (const bytes of [Buffer.alloc(0), Buffer.alloc(1_100_001)]) expect(await refused(add(ann, { bytes }))).toBe("BM422 msg_photo_size");
     expect(await refused(add(ann, {}, b))).toBe("BM404 msg_access");
@@ -397,6 +402,109 @@ async function onShiftNow(relation: string) {
       startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ["operations"], overlapApproved: false }] });
 }
 
+describe("what the review found", () => {
+  const wraps = async (who: Person) => (await inspect.query<{ wrapped: string; days: number | null }>("SELECT encode(wrapped,'hex') AS wrapped, round(extract(epoch FROM keep_until-retired_at)/86400)::int AS days FROM bm.msg_key_wraps WHERE user_id=$1 ORDER BY created_at", [who.userId])).rows;
+  const hex = (item: MsgWrapInput) => Buffer.from(item.wrapped, "base64url").toString("hex");
+  const alerts = async (who: Person) => (await inspect.query<{ id: string; dispatches: string[] }>(`SELECT i.id, ARRAY(SELECT d.channel FROM bm.notification_dispatches d WHERE d.notification_id=i.id) AS dispatches FROM bm.notification_inbox i WHERE i.recipient_id=$1 AND i.kind='message_key' ORDER BY i.sequence`, [who.id])).rows;
+
+  it("a stolen session cannot destroy the way back: replaced copies are kept, longer without a passkey, then cleared", async () => {
+    const who = await person("employee", [a], "Kept Employee"), one = newKey(), code = wrap(), passkey = wrap("passkey"), thief = await session(who.userId, "email_otp");
+    await msgKeyCreate(pool, { sessionId: who.sid, ...one, wraps: [code, passkey], replaces: null });
+    const evil = wrap(), evilPasskey = { ...wrap("passkey"), credential_id: passkey.credential_id };
+    await msgWrapSet(pool, { sessionId: thief, keyId: one.keyId, wrap: evil });
+    const state = await msgWrapSet(pool, { sessionId: thief, keyId: one.keyId, wrap: evilPasskey });
+    expect(state.wraps.map((item) => [item.wrapped, item.retired_at === null])).toEqual([[evilPasskey.wrapped, true], [evil.wrapped, true], [passkey.wrapped, false], [code.wrapped, false]]);
+    expect(state.wraps[3]).toEqual({ ...code, key_id: one.keyId, retired_at: expect.any(String) });
+    const mine = wrap(); await msgWrapSet(pool, { sessionId: who.sid, keyId: one.keyId, wrap: mine });
+    expect(Object.fromEntries((await wraps(who)).map((row) => [row.wrapped, row.days]))).toEqual({ [hex(code)]: 365, [hex(passkey)]: 365, [hex(evil)]: 30, [hex(evilPasskey)]: null, [hex(mine)]: null });
+    // Starting again keeps every copy of the old key a year, with a passkey session too.
+    const two = newKey(), fresh = wrap(), after = await msgKeyCreate(pool, { sessionId: who.sid, ...two, wraps: [fresh], replaces: one.keyId });
+    expect(after.wraps).toHaveLength(6); expect(after.wraps[0]).toMatchObject({ ...fresh, key_id: two.keyId, retired_at: null });
+    expect(after.wraps.slice(1).every((item) => item.key_id === one.keyId && item.retired_at !== null)).toBe(true);
+    expect((await wraps(who)).filter((row) => row.days !== null && row.days < 365)).toEqual([]);
+    const left = (await inspect.query<{ low: number }>("SELECT min(extract(epoch FROM keep_until-now())/86400)::float AS low FROM bm.msg_key_wraps WHERE user_id=$1", [who.userId])).rows[0]?.low ?? 0;
+    expect(left).toBeGreaterThan(364.9);
+    await inspect.query("UPDATE bm.msg_key_wraps SET keep_until=now()-interval '1 second' WHERE user_id=$1 AND wrapped=decode($2,'hex')", [who.userId, hex(evil)]);
+    expect((await msgKeyState(pool, { sessionId: who.sid })).wraps).toHaveLength(5);
+    expect((await purgeExpiredMessages(worker)).key_copies).toBe(1);
+    expect((await wraps(who)).map((row) => row.wrapped)).not.toContain(hex(evil)); expect(await wraps(who)).toHaveLength(5);
+  });
+
+  it("the person is told of each key change, off shift too, and nobody else is", async () => {
+    const who = await person("employee", [a], "Told Employee"), one = newKey(), two = newKey(), code = wrap(); await phone(who);
+    await msgKeyCreate(pool, { sessionId: who.sid, ...one, wraps: [wrap()], replaces: null });
+    expect(await alerts(who)).toEqual([]);
+    for (let i = 0; i < 2; i++) await msgWrapSet(pool, { sessionId: who.sid, keyId: one.keyId, wrap: code });
+    expect((await alerts(who)).map((item) => item.dispatches)).toEqual([["push"]]);
+    await msgKeyCreate(pool, { sessionId: who.sid, ...two, wraps: [wrap()], replaces: one.keyId });
+    const list = await alerts(who), id = list[1]?.id ?? "";
+    expect(list.map((item) => item.dispatches)).toEqual([["push"], ["push"]]);
+    expect(await personalNotification(pool, { sessionId: who.sid, id })).toMatchObject({ kind: "message_key", title: "Your private chat security changed", station: null, summary_line: null, who: null, action: false, href: "/messages?view=private" });
+    expect((await listNotificationPage(pool, { sessionId: who.sid, filter: "unread" })).unread_count).toBe(2);
+    for (const by of [owner, manager, ann]) expect(await refused(personalNotification(pool, { sessionId: by.sid, id }))).toMatch(/^BM404/u);
+    expect((await inspect.query("SELECT 1 FROM bm.notification_inbox WHERE tenant_id=$1 AND kind='message_key' AND target_id=$2 AND recipient_id<>$2", [t.tenantId, who.id])).rowCount).toBe(0);
+    // Without a phone: the inbox only, never email.
+    const plain = await person("employee", [a], "Plain Employee"), k = await key(plain);
+    await msgWrapSet(pool, { sessionId: plain.sid, keyId: k, wrap: wrap() });
+    expect((await alerts(plain)).map((item) => item.dispatches)).toEqual([[]]);
+  });
+
+  it("keys, wraps and photos have a daily limit", async () => {
+    const who = await person("employee", [a], "Busy Employee"); let last = await key(who); const chatId = await chatOf(ann, who); await key(ann);
+    const start = () => { const next = newKey(); return msgKeyCreate(pool, { sessionId: who.sid, ...next, wraps: [wrap()], replaces: last }).then(() => { last = next.keyId; }); };
+    for (let i = 0; i < 4; i++) await start();
+    expect(await refused(start)).toBe("BM422 msg_key_limit");
+    const change = () => msgWrapSet(pool, { sessionId: who.sid, keyId: last, wrap: wrap() });
+    for (let i = 0; i < 10; i++) await change();
+    expect(await refused(change)).toBe("BM422 msg_wrap_limit");
+    // A page carries the two keys in use and those its messages name, not every key ever made.
+    expect((await msgPrivateMessages(pool, { sessionId: ann.sid, chatId })).keys.theirs.map((item) => item.key_id)).toEqual([last]);
+    await inspect.query("UPDATE bm.msg_user_keys SET created_at=created_at-interval '25 hours' WHERE user_id=$1", [who.userId]); await inspect.query("UPDATE bm.msg_key_wraps SET created_at=created_at-interval '25 hours' WHERE user_id=$1", [who.userId]);
+    const named = last; await whisper(ann, who); await start(); await start(); expect(await refused(change)).toBe("allowed");
+    expect((await msgPrivateMessages(pool, { sessionId: ann.sid, chatId })).keys.theirs.map((item) => item.key_id)).toEqual([named, last]);
+    // A removed photo still counts for the day.
+    const picture = async () => { const id = randomUUID(); await msgPhotoAdd(pool, { sessionId: who.sid, id, locationId: a, mediaType: "image/jpeg", bytes: Buffer.from("x") }); return id; };
+    const line = await say(who, "photo", { photoId: await picture() }); await msgRemove(pool, { sessionId: who.sid, id: line.id });
+    for (let i = 0; i < 99; i++) await say(who, "photo", { photoId: await picture() });
+    expect(await refused(picture)).toBe("BM422 msg_photo_limit");
+  });
+
+  it("read by means the words as they are now", async () => {
+    const reader = await person("manager", [a], "Edit Reader"); await phone(reader);
+    const made = await post(ann), line = await say(ann, "first words");
+    await msgRead(pool, { sessionId: reader.sid, ids: [made.id, line.id] });
+    const badge = async () => (await msgUnread(pool, { sessionId: reader.sid })).unread, notices = (await inbox(reader)).length;
+    // Its phone alert had not gone yet: it has nothing to say now.
+    expect((await inspect.query("SELECT DISTINCT d.status FROM bm.notification_dispatches d JOIN bm.notification_inbox i ON i.id=d.notification_id WHERE i.recipient_id=$1", [reader.id])).rows).toEqual([{ status: "suppressed" }]);
+    expect(await badge()).toBe(0);
+    expect((await msgPostEdit(pool, { sessionId: ann.sid, id: made.id, title: "Fire drill", body: "Friday at nine", expectedVersion: 1 })).receipt?.read_count).toBe(1);
+    expect(await msgTeamEdit(pool, { sessionId: ann.sid, id: line.id, body: "first words", expectedVersion: 1 })).toMatchObject({ version: 1, edited_at: null, receipt: { read_count: 1 } });
+    expect(await badge()).toBe(0);
+    expect((await msgPostEdit(pool, { sessionId: ann.sid, id: made.id, title: "Rule", body: "Shortages are deducted", expectedVersion: 1 })).receipt?.read_count).toBe(0);
+    expect((await msgTeamEdit(pool, { sessionId: ann.sid, id: line.id, body: "other words", expectedVersion: 1 })).receipt?.read_count).toBe(0);
+    for (const id of [made.id, line.id]) { const seen = await msgReaders(pool, { sessionId: ann.sid, id }); expect(seen.read).toEqual([]); expect(seen.not_yet.map((item) => item.user_id)).toContain(reader.userId); }
+    expect(await msgPost(pool, { sessionId: reader.sid, id: made.id })).toMatchObject({ unread: true }); expect(await badge()).toBe(2);
+    expect(await inbox(reader)).toHaveLength(notices); expect((await listNotificationPage(pool, { sessionId: reader.sid, filter: "unread" })).unread_count).toBe(0);
+    await msgRead(pool, { sessionId: reader.sid, ids: [made.id, line.id] });
+    expect((await msgReaders(pool, { sessionId: ann.sid, id: made.id })).read.map((item) => item.person.user_id)).toEqual([reader.userId]); expect(await badge()).toBe(0);
+  });
+
+  it("new words by someone who may not pin come off the pin", async () => {
+    const edit = async (who: Person) => { const made = await post(who); await msgPostPin(pool, { sessionId: manager.sid, id: made.id, pinned: true });
+      const same = await msgPostEdit(pool, { sessionId: who.sid, id: made.id, title: made.title, body: made.body, expectedVersion: 1 });
+      return [same.pinned, (await msgPostEdit(pool, { sessionId: who.sid, id: made.id, title: "Other", body: "Other", expectedVersion: 1 })).pinned]; };
+    expect(await edit(ann)).toEqual([true, false]);
+    expect(await edit(owner)).toEqual([true, true]);
+    expect(await edit(ben)).toEqual([true, true]); // He was given the access above.
+  });
+
+  it("a private notice opens its chat", async () => {
+    await whisper(ann, manager); const chatId = await chatOf(ann, manager);
+    const id = (await inbox(manager)).filter((item) => item.target_type === "msg_private").at(-1)?.id ?? "";
+    expect(await personalNotification(pool, { sessionId: manager.sid, id })).toMatchObject({ href: `/messages?location=${a}&view=private&id=${chatId}` });
+  });
+});
+
 describe("sessions and purge", () => {
   it("a support session, an ended membership and an expired session have no messages at all", async () => {
     const gone = await person("employee", [a], "Gone Employee"), line = await say(ann);
@@ -423,7 +531,7 @@ describe("sessions and purge", () => {
     const total = { messages: 0, announcements: 0, photos: 0 };
     for (let i = 0; i < 50; i++) { const step = await purgeExpiredMessages(worker, 1); total.messages += step.messages; total.announcements += step.announcements; total.photos += step.photos; expect(step.messages).toBeLessThanOrEqual(1); if (!step.more) break; }
     expect(total).toEqual({ messages: 3, announcements: 1, photos: 1 });
-    expect(await purgeExpiredMessages(worker)).toEqual({ status: "idle", messages: 0, announcements: 0, photos: 0, more: false });
+    expect(await purgeExpiredMessages(worker)).toEqual({ status: "idle", messages: 0, announcements: 0, photos: 0, key_copies: 0, more: false });
     const left = async (table: string, column: string, ids: readonly string[]) => (await inspect.query(`SELECT 1 FROM bm.${table} WHERE ${column}=ANY($1)`, [ids])).rowCount;
     expect(await left("msg_messages", "id", [...lines.map((line) => line.id), oldPost.id])).toBe(0);
     expect(await left("msg_reads", "message_id", lines.map((line) => line.id))).toBe(0);

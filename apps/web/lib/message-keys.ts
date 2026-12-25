@@ -19,7 +19,8 @@ export interface DeviceKey { keyId: string; privateKey: CryptoKey }
 
 export type MessageKeysErrorCode =
   | "NOT_SUPPORTED"         // this browser can't do private chat (no WebCrypto, or not https)
-  | "NOT_READY"             // called out of order (confirm before prepare; contact keys before loadDeviceKey)
+  | "NOT_READY"             // called out of order (confirm before prepare; contact keys before loadDeviceKey found a key)
+  | "STORAGE"               // this browser would not read or save the contact keys: nothing is trusted
   | "NOT_SET_UP"            // the person has no key yet
   | "CONFLICT"              // already set up or changed on another device or tab: reload the state
   | "SIGNED_OUT" | "OFFLINE" | "RATE_LIMITED" | "SERVER"
@@ -29,6 +30,7 @@ export type MessageKeysErrorCode =
 const TEXT: Record<MessageKeysErrorCode, string> = {
   NOT_SUPPORTED: "This browser can't open private chat.",
   NOT_READY: "Start again from the first step.",
+  STORAGE: "This browser would not open its storage. Reload and try again.",
   NOT_SET_UP: "Private chat is not set up yet.",
   CONFLICT: "Private chat was set up or changed on another device. Reload to continue.",
   SIGNED_OUT: "Sign in again.",
@@ -48,17 +50,19 @@ const isObject = (value: unknown): value is Record<string, unknown> => value !==
 function requireCrypto(): void { if (typeof crypto === "undefined" || (crypto as Partial<Crypto>).subtle === undefined) fail("NOT_SUPPORTED"); }
 
 // ---------- device storage ----------
+// A key belongs to a person in one business, and one sign-in can work in several, so a device may hold several keys of the
+// same person. Keys and seen contacts are therefore filed under the person and then under the person's own key id.
 const DATABASE = "bm-messages", KEYS = "keys", CONTACTS = "contacts";
+interface KeyRecord { userId: string; latest: string; keys: Record<string, CryptoKey> }
 /** `seen`: every key id of this contact the person has accepted, old ones included. */
 interface ContactKey { keyId: string; seen: string[] }
 type ContactKeys = Record<string, ContactKey>;
-interface ContactRecord { userId: string; contacts: ContactKeys }
+interface ContactRecord { userId: string; byKey: Record<string, ContactKeys> }
 
-const memoryKeys = new Map<string, DeviceKey>();
-const memoryContacts = new Map<string, ContactKeys>();
-/** People whose keys stay in this tab's memory: a shared phone, or a browser that would not store them. */
-const memoryOnly = new Set<string>();
-let currentUser: string | null = null;
+/** Kept in this tab only: on a shared phone, or when the browser would not store the key. */
+interface TabMemory { latest: string; keys: Map<string, CryptoKey>; contacts: Map<string, ContactKeys> }
+const memory = new Map<string, TabMemory>();
+let current: KeyOwner | null = null;
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -89,48 +93,68 @@ async function transact<T>(store: string, mode: IDBTransactionMode, work: (objec
     });
   } finally { database.close(); }
 }
-async function readKey(userId: string): Promise<DeviceKey | null> {
-  const found = await transact<unknown>(KEYS, "readonly", (objects, give) => {
-    const request = objects.get(userId); request.onsuccess = () => { give(request.result); };
+const usable = (key: unknown): key is CryptoKey => key instanceof CryptoKey && key.type === "private" && !key.extractable && key.algorithm.name === "ECDH" && key.usages.includes("deriveBits");
+async function readKey(userId: string, keyId: string | undefined): Promise<DeviceKey | null> {
+  const found = await transact<KeyRecord | undefined>(KEYS, "readonly", (objects, give) => {
+    const request = objects.get(userId) as IDBRequest<KeyRecord | undefined>; request.onsuccess = () => { give(request.result); };
   });
-  if (!isObject(found) || typeof found.keyId !== "string" || !/^[0-9a-f]{64}$/u.test(found.keyId) || !(found.privateKey instanceof CryptoKey)) return null;
-  const { privateKey, keyId } = found;
-  return privateKey.type === "private" && !privateKey.extractable && privateKey.algorithm.name === "ECDH" && privateKey.usages.includes("deriveBits") ? { keyId, privateKey } : null;
+  const id = keyId ?? found?.latest, privateKey = id === undefined ? undefined : found?.keys[id];
+  return id !== undefined && usable(privateKey) ? { keyId: id, privateKey } : null;
 }
 const remove = (store: string, userId: string) => transact<undefined>(store, "readwrite", (objects) => { objects.delete(userId); });
 
-/** Keeps the key on this device. `stored: false`: only until this tab closes. */
-async function keep(userId: string, keyId: string, extractable: CryptoKey, sharedPhone: boolean): Promise<UnlockResult> {
-  const privateKey = await toDeviceKey(extractable);
-  currentUser = userId;
+/** Keeps the key on this device. `replaced`: the person's own older key, whose accepted contacts carry over. */
+async function keep(ids: KeyOwner, extractable: CryptoKey, sharedPhone: boolean, replaced: string | null = null): Promise<UnlockResult> {
+  const { userId, keyId } = ids, privateKey = await toDeviceKey(extractable), before = replaced === null ? undefined : await readContacts({ userId, keyId: replaced }).catch(() => undefined);
+  let stored = false;
   if (!sharedPhone) {
     try {
-      await transact<undefined>(KEYS, "readwrite", (objects) => { objects.put({ userId, keyId, privateKey }); });
-      memoryKeys.delete(userId); memoryOnly.delete(userId);
-      return { keyId, stored: true };
+      await transact<undefined>(KEYS, "readwrite", (objects) => {
+        const request = objects.get(userId) as IDBRequest<KeyRecord | undefined>;
+        request.onsuccess = () => { objects.put({ userId, latest: keyId, keys: { ...request.result?.keys, [keyId]: privateKey } } satisfies KeyRecord); };
+      });
+      memory.get(userId)?.keys.delete(keyId);
+      stored = true;
     } catch { /* private window, full or blocked storage: this tab only; the code or passkey opens it again */ }
   }
-  memoryKeys.set(userId, { keyId, privateKey }); memoryOnly.add(userId);
-  // "This is a shared phone" also takes away a copy an earlier choice left here.
-  if (sharedPhone) { await remove(KEYS, userId).catch(() => undefined); await remove(CONTACTS, userId).catch(() => undefined); }
-  return { keyId, stored: false };
+  if (!stored) {
+    const tab = memory.get(userId) ?? { latest: keyId, keys: new Map<string, CryptoKey>(), contacts: new Map<string, ContactKeys>() };
+    tab.latest = keyId; tab.keys.set(keyId, privateKey); memory.set(userId, tab);
+    // "This is a shared phone" also takes away what an earlier choice left here.
+    if (sharedPhone) { await remove(KEYS, userId).catch(() => undefined); await remove(CONTACTS, userId).catch(() => undefined); }
+  }
+  current = ids;
+  if (before !== undefined) await changeContacts(ids, (contacts) => ({ ...before, ...contacts })).catch(() => undefined);
+  return { keyId, stored };
 }
 
 /**
  * This device's key, or null when it has to be unlocked (new device, cleared storage, or a shared phone's tab was closed).
- * Compare `keyId` with the server's active key (`home.key.key_id`): when they differ the person started again elsewhere, so
- * unlock here again.
+ * Pass the active key id the server names (`home.key.key_id`): null then also means the person started again elsewhere, or
+ * works in another business whose key is not on this device yet. Without a key id: the last one used.
  */
-export async function loadDeviceKey(userId: string): Promise<DeviceKey | null> {
-  currentUser = userId;
-  const held = memoryKeys.get(userId);
-  if (held !== undefined) return held;
-  try { return await readKey(userId); } catch { return null; }
+export async function loadDeviceKey(userId: string, keyId?: string): Promise<DeviceKey | null> {
+  const tab = memory.get(userId), id = keyId ?? tab?.latest, held = id === undefined ? undefined : tab?.keys.get(id);
+  const found = id !== undefined && held !== undefined ? { keyId: id, privateKey: held } : await readKey(userId, keyId).catch(() => null);
+  current = found === null ? null : { userId, keyId: found.keyId };
+  return found;
+}
+/**
+ * The person's own key that one message was made with (pass the envelope's two key ids), or null. After "Start again" a device
+ * that still has the older key can go on reading the older messages; other devices can't.
+ */
+export async function deviceKeyFor(userId: string, keyIds: readonly string[]): Promise<DeviceKey | null> {
+  for (const keyId of keyIds) {
+    const held = memory.get(userId)?.keys.get(keyId);
+    const found = held === undefined ? await readKey(userId, keyId).catch(() => null) : { keyId, privateKey: held };
+    if (found !== null) return found;
+  }
+  return null;
 }
 /** Removes everything about private chat for this person from this device (sign out on a shared phone, "Forget this device"). */
 export async function forgetDevice(userId: string): Promise<void> {
-  memoryKeys.delete(userId); memoryContacts.delete(userId); memoryOnly.delete(userId);
-  if (currentUser === userId) currentUser = null;
+  memory.delete(userId);
+  if (current?.userId === userId) current = null;
   await remove(KEYS, userId).catch(() => undefined);
   await remove(CONTACTS, userId).catch(() => undefined);
 }
@@ -272,7 +296,7 @@ function newKeySetup(options: SetupOptions, startingAgain: boolean): PrivateChat
           throw error;
         }
       }
-      const kept = await keep(userId, mine.keyId, mine.privateKey, sharedPhone);
+      const kept = await keep({ userId, keyId: mine.keyId }, mine.privateKey, sharedPhone, mine.replaces);
       pending = null;
       return kept;
     }
@@ -301,11 +325,11 @@ async function openWithPasskey(userId: string): Promise<{ key: CryptoKey; ids: K
 /** A wrong code throws MessageCryptoError "WRONG_SECRET". */
 export async function unlockWithCode(code: string, options: { userId: string; sharedPhone: boolean }): Promise<UnlockResult> {
   const { key, ids } = await openWithCode(options.userId, code);
-  return await keep(options.userId, ids.keyId, key, options.sharedPhone);
+  return await keep(ids, key, options.sharedPhone);
 }
 export async function unlockWithPasskey(options: { userId: string; sharedPhone: boolean }): Promise<UnlockResult> {
   const { key, ids } = await openWithPasskey(options.userId);
-  return await keep(options.userId, ids.keyId, key, options.sharedPhone);
+  return await keep(ids, key, options.sharedPhone);
 }
 
 async function putWrap(ids: KeyOwner, wrap: MsgWrap): Promise<void> {
@@ -341,39 +365,35 @@ export async function addPasskeyUnlock(options: { userId: string; code: string }
 }
 
 // ---------- contact keys seen on this device ----------
-const requireUser = (): string => currentUser ?? fail("NOT_READY");
-async function readContacts(userId: string): Promise<ContactKeys> {
-  if (!memoryOnly.has(userId)) {
-    try {
-      const found = await transact<ContactRecord | undefined>(CONTACTS, "readonly", (objects, give) => {
-        const request = objects.get(userId) as IDBRequest<ContactRecord | undefined>; request.onsuccess = () => { give(request.result); };
-      });
-      return { ...memoryContacts.get(userId), ...found?.contacts };
-    } catch { /* this tab's own memory */ }
-  }
-  return memoryContacts.get(userId) ?? {};
+const requireKey = (): KeyOwner => current ?? fail("NOT_READY");
+const inTab = (ids: KeyOwner): TabMemory | undefined => { const tab = memory.get(ids.userId); return tab?.keys.has(ids.keyId) === true ? tab : undefined; };
+async function readContacts(ids: KeyOwner): Promise<ContactKeys> {
+  const tab = inTab(ids);
+  if (tab !== undefined) return tab.contacts.get(ids.keyId) ?? {};
+  const found = await transact<ContactRecord | undefined>(CONTACTS, "readonly", (objects, give) => {
+    const request = objects.get(ids.userId) as IDBRequest<ContactRecord | undefined>; request.onsuccess = () => { give(request.result); };
+  }).catch(() => fail("STORAGE")); // never "nothing seen yet": that would trust a changed key
+  return found?.byKey[ids.keyId] ?? {};
 }
-const withKey = (contacts: ContactKeys, contact: string, keyId: string, older: readonly string[]): ContactKeys =>
-  ({ ...contacts, [contact]: { keyId, seen: [...new Set([...(contacts[contact]?.seen ?? []), ...older, keyId])] } });
+/** Reads and writes in one step, so two tabs never lose each other's change. */
+async function changeContacts(ids: KeyOwner, change: (contacts: ContactKeys) => ContactKeys): Promise<void> {
+  const tab = inTab(ids);
+  if (tab !== undefined) { tab.contacts.set(ids.keyId, change(tab.contacts.get(ids.keyId) ?? {})); return; }
+  await transact<undefined>(CONTACTS, "readwrite", (objects) => {
+    const request = objects.get(ids.userId) as IDBRequest<ContactRecord | undefined>;
+    request.onsuccess = () => { objects.put({ userId: ids.userId, byKey: { ...request.result?.byKey, [ids.keyId]: change(request.result?.byKey[ids.keyId] ?? {}) } } satisfies ContactRecord); };
+  }).catch(() => fail("STORAGE"));
+}
 
 /** The key id this device last accepted for this contact, or null the first time. Call loadDeviceKey first. */
 export async function knownKey(contactUserId: string): Promise<string | null> {
-  return (await readContacts(requireUser()))[contactUserId]?.keyId ?? null;
+  return (await readContacts(requireKey()))[contactUserId]?.keyId ?? null;
 }
 /** Accepts a contact's key: the first time, and when the person taps Continue after "security key changed". */
 export async function rememberKey(contactUserId: string, keyId: string, olderKeyIds: readonly string[] = []): Promise<void> {
-  const userId = requireUser();
+  const ids = requireKey();
   if (![keyId, ...olderKeyIds].every((id) => /^[0-9a-f]{64}$/u.test(id))) throw new MessageCryptoError("BAD_INPUT");
-  if (!memoryOnly.has(userId)) {
-    try {
-      await transact<undefined>(CONTACTS, "readwrite", (objects) => {
-        const request = objects.get(userId) as IDBRequest<ContactRecord | undefined>;
-        request.onsuccess = () => { objects.put({ userId, contacts: withKey(request.result?.contacts ?? {}, contactUserId, keyId, olderKeyIds) }); };
-      });
-      return;
-    } catch { /* this tab's own memory */ }
-  }
-  memoryContacts.set(userId, withKey(memoryContacts.get(userId) ?? {}, contactUserId, keyId, olderKeyIds));
+  await changeContacts(ids, (contacts) => ({ ...contacts, [contactUserId]: { keyId, seen: [...new Set([...(contacts[contactUserId]?.seen ?? []), ...olderKeyIds, keyId])] } }));
 }
 export interface ContactKeyCheck {
   /** "first": nothing seen before, now remembered. "changed": stop sending until the person continues (then call acceptContactKeys). */
@@ -387,7 +407,7 @@ export interface ContactKeyCheck {
  */
 export async function checkContactKeys(contactUserId: string, theirs: readonly MsgPublicKey[]): Promise<ContactKeyCheck> {
   for (const key of theirs) await importPublicKey(key.public_key, key.key_id);
-  const known = (await readContacts(requireUser()))[contactUserId], active = theirs.find((key) => key.active)?.key_id;
+  const known = (await readContacts(requireKey()))[contactUserId], active = theirs.find((key) => key.active)?.key_id;
   if (known === undefined) {
     if (active === undefined) return { state: "none", untrusted: [] };
     await acceptContactKeys(contactUserId, theirs);

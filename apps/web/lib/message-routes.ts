@@ -4,7 +4,7 @@ import {
   msgReaders, msgRemove, msgTeam, msgTeamEdit, msgTeamSend, msgUnread, msgWrapSet, PASSKEY_STEP_UP_MESSAGE, type MsgEnvelope, type MsgWrap
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
-import { requireSameOrigin, strictObjectBody, uuidString } from "./api-security";
+import { objectBody, requireSameOrigin, strictObjectBody, uuidString } from "./api-security";
 import {
   consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit, type MessageMutationOperation, type MessageReadOperation
 } from "./business-rate-limit";
@@ -73,52 +73,54 @@ async function session(request: Request, operation: Operation) {
 }
 
 // ---------- reading what was sent ----------
-/** The JSON body, only with these keys. Anything else is refused, so plain text can't slip in beside an encrypted message. */
-async function body(request: Request, allowed: readonly string[]): Promise<Record<string, unknown> | null> {
-  if (!posJsonRequest(request)) return null;
-  const value = await readPosJson(request).catch(() => null);
-  return strictObjectBody(value, allowed);
+// Every body names its fields with strictObjectBody and anything else is refused, so plain text can't slip in beside an
+// encrypted message.
+async function body(request: Request): Promise<unknown> {
+  return posJsonRequest(request) ? await readPosJson(request).catch(() => null) : null;
 }
 const text = (value: unknown, max: number): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= max && !value.includes("\u0000");
 const version = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 /** An id made by the sender's phone (UUIDv4). */
 const newId = (value: unknown): string | null => { const id = uuidString(value); return id !== null && id.charAt(14) === "4" ? id : null; };
 /** Absent or null: none. A bad id: undefined. */
-const photoOf = (value: unknown): string | null | undefined => value === undefined || value === null ? null : uuidString(value) ?? undefined;
+const optionalId = (value: unknown): string | null | undefined => value === undefined || value === null ? null : uuidString(value) ?? undefined;
 const sequence = (value: string | null): number | null | undefined => value === null ? null : /^\d{1,15}$/u.test(value) ? Number(value) : undefined;
 /** The store: in the address, in the body, or the same in both. */
-function store(inAddress: string | null, inBody: unknown): string | null {
+function storeId(inBody: unknown, inAddress: string | null): string | null {
   if (inAddress !== null && inBody !== undefined && inAddress !== inBody) return null;
   return uuidString(inAddress ?? inBody);
 }
-function page(query: URLSearchParams): { beforeSeq?: number; afterSeq?: number } | null {
-  const before = sequence(query.get("before")), after = sequence(query.get("after"));
+function page(from: string | null, to: string | null): { beforeSeq?: number; afterSeq?: number } | null {
+  const before = sequence(from), after = sequence(to);
   if (before === undefined || after === undefined || before !== null && after !== null) return null;
   return { ...(before === null ? {} : { beforeSeq: before }), ...(after === null ? {} : { afterSeq: after }) };
 }
-const keyId = (value: unknown): string | null => typeof value === "string" && /^[0-9a-f]{64}$/u.test(value) ? value : null;
+const keyHash = (value: unknown): string | null => typeof value === "string" && /^[0-9a-f]{64}$/u.test(value) ? value : null;
 const encoded = (value: unknown, minimum: number, maximum = minimum): string | null => {
   if (typeof value !== "string") return null;
   try { fromBase64Url(value, minimum, maximum); return value; } catch { return null; }
 };
 
-function envelopeOf(value: unknown): MsgEnvelope | null {
-  const input = strictObjectBody(value, ["v", "sender_key_id", "recipient_key_id", "salt", "iv", "ciphertext"]);
+function envelopeOf(input: Record<string, unknown> | null): MsgEnvelope | null {
   if (input === null || input.v !== 1) return null;
-  const sender = keyId(input.sender_key_id), recipient = keyId(input.recipient_key_id);
+  const sender = keyHash(input.sender_key_id), recipient = keyHash(input.recipient_key_id);
   const salt = encoded(input.salt, 16), iv = encoded(input.iv, 12), ciphertext = encoded(input.ciphertext, 256 + 16, MAX_CIPHERTEXT_BYTES);
   if (sender === null || recipient === null || sender === recipient || salt === null || iv === null || ciphertext === null) return null;
   // Padded to 256 bytes plus the 16-byte tag: anything else shows how long the text is, or was never encrypted.
   if (Math.floor(ciphertext.length * 3 / 4) % 256 !== 16) return null;
   return { v: 1, sender_key_id: sender, recipient_key_id: recipient, salt, iv, ciphertext };
 }
-function wrapOf(value: unknown): MsgWrap | null {
-  const input = strictObjectBody(value, ["kind", "credential_id", "prf_salt", "salt", "iv", "wrapped"]);
+const WRAP_FIELDS = ["credential_id", "iv", "kind", "prf_salt", "salt", "wrapped"], MAX_WRAPPED = 512, MAX_CREDENTIAL = 1023;
+const listedWrap = (value: unknown): MsgWrap | null => {
+  const item = objectBody(value);
+  return item !== null && Object.keys(item).every((key) => WRAP_FIELDS.includes(key)) ? wrapOf(item) : null;
+};
+function wrapOf(input: Record<string, unknown> | null): MsgWrap | null {
   if (input === null) return null;
-  const salt = encoded(input.salt, 32), iv = encoded(input.iv, 12), wrapped = encoded(input.wrapped, 64, 512);
+  const salt = encoded(input.salt, 32), iv = encoded(input.iv, 12), wrapped = encoded(input.wrapped, 64, MAX_WRAPPED);
   if (salt === null || iv === null || wrapped === null) return null;
   if (input.kind === "recovery") return input.credential_id === null && input.prf_salt === null ? { kind: "recovery", credential_id: null, prf_salt: null, salt, iv, wrapped } : null;
-  const credential = encoded(input.credential_id, 1, 1023), prfSalt = encoded(input.prf_salt, 32);
+  const credential = encoded(input.credential_id, 1, MAX_CREDENTIAL), prfSalt = encoded(input.prf_salt, 32);
   return input.kind === "passkey" && credential !== null && prfSalt !== null ? { kind: "passkey", credential_id: credential, prf_salt: prfSalt, salt, iv, wrapped } : null;
 }
 
@@ -137,15 +139,15 @@ export async function messagesUnreadGET(request: Request) {
 /** GET /api/v1/messages/posts?location=&before= : older announcements of a store. */
 export async function messagePostsGET(request: Request) {
   const ctx = await session(request, { read: "messages.read" }); if (ctx instanceof Response) return ctx;
-  const query = new URL(request.url).searchParams, locationId = uuidString(query.get("location")), before = photoOf(query.get("before"));
+  const query = new URL(request.url).searchParams, locationId = uuidString(query.get("location")), before = optionalId(query.get("before"));
   if (locationId === null || before === undefined) return invalid();
   try { return success(await msgPosts(policyPool(), { ...ctx, locationId, ...(before === null ? {} : { beforeId: before }) })); } catch (e) { return refused(e); }
 }
 /** POST /api/v1/messages/posts?location= {id, title, body, photo_id, pinned, urgent} : post an announcement. */
 export async function messagePostsPOST(request: Request) {
   const ctx = await session(request, { write: "messages.send" }); if (ctx instanceof Response) return ctx;
-  const input = await body(request, ["id", "location_id", "title", "body", "photo_id", "pinned", "urgent"]); if (input === null) return invalid();
-  const id = newId(input.id), locationId = store(new URL(request.url).searchParams.get("location"), input.location_id), photoId = photoOf(input.photo_id);
+  const input = strictObjectBody(await body(request), ["id", "location_id", "title", "body", "photo_id", "pinned", "urgent"]); if (input === null) return invalid();
+  const id = newId(input.id), locationId = storeId(input.location_id, new URL(request.url).searchParams.get("location")), photoId = optionalId(input.photo_id);
   const pinned = input.pinned ?? false, urgent = input.urgent ?? false;
   if (id === null || locationId === null || photoId === undefined || !text(input.title, 120) || !text(input.body, 4000) || typeof pinned !== "boolean" || typeof urgent !== "boolean") return invalid();
   try {
@@ -162,7 +164,7 @@ export async function messagePostGET(request: Request, { params }: IdParams) {
 /** PATCH /api/v1/messages/posts/{id} {title, body, expected_version} or {pinned} : edit your own, or pin and unpin. */
 export async function messagePostPATCH(request: Request, { params }: IdParams) {
   const ctx = await session(request, { write: "messages.write" }); if (ctx instanceof Response) return ctx;
-  const id = uuidString((await params).id), input = await body(request, ["title", "body", "expected_version", "pinned"]); if (id === null || input === null) return invalid();
+  const id = uuidString((await params).id), input = strictObjectBody(await body(request), ["title", "body", "expected_version", "pinned"]); if (id === null || input === null) return invalid();
   try {
     if (input.pinned !== undefined) {
       if (typeof input.pinned !== "boolean" || Object.keys(input).length !== 1) return invalid();
@@ -177,22 +179,22 @@ export async function messagePostPATCH(request: Request, { params }: IdParams) {
 /** GET /api/v1/messages/team?location=&before=&after= : the store's team chat, oldest first. */
 export async function messageTeamGET(request: Request) {
   const ctx = await session(request, { read: "messages.chat.read" }); if (ctx instanceof Response) return ctx;
-  const query = new URL(request.url).searchParams, locationId = uuidString(query.get("location")), range = page(query);
+  const query = new URL(request.url).searchParams, locationId = uuidString(query.get("location")), range = page(query.get("before"), query.get("after"));
   if (locationId === null || range === null) return invalid();
   try { return success(await msgTeam(policyPool(), { ...ctx, locationId, ...range })); } catch (e) { return refused(e); }
 }
 /** POST /api/v1/messages/team?location= {id, body, photo_id} : send to the team chat. */
 export async function messageTeamPOST(request: Request) {
   const ctx = await session(request, { write: "messages.send" }); if (ctx instanceof Response) return ctx;
-  const input = await body(request, ["id", "location_id", "body", "photo_id"]); if (input === null) return invalid();
-  const id = newId(input.id), locationId = store(new URL(request.url).searchParams.get("location"), input.location_id), photoId = photoOf(input.photo_id);
+  const input = strictObjectBody(await body(request), ["id", "location_id", "body", "photo_id"]); if (input === null) return invalid();
+  const id = newId(input.id), locationId = storeId(input.location_id, new URL(request.url).searchParams.get("location")), photoId = optionalId(input.photo_id);
   if (id === null || locationId === null || photoId === undefined || !text(input.body, 4000)) return invalid();
   try { return success(await msgTeamSend(policyPool(), { ...ctx, id, locationId, body: input.body, ...(photoId === null ? {} : { photoId }) }), 201); } catch (e) { return refused(e); }
 }
 /** PATCH /api/v1/messages/team/{id} {body, expected_version} : edit your own team message. */
 export async function messageTeamItemPATCH(request: Request, { params }: IdParams) {
   const ctx = await session(request, { write: "messages.write" }); if (ctx instanceof Response) return ctx;
-  const id = uuidString((await params).id), input = await body(request, ["body", "expected_version"]);
+  const id = uuidString((await params).id), input = strictObjectBody(await body(request), ["body", "expected_version"]);
   if (id === null || input === null || !text(input.body, 4000) || !version(input.expected_version)) return invalid();
   try { return success(await msgTeamEdit(policyPool(), { ...ctx, id, body: input.body, expectedVersion: input.expected_version })); } catch (e) { return refused(e); }
 }
@@ -201,7 +203,7 @@ export async function messageTeamItemPATCH(request: Request, { params }: IdParam
 /** POST /api/v1/messages/reads {ids} : these were on the person's screen. */
 export async function messageReadsPOST(request: Request) {
   const ctx = await session(request, { write: "messages.reads.write" }); if (ctx instanceof Response) return ctx;
-  const input = await body(request, ["ids"]);
+  const input = strictObjectBody(await body(request), ["ids"]);
   if (input === null || !Array.isArray(input.ids) || input.ids.length < 1 || input.ids.length > 100) return invalid();
   const ids = input.ids.flatMap((value: unknown) => uuidString(value) ?? []);
   if (ids.length !== input.ids.length) return invalid();
@@ -230,29 +232,29 @@ export async function messagePeopleGET(request: Request) {
 /** POST /api/v1/messages/private {user_id} : open the chat with this person (the same one every time). */
 export async function messagePrivatePOST(request: Request) {
   const ctx = await session(request, { write: "messages.write" }); if (ctx instanceof Response) return ctx;
-  const input = await body(request, ["user_id"]), userId = uuidString(input?.user_id); if (userId === null) return invalid();
+  const input = strictObjectBody(await body(request), ["user_id"]), userId = uuidString(input?.user_id); if (userId === null) return invalid();
   try { return success(await msgPrivateOpen(policyPool(), { ...ctx, userId })); } catch (e) { return refused(e); }
 }
 type ChatParams = { params: Promise<{ chatId: string }> };
 /** GET /api/v1/messages/private/{chatId}?before=&after= : encrypted messages and both people's public keys. */
 export async function messagePrivateChatGET(request: Request, { params }: ChatParams) {
   const ctx = await session(request, { read: "messages.chat.read" }); if (ctx instanceof Response) return ctx;
-  const chatId = uuidString((await params).chatId), range = page(new URL(request.url).searchParams);
+  const query = new URL(request.url).searchParams, chatId = uuidString((await params).chatId), range = page(query.get("before"), query.get("after"));
   if (chatId === null || range === null) return invalid();
   try { return success(await msgPrivateMessages(policyPool(), { ...ctx, chatId, ...range })); } catch (e) { return refused(e); }
 }
 /** POST /api/v1/messages/private/{chatId} {id, envelope, photo_id} : send an encrypted message. 409 KEY_CHANGED: their key is new. */
 export async function messagePrivateChatPOST(request: Request, { params }: ChatParams) {
   const ctx = await session(request, { write: "messages.send" }); if (ctx instanceof Response) return ctx;
-  const chatId = uuidString((await params).chatId), input = await body(request, ["id", "envelope", "photo_id"]); if (chatId === null || input === null) return invalid();
-  const id = newId(input.id), envelope = envelopeOf(input.envelope), photoId = photoOf(input.photo_id);
+  const chatId = uuidString((await params).chatId), input = strictObjectBody(await body(request), ["id", "envelope", "photo_id"]); if (chatId === null || input === null) return invalid();
+  const id = newId(input.id), sent = strictObjectBody(input.envelope, ["v", "sender_key_id", "recipient_key_id", "salt", "iv", "ciphertext"]), envelope = envelopeOf(sent), photoId = optionalId(input.photo_id);
   if (id === null || envelope === null || photoId === undefined) return invalid();
   try { return success(await msgPrivateSend(policyPool(), { ...ctx, id, chatId, envelope, ...(photoId === null ? {} : { photoId }) }), 201); } catch (e) { return refused(e); }
 }
 /** PUT /api/v1/messages/blocks {user_id, blocked} : stop or allow private messages from this person. */
 export async function messageBlocksPUT(request: Request) {
   const ctx = await session(request, { write: "messages.write" }); if (ctx instanceof Response) return ctx;
-  const input = await body(request, ["user_id", "blocked"]), userId = uuidString(input?.user_id), blocked = input?.blocked;
+  const input = strictObjectBody(await body(request), ["user_id", "blocked"]), userId = uuidString(input?.user_id), blocked = input?.blocked;
   if (userId === null || typeof blocked !== "boolean") return invalid();
   try { return success(await msgBlock(policyPool(), { ...ctx, userId, blocked })); } catch (e) { return refused(e); }
 }
@@ -320,10 +322,10 @@ export async function messageKeysGET(request: Request) {
 /** POST /api/v1/messages/keys {key_id, public_key, wraps, replaces} : first setup, or start again with a new key. */
 export async function messageKeysPOST(request: Request) {
   const ctx = await session(request, { write: "messages.keys.write" }); if (ctx instanceof Response) return ctx;
-  const input = await body(request, ["key_id", "public_key", "wraps", "replaces"]); if (input === null) return invalid();
-  const id = keyId(input.key_id), publicKey = encoded(input.public_key, 65), replaces = input.replaces === null ? null : keyId(input.replaces);
+  const input = strictObjectBody(await body(request), ["key_id", "public_key", "wraps", "replaces"]); if (input === null) return invalid();
+  const id = keyHash(input.key_id), publicKey = encoded(input.public_key, 65), replaces = input.replaces === null ? null : keyHash(input.replaces);
   if (id === null || publicKey === null || replaces === null && input.replaces !== null || replaces === id || !Array.isArray(input.wraps) || input.wraps.length < 1 || input.wraps.length > 10) return invalid();
-  const wraps = input.wraps.flatMap((value: unknown) => wrapOf(value) ?? []);
+  const wraps = input.wraps.flatMap((value: unknown) => listedWrap(value) ?? []);
   if (wraps.length !== input.wraps.length || wraps.filter((wrap) => wrap.kind === "recovery").length !== 1 || new Set(wraps.map((wrap) => wrap.credential_id)).size !== wraps.length) return invalid();
   // A real point on the curve whose hash is its id, so nobody is given a key that can't work.
   try { await importPublicKey(publicKey, id); } catch { return invalid(); }
@@ -332,7 +334,7 @@ export async function messageKeysPOST(request: Request) {
 /** PUT /api/v1/messages/keys/{keyId}/wraps {kind, credential_id, prf_salt, salt, iv, wrapped} : a new recovery code, or a passkey. */
 export async function messageKeyWrapsPUT(request: Request, { params }: { params: Promise<{ keyId: string }> }) {
   const ctx = await session(request, { write: "messages.keys.write" }); if (ctx instanceof Response) return ctx;
-  const id = keyId((await params).keyId), wrap = wrapOf(await body(request, ["kind", "credential_id", "prf_salt", "salt", "iv", "wrapped"]));
+  const input = strictObjectBody(await body(request), ["kind", "credential_id", "prf_salt", "salt", "iv", "wrapped"]), id = keyHash((await params).keyId), wrap = wrapOf(input);
   if (id === null || wrap === null) return invalid();
   try { return success(await msgWrapSet(policyPool(), { ...ctx, keyId: id, wrap })); } catch (e) { return refused(e); }
 }
@@ -348,7 +350,7 @@ export async function messagePinAccessGET(request: Request) {
 /** PUT /api/v1/messages/pin-access {membership_id, location_id, on} : needs a recent passkey sign-in, like other access changes. */
 export async function messagePinAccessPUT(request: Request) {
   const ctx = await session(request, { write: "messages.pin_access.write" }); if (ctx instanceof Response) return ctx;
-  const input = await body(request, ["membership_id", "location_id", "on"]), membershipId = uuidString(input?.membership_id), locationId = uuidString(input?.location_id), on = input?.on;
+  const input = strictObjectBody(await body(request), ["membership_id", "location_id", "on"]), membershipId = uuidString(input?.membership_id), locationId = uuidString(input?.location_id), on = input?.on;
   if (membershipId === null || locationId === null || typeof on !== "boolean") return invalid();
   try { return success(await msgPinAccessSet(policyPool(), { ...ctx, membershipId, locationId, on })); } catch (e) { return refused(e); }
 }

@@ -64,7 +64,7 @@ export function PostView({ me, id, onChanged, onGone }: { readonly me: string; r
   const now = new Date(), when = whenText(post.created_at, now), extra = `${post.pinned ? ' · Pinned' : ''}${post.edited_at === null ? '' : ' · Edited'}`;
   async function act(work: () => Promise<unknown>) { setBusy(true); setProblem(''); try { await work(); onChanged(); return true; } catch (error) { setProblem(sendProblem(error).replace(/^Not sent/u, 'Not done')); return false; } finally { setBusy(false); } }
   async function remove() {
-    if (!(await confirm({ title: 'Delete this announcement?', message: 'Nobody will see it any more. This cannot be undone.', confirmLabel: 'Delete', cancelLabel: 'Keep it', tone: 'danger' })).confirmed) return;
+    if (!(await confirm({ title: 'Delete this announcement?', message: 'Everyone will see “Message removed” in its place. This cannot be undone.', confirmLabel: 'Delete', cancelLabel: 'Keep it', tone: 'danger' })).confirmed) return;
     if (await act(() => send(`${API}/items/${id}`, 'DELETE'))) { toast.success('Announcement deleted.'); onGone(); }
   }
   return <div className="msg-page">

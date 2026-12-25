@@ -25,6 +25,13 @@ function Step({ number, of, title, children }: { readonly number: number; readon
   return <section className="msg-card msg-setup"><p className="msg-note">Step {number} of {of}</p><h2 ref={heading} tabIndex={-1}>{title}</h2>{children}</section>;
 }
 function Problem({ text }: { readonly text: string }) { return text === '' ? null : <p role="alert" className="msg-problem">{text}</p>; }
+/** What private chat cannot do, one press away wherever it says who can read. */
+export function Limits() {
+  return <details><summary>What this does not hide</summary><ul>
+    <li>The system still knows who you chat with, and when.</li><li>The other person can show your messages to someone else.</li>
+    <li>Anyone holding your unlocked phone can read them.</li><li>A deleted message can stay locked inside backups for a while.</li>
+    <li>This app comes from our server. Someone who secretly changed the app, or swapped a security key before your first message, could get around this. Comparing the security number in person rules out a swapped key.</li></ul></details>;
+}
 function PhoneChoice({ shared, onChange }: { readonly shared: boolean | null; readonly onChange: (shared: boolean) => void }) {
   const name = useId();
   return <fieldset className="msg-choices"><legend className="visually-hidden">Whose phone is this?</legend>
@@ -71,9 +78,7 @@ export function KeySetup({ userId, again = false, onSaved, onDone, onConflict, o
   if (step === 'what') return <Step key="what" number={1} of={of} title={again ? 'Start private chat again' : 'Set up private chat'}>
     <p>Only you and the other person can read a private chat. Managers can&rsquo;t. The owner can&rsquo;t. Support can&rsquo;t.</p>
     {again && <p className="module-message module-message--warning">Your old private messages will not open on any new phone. The other person keeps theirs.</p>}
-    <details><summary>What this does not hide</summary><ul>
-      <li>The system still knows who you chat with, and when.</li><li>The other person can show your messages to someone else.</li>
-      <li>Anyone holding your unlocked phone can read them.</li><li>This app comes from our server. Someone who secretly changed the app itself could get around this.</li></ul></details>
+    <Limits />
     <button type="button" className="module-button" onClick={() => setStep('phone')}>Continue</button>
     {onCancel !== undefined && <button type="button" className="module-button module-button--secondary" onClick={onCancel}>Cancel</button>}</Step>;
   if (step === 'phone') return <Step key="phone" number={2} of={of} title="Whose phone is this?">
@@ -158,9 +163,10 @@ export function KeySettings({ userId, onChanged, onStartAgain }: { readonly user
     await forgetDevice(userId); onChanged();
   }
   return <section className="msg-card msg-setup"><h2>Private chat settings</h2>
-    <p>Private chat is open on this phone. Only you and the other person can read your private chats.</p>{note !== '' && <p role="status" className="module-message module-message--success">{note}</p>}
+    <p>Private chat is open on this phone. Only you and the other person can read your private chats.</p><Limits />{note !== '' && <p role="status" className="module-message module-message--success">{note}</p>}
+    <p className="msg-note">Got a notice that your private chat security changed? It comes after a new code, a new passkey or a new start. If that was not you, someone may be using your email account: check it now, and tell the owner.</p>
     <div className="msg-setting"><div><strong>Recovery code</strong><small>{wraps?.supported === true && wraps.passkey ? 'Make a new one if you lost it or someone saw it. You need your passkey or your current code.' : 'Make a new one if someone may have seen it. You need your current code: if you lost it and have no passkey here, nobody can make a new one.'}</small></div><button type="button" className="module-button module-button--secondary" onClick={() => { setNote(''); setPanel('code'); }}>New recovery code</button></div>
-    {wraps?.supported === true && <div className="msg-setting"><div><strong>Passkey</strong><small>{wraps.passkey ? 'Your passkey can open your old messages.' : 'Let your passkey open your old messages too.'}</small></div>
+    {wraps?.supported === true && <div className="msg-setting"><div><strong>Passkey</strong><small>{wraps.passkey ? 'Your passkey can open your old messages.' : 'We recommend this: if you lose the code, your passkey can still open your old messages.'}</small></div>
       <button type="button" className="module-button module-button--secondary" onClick={() => { setNote(''); setPanel('passkey'); }}>{wraps.passkey ? 'Add another passkey' : 'Also open with my passkey'}</button></div>}
     <div className="msg-setting"><div><strong>This phone</strong><small>Close private chat here, for example before you give the phone away.</small></div><button type="button" className="module-button module-button--secondary" onClick={() => void forget()}>Close it on this phone</button></div>
     <div className="msg-setting"><div><strong>Start again</strong><small>Only if you lost your code and your passkey.</small></div><StartAgainButton onStart={onStartAgain} /></div>

@@ -14,7 +14,7 @@ const EVERY = 5000, FULL_EVERY = 6;
 
 /**
  * An open chat. It asks for what is new every 5 seconds while the tab is on screen, stops when hidden and asks at once
- * on return. Every sixth time (and on return) it reads the latest page again, which brings edits, removals and "read".
+ * on return. Every sixth time (and on return) it reads the latest page again, which brings edits, removals and "read", and the older pages on screen with it.
  * `open` turns the server's rows into what the screen shows (a private chat opens the messages there) before they are
  * put in the list, so the list never jumps.
  */
@@ -42,7 +42,8 @@ export function useThread<R extends Row, T extends Row, P extends Page<R>>(url: 
         // Away for a long time: the latest page may not reach back to what is shown. Fill the gap first.
         const first = items[0]?.seq;
         if (last !== undefined && first !== undefined && first > last + 1) await forward(last);
-        if (ready.current) put(items, { offline: false }); else { ready.current = true; put(items, { phase: 'ready', older: latest.has_more, offline: false }); }
+        if (ready.current) { put(items, { offline: false }); await older(items[0]?.seq); }
+        else { ready.current = true; put(items, { phase: 'ready', older: latest.has_more, offline: false }); }
       } else { await forward(last); if (live.current) setThread(now => now.offline ? { ...now, offline: false } : now); }
       failures.current = 0;
     } catch (error) {
@@ -53,6 +54,14 @@ export function useThread<R extends Row, T extends Row, P extends Page<R>>(url: 
     } finally {
       busy.current = false;
       if (again.current && live.current) { again.current = false; void check(true); }
+    }
+    /** Older messages the person loaded can be edited or removed too: read those pages again, up to five. */
+    async function older(from: number | undefined) {
+      for (let before = from, turns = 0; before !== undefined && before > (rows.current[0]?.seq ?? before) && turns < 5; turns += 1) {
+        const again_ = await page({ before: String(before) });
+        put(await opener.current(again_));
+        before = again_.items[0]?.seq;
+      }
     }
     async function forward(from: number) {
       for (let after = from, turns = 0; turns < 40; turns += 1) {

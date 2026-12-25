@@ -36,8 +36,8 @@ export function Home({ home, place, wide, account, onOpen }: { readonly home: Ho
     <section aria-labelledby="msg-announcements"><div className="msg-section"><h2 id="msg-announcements">Announcements</h2>{!wide && <a className="msg-new" href={messagesHref(here, 'new')}>New announcement</a>}</div>
       {shown.length === 0 && <p className="msg-card msg-note">No announcements yet.</p>}
       <ul className="msg-posts">{shown.map(post => <li key={post.id}><a className="msg-card msg-post" {...link('post', post.id)}>
-        <Avatar name={post.author.name} /><span className="msg-post__text"><span className="msg-post__by"><span>{by(post, post.mine ? post.receipt : undefined, now)}</span>{post.unread && !post.mine && <strong className="msg-is-new">New</strong>}</span>
-          <strong>{post.urgent && <span className="msg-urgent">Urgent</span>}{post.title}</strong><span className="msg-post__body">{post.body}</span></span></a></li>)}</ul>
+        <Avatar name={post.author.name} /><span className="msg-post__text"><span className="msg-post__by"><span>{by(post, post.mine && !post.removed ? post.receipt : undefined, now)}</span>{post.unread && !post.mine && !post.removed && <strong className="msg-is-new">New</strong>}</span>
+          {post.removed ? <span className="msg-note">Message removed</span> : <><strong>{post.urgent && <span className="msg-urgent">Urgent</span>}{post.title}</strong><span className="msg-post__body">{post.body}</span></>}</span></a></li>)}</ul>
       {home.announcements.length >= 20 && more !== null && <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void loadOlder()}>{busy ? 'Loading…' : 'Older announcements'}</button>}</section>
     <section aria-labelledby="msg-team"><h2 id="msg-team">Team</h2>
       <a className="msg-card msg-row" {...link('team')}><Avatar name={home.location.name} square /><span className="msg-row__text"><strong>{home.location.name} team</strong><span>{teamLine(home.team.last)}</span></span><Count unread={home.team.unread} /></a></section>

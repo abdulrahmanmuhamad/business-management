@@ -7,6 +7,7 @@ import { ModalDialog } from '../modal-dialog';
 import { useConfirm } from '../confirm-dialog';
 import { API, ApiRequestError, isStatus, send, sendPhoto, sendProblem } from './messages-api';
 import { activeKey, firstName, sendBlock } from './model';
+import { Limits } from './key-setup';
 import { MessagePhoto } from './photos';
 import { contactFrom, noteFor, openMessage, openPhoto, type Contact, type Opened, type OpenedMessage } from './private-open';
 import { Composer, MessageList, RoomHead, type Draft, type RoomRow } from './room';
@@ -122,7 +123,7 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
         {why === 'key_wrong' && <p role="alert">The security key we got for {first} is not right, so nothing can be sent. Tell the owner.</p>}</div>)}
     {panel === 'options' && talk !== null && <ModalDialog panel title={name} onClose={() => setPanel(null)}><div className="msg-sheet">
       <button type="button" className="module-button module-button--secondary" disabled={activeKey(talk.contact.theirs) === null} onClick={() => setPanel('number')}>Check security number</button>
-      <button type="button" className="module-button module-button--secondary msg-danger" disabled={busy} onClick={() => void block(!talk.chat.blocked_by_me)}>{talk.chat.blocked_by_me ? 'Unblock' : 'Block'} {first}</button></div></ModalDialog>}
+      <button type="button" className="module-button module-button--secondary msg-danger" disabled={busy} onClick={() => void block(!talk.chat.blocked_by_me)}>{talk.chat.blocked_by_me ? 'Unblock' : 'Block'} {first}</button><Limits /></div></ModalDialog>}
     {panel === 'number' && talk !== null && <SecurityNumber mine={accountKey.keyId} theirs={activeKey(talk.contact.theirs)?.key_id ?? null} first={first} onClose={() => setPanel(null)} />}
     {picked !== null && <ModalDialog panel title="Your message" onClose={() => setPicked(null)}><div className="msg-sheet"><button type="button" className="module-button module-button--secondary msg-danger" onClick={() => void remove(picked)}>Delete</button></div></ModalDialog>}
   </section>;

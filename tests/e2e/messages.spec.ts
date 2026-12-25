@@ -112,7 +112,8 @@ test('Announcements: an employee posts, reading is recorded by itself, and only 
     await sara.page.getByLabel('Title').fill('Christmas Day hours'); await sara.page.getByLabel('Message', { exact: true }).fill('We open at 8 AM.'); await sara.page.getByRole('button', { name: 'Post', exact: true }).click();
     await expect(sara.page.locator('.msg-post').nth(1)).toContainText('Christmas Day hours'); await expect(sara.page.locator('.msg-post').nth(0)).toContainText('Pinned');
 
-    // Edit and delete one's own.
+    // Edit and delete one's own. The owner leaves first: an open page would record the edited one again by itself.
+    await owner.page.goto('about:blank');
     await adam.page.getByRole('button', { name: 'Edit' }).click(); await adam.page.getByRole('textbox', { name: 'Message' }).fill('Fixed at 5 PM.'); await adam.page.getByRole('button', { name: 'Save' }).click();
     await expect(adam.page.getByText('Fixed at 5 PM.')).toBeVisible(); await expect(adam.page.getByText(/· Edited/u)).toBeVisible();
     // The edited one is new again for everyone else, and counts only when it was on screen again.
@@ -123,7 +124,7 @@ test('Announcements: an employee posts, reading is recorded by itself, and only 
     // Sara has it open: the change arrives there by itself and is recorded again without a press.
     await expect(sara.page.getByRole('article').getByText('Fixed at 6 PM.')).toBeVisible({ timeout: 35_000 }); await expect.poll(async () => (JSON.parse((await get(adam.page, `/items/${id}/readers`)).text) as { read: { person: { name: string } }[] }).read.map(item => item.person.name), { timeout: 10_000 }).toEqual(['Sara Haddad']);
     await adam.page.getByRole('button', { name: 'Delete' }).click(); await adam.page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
-    await expect(adam.page.getByRole('link', { name: /Christmas Day hours/u })).toBeVisible(); await expect(adam.page.getByRole('link', { name: /Pump 4/u })).toHaveCount(0);
+    await expect(adam.page.getByRole('link', { name: /Christmas Day hours/u })).toBeVisible(); await expect(adam.page.getByRole('link', { name: /Pump 4/u })).toHaveCount(0); await expect(adam.page.locator('.msg-post').filter({ hasText: 'Message removed' })).toHaveCount(1);
   } finally { await close(at, adam.context, sara.context, owner.context); }
 });
 

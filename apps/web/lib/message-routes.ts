@@ -1,7 +1,7 @@
 import {
   databaseErrorCode, databaseErrorConstraint, isPasskeyStepUp, msgBlock, msgHome, msgKeyCreate, msgKeyState, msgPeople, msgPhoto, msgPhotoAdd,
   msgPinAccess, msgPinAccessSet, msgPost, msgPostCreate, msgPostEdit, msgPostPin, msgPosts, msgPrivateMessages, msgPrivateOpen, msgPrivateSend, msgRead,
-  msgReaders, msgRemove, msgTeam, msgTeamEdit, msgTeamSend, msgUnread, msgWrapSet, PASSKEY_STEP_UP_MESSAGE, type MsgEnvelope, type MsgWrap
+  msgReaders, msgRemove, msgTeam, msgTeamEdit, msgTeamSend, msgUnread, msgWrapSet, PASSKEY_STEP_UP_MESSAGE, type MsgEnvelope, type MsgWrapInput
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
 import { objectBody, requireSameOrigin, strictObjectBody, uuidString } from "./api-security";
@@ -114,11 +114,11 @@ function envelopeOf(input: Record<string, unknown> | null): MsgEnvelope | null {
   return { v: 1, sender_key_id: sender, recipient_key_id: recipient, salt, iv, ciphertext };
 }
 const WRAP_FIELDS = ["credential_id", "iv", "kind", "prf_salt", "salt", "wrapped"], MAX_WRAPPED = 512, MAX_CREDENTIAL = 1023;
-const listedWrap = (value: unknown): MsgWrap | null => {
+const listedWrap = (value: unknown): MsgWrapInput | null => {
   const item = objectBody(value);
   return item !== null && Object.keys(item).every((key) => WRAP_FIELDS.includes(key)) ? wrapOf(item) : null;
 };
-function wrapOf(input: Record<string, unknown> | null): MsgWrap | null {
+function wrapOf(input: Record<string, unknown> | null): MsgWrapInput | null {
   if (input === null) return null;
   const salt = encoded(input.salt, 32), iv = encoded(input.iv, 12), wrapped = encoded(input.wrapped, 64, MAX_WRAPPED);
   if (salt === null || iv === null || wrapped === null) return null;

@@ -118429,16 +118429,25 @@
               }
             ]
           },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeMsgPublicKey"
+            },
+            "description": "Every public key of the caller, the active one first."
+          },
           "wraps": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CodeMsgWrap"
-            }
+            },
+            "description": "Every copy still kept, the ones in use first, then the newest."
           }
         },
         "required": [
           "user_id",
           "key",
+          "keys",
           "wraps"
         ],
         "x-bm-from-code": "packages/database/src/messages.ts#MsgKeyState"
@@ -118766,7 +118775,8 @@
             "required": [
               "mine",
               "theirs"
-            ]
+            ],
+            "description": "The two active keys and any other key named by the messages on this page."
           }
         },
         "required": [
@@ -118937,6 +118947,15 @@
       "CodeMsgWrap": {
         "type": "object",
         "properties": {
+          "key_id": {
+            "type": "string"
+          },
+          "retired_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -118967,6 +118986,8 @@
           }
         },
         "required": [
+          "key_id",
+          "retired_at",
           "kind",
           "credential_id",
           "prf_salt",
@@ -119391,6 +119412,7 @@
               "import",
               "license_expiry",
               "message",
+              "message_key",
               "owner_confirmation",
               "pnc_issue",
               "pnc_receipt_check",
@@ -120781,6 +120803,7 @@
               "import",
               "license_expiry",
               "message",
+              "message_key",
               "owner_confirmation",
               "pnc_issue",
               "pnc_receipt_check",

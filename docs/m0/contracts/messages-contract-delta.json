@@ -31,7 +31,7 @@
   "new_schemas": {
     "CodeMsgEnvelope": "e73e71e160ce76c4dc9f77e92f468728705a34737126b8f8f280c43131c2ef9f",
     "CodeMsgHome": "eb6fbbc0599db7324792b10a7f364f45d671998255a763af1fb6ff4c92c80838",
-    "CodeMsgKeyState": "8cdfaaa75cdef010ef57691259a85870c1949b808b09bad250a2838bb3feee83",
+    "CodeMsgKeyState": "3793ccb7a5f9a24ba5795f53be9310417c2b28233da90145c1ab36da175ccf3c",
     "CodeMsgOk": "0b3f31d8814eb70faf3a4516d357328fcb044a51b62fcd4d52a6c284d03afdec",
     "CodeMsgPerson": "433fcc04c766c4df0b51921daaa501b8b9564aab726b719dba51bba44760ad9e",
     "CodeMsgPersonRow": "a7b6dafb90d3c84d1e49b5c35017e209850f97b369998f7df8627f6b4c626494",
@@ -40,22 +40,22 @@
     "CodeMsgPostPage": "bb75944ada2c405c9a98f6dfc25eca393a889a5597165f7fd7fac7eb01918bf4",
     "CodeMsgPrivateChat": "54bd7096ad3b8bf0131725a4b3c1d437c417e3e3c33d887033176277d9d34361",
     "CodeMsgPrivateMessage": "38bac38a13501388d0caff99cd1e534b78289b8f356fb7ed1b2e1807fab7c6da",
-    "CodeMsgPrivatePage": "ace585f19bd85227696f5da48a7a4537b28ac2fd53348ee411980cb1db7be844",
+    "CodeMsgPrivatePage": "fda65c057b9b37aff32204c5a6f798b5bd78bf2b2adfc097b3c5e6c01ec607f7",
     "CodeMsgPublicKey": "422733c0000898e0d327308f3f0ac7317ab61bd6b197e9e329415f8caa30b6cf",
     "CodeMsgReaders": "d3e985bb23f308993cc27fe73b522da66a3497a767c09db523151bec6dc8e0f0",
     "CodeMsgReceipt": "e3b0b3e84c4e4a110f7c0701aa6f54debc6d874e91bf3e60d044839019efc8f1",
     "CodeMsgTeamMessage": "0cfaf8f38eb4b097fc1e602b09b488f24f4bf4e4be775955d854684f4981024c",
     "CodeMsgTeamPage": "c9b75e118c9bc38b51ec36be925b24e64a1b5798f2b998f137c55fca91e59349",
-    "CodeMsgWrap": "298d6641995674246f4405fba9f7d6359fbac2bee5ac34db4f4fbb9df2584b81"
+    "CodeMsgWrap": "9fad7b755ab9489f5459bbda0b92e98db6ce5ac41d478a55d1ea14f9e922909b"
   },
   "changed_schemas": {
     "CodeNotificationDetail": {
       "before": "7a8177d978f51e94899fa0cf5beda648259686767b9b1f114875f3710f391bf3",
-      "after": "a9cc9bc3e3e7a3623e5ff91a3544d3956a099605690f32175e0755bd62db0896"
+      "after": "b66bc8f30645db925bda384c2e5c533dea5cd55168a20af9bc4eec983d1bd5ab"
     },
     "CodePersonalNotification": {
       "before": "f7c815b00ff61c328f3bc958e7525dafb5a1036d2cef073597e192d7294a0128",
-      "after": "f10a65a624d215007d4a895c026478346a63235c24255437caa84c68b764a242"
+      "after": "d49d16a7a3698d08e481abc348f4a17a8ecb475c243346fb00ccecbd503fa89e"
     }
   }
 }

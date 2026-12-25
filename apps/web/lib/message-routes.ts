@@ -37,6 +37,9 @@ const REFUSALS: Readonly<Record<string, readonly [number, string, string]>> = {
   msg_body: [422, "INVALID_FIELDS", "Enter a message of up to 4,000 characters."],
   msg_photo: [404, "NOT_FOUND", "The photo is not available. Add it again."],
   msg_photo_size: [422, "INVALID_FIELDS", "Photos can be up to 1 MB."],
+  msg_key_limit: [429, "RATE_LIMITED", "Private chat was set up again too many times. Try again later."],
+  msg_wrap_limit: [429, "RATE_LIMITED", "The recovery code or passkey was changed too many times. Try again later."],
+  msg_photo_limit: [429, "RATE_LIMITED", "You sent many photos in a short time. Try again later."],
   msg_photo_waiting: [422, "INVALID_FIELDS", "Too many photos are waiting to be sent. Try again later."],
   person_access: [404, "NOT_FOUND", "This person's access is not available here. Check their role and store."],
   person_access_fixed: [403, "FORBIDDEN", "This person's access can't be changed here."]
@@ -291,6 +294,11 @@ export async function messagePhotosPOST(request: Request) {
       return success(await msgPhotoAdd(policyPool(), { ...ctx, id, chatId, mediaType: "application/octet-stream", bytes: sent }), 201);
     }
     const clean = await cleanMessagePhoto(sent);
+    if (clean === "busy") {
+      const later = error("BUSY", 503, "Many photos are being sent right now. Try again in a moment.");
+      later.headers.set("retry-after", "3");
+      return later;
+    }
     if (clean === null || locationId === null) return error("INVALID_FIELDS", 422, "This photo can't be used. Pick a JPEG, PNG or WebP photo.");
     return success(await msgPhotoAdd(policyPool(), { ...ctx, id, locationId, mediaType: "image/jpeg", bytes: clean }), 201);
   } catch (e) { return refused(e); }

@@ -16,6 +16,7 @@ vi.mock("@bm/database", () => {
   return { ...db, databaseErrorCode, databaseErrorConstraint, PASSKEY_STEP_UP_MESSAGE: "Confirm with your passkey.",
     isPasskeyStepUp: (error: unknown) => databaseErrorCode(error) === "BM403" && databaseErrorConstraint(error) === "passkey_step_up" };
 });
+import { cleanMessagePhoto, PHOTOS_AT_ONCE, PHOTOS_WAITING } from "../../apps/web/lib/message-photo";
 import * as routes from "../../apps/web/lib/message-routes";
 
 const sharp = createRequire(new URL("../../apps/web/package.json", import.meta.url))("sharp") as typeof Sharp;
@@ -139,7 +140,7 @@ describe("refusals from the database", () => {
   it.each([
     [refusal("BM404", "msg_missing"), 404, "NOT_FOUND"], [refusal("BM403", "msg_cannot_send"), 403, "CANNOT_SEND"], [refusal("BM403", "msg_other"), 403, "FORBIDDEN"], [refusal("BM409", "msg_key_changed"), 409, "KEY_CHANGED"],
     [refusal("BM409", "msg_own_key_changed"), 409, "OWN_KEY_CHANGED"], [refusal("BM409", "msg_id_used"), 409, "ID_USED"], [refusal("BM409", "msg_changed"), 409, "STATE_CONFLICT"], [refusal("BM422", "msg_encoding"), 422, "INVALID_FIELDS"],
-    [refusal("BM403", "passkey_step_up"), 403, "PASSKEY_REQUIRED"], [refusal("XX000"), 503, "UNAVAILABLE"], [refusal("XX000", "msg_key_changed"), 503, "UNAVAILABLE"], [new Error("private detail"), 503, "UNAVAILABLE"]
+    [refusal("BM403", "passkey_step_up"), 403, "PASSKEY_REQUIRED"], [refusal("BM409", "msg_key_limit"), 429, "RATE_LIMITED"], [refusal("BM422", "msg_wrap_limit"), 429, "RATE_LIMITED"], [refusal("BM422", "msg_photo_limit"), 429, "RATE_LIMITED"], [refusal("XX000"), 503, "UNAVAILABLE"], [refusal("XX000", "msg_key_changed"), 503, "UNAVAILABLE"], [new Error("private detail"), 503, "UNAVAILABLE"]
   ])("%o answers %i %s without the database's words", async (thrown, status, code) => {
     const { envelope } = await privateMessage(); db.msgPrivateSend?.mockRejectedValue(thrown);
     const answer = await ask(routes.messagePrivateChatPOST, request(`/private/${store}`, { method: "POST", body: { id, envelope } }), { chatId: store });
@@ -162,6 +163,24 @@ describe("photos", () => {
     expect((await upload(`location=${store}`, await picture(), { "x-photo-type": "image/svg+xml" })).status).toBe(400);
     expect((await upload(`location=${store}&chat=${id}`, await picture())).status).toBe(400); expect((await upload("", await picture())).status).toBe(400);
     expect(db.msgPhotoAdd).not.toHaveBeenCalled();
+  });
+  it("refuses a small file that claims more than 8 million pixels", async () => {
+    const wide = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: "#fff" } }).png().toBuffer();
+    const [over, fits] = [await wide(4001, 2000), await wide(4000, 2000)]; expect(over.byteLength).toBeLessThan(1_100_000);
+    expect((await upload(`location=${store}`, over, { "x-photo-type": "image/png" })).status).toBe(422);
+    expect((await upload(`location=${store}`, fits, { "x-photo-type": "image/png" })).status).toBe(201);
+    // Only the header says so: it is refused before any of the picture is read.
+    const claims = Buffer.from(fits); claims.writeUInt32BE(60_000, 16); claims.writeUInt32BE(60_000, 20);
+    expect(await cleanMessagePhoto(claims)).toBeNull();
+  });
+  it("draws two at a time with a short line, and says busy when it is full", async () => {
+    const sent = await picture(), all = await Promise.all(Array.from({ length: PHOTOS_AT_ONCE + PHOTOS_WAITING + 3 }, () => cleanMessagePhoto(sent)));
+    expect(all.filter((result) => result === "busy")).toHaveLength(3); expect(all.filter((result) => result instanceof Buffer)).toHaveLength(PHOTOS_AT_ONCE + PHOTOS_WAITING);
+    const large = await sharp({ create: { width: 3000, height: 2000, channels: 3, background: "#336699" } }).jpeg().toBuffer();
+    const answers = await Promise.all(Array.from({ length: 14 }, () => routes.messagePhotosPOST(request(`/photos?location=${store}`, { method: "POST", raw: large, headers: { "content-type": "application/octet-stream", "x-photo-id": id, "x-photo-type": "image/jpeg" } }))));
+    const busy = answers.filter((answer) => answer.status === 503); expect(busy.length).toBeGreaterThan(0); expect(busy[0]?.headers.get("retry-after")).toBe("3");
+    expect(answers.length - busy.length).toBeGreaterThanOrEqual(PHOTOS_AT_ONCE + PHOTOS_WAITING);
+    expect(await cleanMessagePhoto(sent)).toBeInstanceOf(Buffer); // every place was given back
   });
   it("a private photo is stored exactly as sent, and never in the open", async () => {
     const plain = await picture(), { encrypted } = await encryptPhoto(plain, store, id);

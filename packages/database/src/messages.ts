@@ -44,15 +44,25 @@ export interface MsgPostPage { readonly items: readonly MsgPost[]; readonly next
 export interface MsgTeamPage { readonly items: readonly MsgTeamMessage[]; readonly has_more: boolean; readonly people_count: number }
 export interface MsgPrivatePage {
   readonly chat: MsgPrivateChat; readonly items: readonly MsgPrivateMessage[]; readonly has_more: boolean;
+  /** The two active keys and any other key named by the messages on this page. */
   readonly keys: { readonly mine: readonly MsgPublicKey[]; readonly theirs: readonly MsgPublicKey[] };
 }
 export interface MsgReaders { readonly read: readonly { readonly person: MsgPerson; readonly at: string }[]; readonly not_yet: readonly MsgPerson[] }
 export interface MsgPersonRow extends MsgPerson { readonly has_key: boolean; readonly chat_id: string | null }
-export interface MsgWrap {
+/** A wrapped copy of the private key as the browser sends it. */
+export interface MsgWrapInput {
   readonly kind: "recovery" | "passkey"; readonly credential_id: string | null; readonly prf_salt: string | null;
   readonly salt: string; readonly iv: string; readonly wrapped: string;
 }
-export interface MsgKeyState { readonly user_id: string; readonly key: MsgPublicKey | null; readonly wraps: readonly MsgWrap[] }
+/** As the server keeps it: which key it opens, and since when another took its place (null: in use). */
+export interface MsgWrap extends MsgWrapInput { readonly key_id: string; readonly retired_at: string | null }
+export interface MsgKeyState {
+  readonly user_id: string; readonly key: MsgPublicKey | null;
+  /** Every public key of the caller, the active one first. */
+  readonly keys: readonly MsgPublicKey[];
+  /** Every copy still kept, the ones in use first, then the newest. */
+  readonly wraps: readonly MsgWrap[];
+}
 export interface MsgPinAccess { readonly on: boolean; readonly editable: boolean }
 export interface MsgPhotoFile { readonly media_type: string; readonly bytes: Buffer; readonly encrypted: boolean }
 export interface MsgOk { readonly ok: true }
@@ -115,7 +125,7 @@ export const msgPrivateSend = (pool: DatabasePool, input: Session & { readonly i
 export const msgBlock = (pool: DatabasePool, input: Session & { readonly userId: string; readonly blocked: boolean }) =>
   call<MsgOk>(pool, "SELECT bm.msg_block($1,$2,$3) AS result", [input.sessionId, input.userId, input.blocked]);
 
-/** A photo waits here until a message names it. For a private chat the bytes are already encrypted and the type is not kept. */
+/** A photo waits here until a message names it. For a private chat the bytes are already encrypted and the type is not kept. At most 100 a day (BM422 msg_photo_limit). */
 export const msgPhotoAdd = (pool: DatabasePool, input: Session & { readonly id: string; readonly mediaType: string; readonly bytes: Uint8Array }
   & ({ readonly locationId: string; readonly chatId?: null } | { readonly chatId: string; readonly locationId?: null })) =>
   call<{ readonly id: string }>(pool, "SELECT bm.msg_photo_add($1,$2,$3,$4,$5,$6) AS result",
@@ -129,11 +139,12 @@ export const msgPhoto = (pool: DatabasePool, input: Session & { readonly id: str
 
 export const msgKeyState = (pool: DatabasePool, input: Session) =>
   call<MsgKeyState>(pool, "SELECT bm.msg_key_state($1) AS result", [input.sessionId]);
-/** replaces: the active key id this one takes the place of, or null for a first key. Anything else is BM409 msg_key_exists. */
-export const msgKeyCreate = (pool: DatabasePool, input: Session & { readonly keyId: string; readonly publicKey: string; readonly wraps: readonly MsgWrap[]; readonly replaces: string | null }) =>
+/** replaces: the active key id this one takes the place of, or null for a first key. Anything else is BM409 msg_key_exists. At most 5 a day (BM422 msg_key_limit). */
+export const msgKeyCreate = (pool: DatabasePool, input: Session & { readonly keyId: string; readonly publicKey: string; readonly wraps: readonly MsgWrapInput[]; readonly replaces: string | null }) =>
   call<MsgKeyState>(pool, "SELECT bm.msg_key_create($1,$2,$3,$4::jsonb,$5) AS result",
     [input.sessionId, input.keyId, input.publicKey, JSON.stringify(input.wraps), input.replaces]);
-export const msgWrapSet = (pool: DatabasePool, input: Session & { readonly keyId: string; readonly wrap: MsgWrap }) =>
+/** The copy it replaces is kept 30 days, or 365 without a recent passkey sign-in. At most 10 a day (BM422 msg_wrap_limit). */
+export const msgWrapSet = (pool: DatabasePool, input: Session & { readonly keyId: string; readonly wrap: MsgWrapInput }) =>
   call<MsgKeyState>(pool, "SELECT bm.msg_wrap_set($1,$2,$3::jsonb) AS result", [input.sessionId, input.keyId, JSON.stringify(input.wrap)]);
 
 type PinAccess = Session & { readonly membershipId: string; readonly locationId: string };
@@ -143,8 +154,8 @@ export const msgPinAccess = (pool: DatabasePool, input: PinAccess) =>
 export const msgPinAccessSet = (pool: DatabasePool, input: PinAccess & { readonly on: boolean }) =>
   call<MsgPinAccess>(pool, "SELECT bm.msg_pin_access_set($1,$2,$3,$4) AS result", [input.sessionId, input.membershipId, input.locationId, input.on]);
 
-export interface MessagePurge { readonly status: "idle" | "processed"; readonly messages: number; readonly announcements: number; readonly photos: number; readonly more: boolean }
-/** Worker: one batch of chat older than a year, announcements older than three years and photos never sent. `more`: run it again soon. */
+export interface MessagePurge { readonly status: "idle" | "processed"; readonly messages: number; readonly announcements: number; readonly photos: number; readonly key_copies: number; readonly more: boolean }
+/** Worker: one batch of chat older than a year, announcements older than three years, photos never sent and replaced key copies past their time. `more`: run it again soon. */
 export async function purgeExpiredMessages(pool: DatabasePool, batchLimit = 200): Promise<MessagePurge> {
   return withWorkerTransaction(pool, async (client) => {
     const row = (await client.query<{ result: MessagePurge }>("SELECT bm.msg_purge($1) AS result", [batchLimit])).rows[0]?.result;

@@ -1,0 +1,84 @@
+{
+  "$comment": "Frozen version 1 test vectors, made once with random throwaway keys that belong to nobody. If a change makes these fail, people could no longer open their old messages: never regenerate them, add a version 2 instead.",
+  "conversation_id": "20000000-0000-4000-8000-000000000001",
+  "amira": {
+    "user_id": "10000000-0000-4000-8000-000000000001",
+    "key_id": "5c7ca55580164ec008ceb44a68fccad41b6497a2b592821414934f1915241ea3",
+    "public_key": "BH5BF-8Oz67f9gCXEcv3YEl7RTgXj-JSDtRwCvgW8c0Rn7kfd2xr64hDJcUqqkuuFFF4dyzC-vOfxyE2v3SL58M",
+    "private_pkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg2f_IP7HIdihUJiSpyTTtjrWb_vR9m7pg9f_lKot9ENqhRANCAAR-QRfvDs-u3_YAlxHL92BJe0U4F4_iUg7UcAr4FvHNEZ-5H3dsa-uIQyXFKqpLrhRReHcswvrzn8chNr90i-fD",
+    "recovery_code": "GS87-69NX-ZXD9-CMHE-2EKX-J9YF-D19R",
+    "recovery_wrap": {
+      "kind": "recovery",
+      "credential_id": null,
+      "prf_salt": null,
+      "salt": "xg5tOGDLsUZGOXsdpN_ylK6DOVn7M7OLSiOV_cVvqJU",
+      "iv": "Lpz3oKbYVl2EhdGZ",
+      "wrapped": "6AUWmICdgzx5yz_vWpfMbcme058arbiXlCpFvxh0_DQZyGymhiEi81D9A2ydcTXMC_EqEbbOykEclP0rXCwQhuyqM8qJJcmxzEtMarNYScorlPuqiebrDCUu1m28JN_amX-GQ-JRo8V2QS6RA-dY_FqHXPkGLVVfmeQ6J5qhE5wg3aUHSvW8TDBQhtOOX_PybpTVlq37LEwkrQ"
+    },
+    "prf_output": "llUJEtQOGRaSUiBi2Vhl11d8423LM-kmiLGxHlzBZLs",
+    "passkey_wrap": {
+      "kind": "passkey",
+      "credential_id": "uWDyESR-pjD0SHehFc85uyW7zQM",
+      "prf_salt": "VoZbw1A3g4touQwwgo_6CuPXkp37s-Xkod8iwZhO7tQ",
+      "salt": "o2aspW6YScugRYvpPIGc27c8rr5TRLAdPxLSwXPnIco",
+      "iv": "3gsLUqvNDbh59yec",
+      "wrapped": "nsdPY7EueQW6WCDN1FxBm4NJMrNZX50q_WTxR1vgEm79OTsK4NMYgTCgJDiXAZ0QoJShNw33ZCRPEkAbl4sl-36QJAmJ-es0mxbGgu0MIsIV4P4EEuaAvFnD3CHdUqOq4gP5-dGvs2Dv9OwiVL6xafvK6Clv2red4Ya1WXAKu59NCQXC8EOw07ziribEz7yXPcwybb64COTEhA"
+    }
+  },
+  "ben": {
+    "user_id": "10000000-0000-4000-8000-000000000002",
+    "key_id": "e8d98597134fb4b6c123f4d62a6ad0818b3b3db0d76933e0b5c4efbe365ee22f",
+    "public_key": "BNbPv78WigEj9ByS059WdhT816CB3bVEm_IvIb2I-PKJXQ5PwAfrjt9flI58DEecXK1u06_rqPvfemdcsZbH8bg",
+    "private_pkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg6HNsXG3hJv2ken-GSN-qYC1I0anKMuHwViDjidVLU6yhRANCAATWz7-_FooBI_QcktOfVnYU_Neggd21RJvyLyG9iPjyiV0OT8AH647fX5SOfAxHnFytbtOv66j733pnXLGWx_G4"
+  },
+  "messages": [
+    {
+      "id": "30000000-0000-4000-8000-000000000001",
+      "sender_user_id": "10000000-0000-4000-8000-000000000001",
+      "envelope": {
+        "v": 1,
+        "sender_key_id": "5c7ca55580164ec008ceb44a68fccad41b6497a2b592821414934f1915241ea3",
+        "recipient_key_id": "e8d98597134fb4b6c123f4d62a6ad0818b3b3db0d76933e0b5c4efbe365ee22f",
+        "salt": "LDWUGETP2jpG4EdbSvj5wg",
+        "iv": "jnYh8CbPgp0Q6tE2",
+        "ciphertext": "qC9e4vk2hsokSXnbOquT5F6KMF2tlbVJEpBa0Dwk8R9DQ8tj5Othhi_DDx_hcDcALRCwwCC5UvvCxawMCU89QrJn_p3OBAruBNnmJhQ_B5n-py7dI1MEzmU8ipyu4T3EYfPQyqqhfj7hK06go3Km1u3twEgjqV1uZGys9S3z7IJH3JDJyJ2KPoATayf69NCVuPRJ5q86mmKRKZdCT2dxefkrx-L9bwdBluwGRsK_0-wpAOxhXlX-ii7AXsjLvJmN9vOl0fiTLKw1WmmcPjuyr-lONDi95xmHjKGYOPSlXrObSLJirpLIuz9aQuBTLokuwvnuiYyDPI7Kb-5t7gtvo6s31x6BBH8VrCENExPCzxY"
+      },
+      "content": {
+        "v": 1,
+        "text": "Can you cover Sunday? Café opens at 6 🌅",
+        "photo": null
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000002",
+      "sender_user_id": "10000000-0000-4000-8000-000000000002",
+      "envelope": {
+        "v": 1,
+        "sender_key_id": "e8d98597134fb4b6c123f4d62a6ad0818b3b3db0d76933e0b5c4efbe365ee22f",
+        "recipient_key_id": "5c7ca55580164ec008ceb44a68fccad41b6497a2b592821414934f1915241ea3",
+        "salt": "qr8Ez6JtuL13bmhrVMGxxg",
+        "iv": "bnTHS0igdWyDALFI",
+        "ciphertext": "SXkOQXk-2Mj877yqGZ2uD9tOqoWuy9GTTKp773MzKgfZqHiEJ2RjpbFDkFAAr1C7y7YVsWBmnc0kPs7kcxXKVWZ3z9ywocEW6t6Fh0RmRIxmjGSIHgr0bWn5Ugm3D_68Pd7vghmzm5nwG1Ch6Lamd46oMP3jjSXNJZAWVxPR7gGlJb_qlNzh4DKcrb6IkV6eMc2sbqvh7G5lmsX6TTiegt_RDtm1O6cVjUG2ui588sJj_TVXFD1zQO5Vw9TEdY8u0-AeSY6QYESTrVBhd9lPFbTsXZDUXB0sQWbzvNujGlC1grtS5KTLb_j8Lg12VgU8My2z7-RqhBCAWGWgyQp5_liJRYQnumPPoJXfN2PrN6TEx79ZQyH3lzetlKkV_-Z_bPDz2ooQz3FcX7WNJ0uaEgiF-sJqXI3li_lKWayH_ze-xzUInxTmWp310FpkF2Z0l3YEmSQiBn0a--AfZeBd_DNXOAHOYCNGNnmWPeZwEnqqsguajE1uHWuAk1-KQJQd2wYakoF7WL17FxRFH5-AcLSP2dAue5NuVWBLuIcgDJYJXHCDWP2P9kt26HE1Q-onx4RiAa_fkZWu5B4bUc3T_beO6vV57hX8bBasaSEfJP5yruDkfy3S7jjLDegR3I2NJmbRpu481L7AvYSdlRKw_FkQgH3PAyc9zG6CLWfLuuvQR4LFvxSbvwhn9jhhSrAK"
+      },
+      "content": {
+        "v": 1,
+        "text": "Yes",
+        "photo": {
+          "id": "40000000-0000-4000-8000-000000000001",
+          "key": "iSuJSv8-k4649P1DAojvT3TtgysNi1V3cYP5YwXNowo",
+          "iv": "anTXXNagmmKuQQQl",
+          "sha256": "2b96e270b23ca69a2ecfcc691ab253d07cba6ebc83d042207d157f44af49c7d3",
+          "type": "image/jpeg",
+          "w": 1200,
+          "h": 900
+        }
+      }
+    }
+  ],
+  "photo": {
+    "id": "40000000-0000-4000-8000-000000000001",
+    "encrypted": "zjQMLlqVQ4tbFeTVLFZ0F3juEigf9lJVblhntzwEXlOEtm7QWfLGLFYv9tZ3yxT3vkG4WeyuLZ6yQMkbBlc",
+    "jpeg": "_9j_4AABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJif_2Q"
+  },
+  "security_number": "79013 28942 81711 94496 42084 24743 48078 40263 49897 16611 53663 22945"
+}

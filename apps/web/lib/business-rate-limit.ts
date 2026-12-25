@@ -10,7 +10,29 @@ export const ENROLLMENT_OPERATION_WINDOW_MILLISECONDS = 60_000;
 
 const MAXIMUM_RATE_LIMIT_ENTRIES = 10_000;
 
+/**
+ * Messages (25 Dec 2026) has its own limits per minute. An open chat asks for news every 5 seconds (12 a minute) on every
+ * tab and device of the person, the menu badge asks too, and reading is recorded by itself while scrolling.
+ */
+export const MESSAGE_OPERATION_LIMITS = {
+  "messages.chat.read": 120,
+  "messages.unread.read": 60,
+  "messages.read": 120,
+  "messages.photo.read": 240,
+  "messages.send": 60,
+  "messages.write": 60,
+  "messages.reads.write": 120,
+  "messages.photo.write": 30,
+  "messages.keys.write": 10,
+  "messages.pin_access.write": 30
+} as const;
+type MessageOperation = keyof typeof MESSAGE_OPERATION_LIMITS;
+export type MessageReadOperation = Extract<MessageOperation, `${string}.read`>;
+export type MessageMutationOperation = Exclude<MessageOperation, MessageReadOperation>;
+const limitFor = (operation: string, standard: number): number => Object.hasOwn(MESSAGE_OPERATION_LIMITS, operation) ? MESSAGE_OPERATION_LIMITS[operation as MessageOperation] : standard;
+
 export type BusinessMutationOperation =
+  | MessageMutationOperation
   | "reports.request"
   | "notifications.write"
   | "owner_confirmations.write"
@@ -75,6 +97,7 @@ export type BusinessMutationOperation =
   | "ingestion.pnc.mutate";
 
 export type BusinessReadOperation =
+  | MessageReadOperation
   | "reports.read"
   | "notifications.read"
   | "owner_confirmations.read"
@@ -170,7 +193,7 @@ export function consumeBusinessMutationRateLimit(input: {
 }): BusinessRateLimitResult {
   return consumeFixedWindow({
     keyParts: [input.actorUserId, input.tenantId, input.operation],
-    limit: BUSINESS_MUTATION_LIMIT,
+    limit: limitFor(input.operation, BUSINESS_MUTATION_LIMIT),
     windowMilliseconds: BUSINESS_MUTATION_WINDOW_MILLISECONDS,
     ...(input.now === undefined ? {} : { now: input.now }),
     ...(input.store === undefined ? {} : { store: input.store })
@@ -196,7 +219,7 @@ export function consumeBusinessReadRateLimit(input: {
       input.locationId,
       input.operation
     ],
-    limit: BUSINESS_READ_LIMIT,
+    limit: limitFor(input.operation, BUSINESS_READ_LIMIT),
     windowMilliseconds: BUSINESS_READ_WINDOW_MILLISECONDS,
     ...(input.now === undefined ? {} : { now: input.now }),
     ...(input.store === undefined ? {} : { store: input.store })

@@ -45,7 +45,7 @@ export function Home({ home, place, wide, account, onOpen }: { readonly home: Ho
         : home.private.length === 0 ? <p className="msg-card msg-note">No private chats yet. Only you and the other person can read a private chat.</p>
           : <ul className="msg-card msg-list-card">{home.private.map(chat => <li key={chat.id}><a className="msg-row" {...link('private', chat.id)}><Avatar name={chat.other.name} />
             <span className="msg-row__text"><strong>{chat.other.name}</strong><PrivateLine chat={chat} me={home.me.user_id} account={account} /></span><Count unread={chat.unread} /></a></li>)}</ul>}
-      {account.status !== 'loading' && account.status !== 'setup' && <a className="msg-new" href={messagesHref(here, 'keys')}>{account.status === 'locked' ? 'Open my old messages' : 'Private chat settings'}</a>}</section></div>;
+      {account.status !== 'loading' && account.status !== 'setup' && <a className="msg-new" href={messagesHref(here, 'keys')}>{account.status === 'locked' ? 'Open my old messages' : account.status === 'older' ? 'Open private chat here' : 'Private chat settings'}</a>}</section></div>;
 }
 
 function People({ locationId, onPick }: { readonly locationId: string; readonly onPick: (chatId: string) => void }) {
@@ -69,7 +69,7 @@ let queue: Promise<unknown> = Promise.resolve();
 /** The last message of a private chat, opened on this phone by the same rules as the open chat. */
 function PrivateLine({ chat, me, account }: { readonly chat: MsgPrivateChat; readonly me: string; readonly account: AccountKey }) {
   const [line, setLine] = useState<{ readonly mark: string; readonly text: string } | null>(null);
-  const last = chat.last, key = account.status === 'ready' ? account.key : null, mark = last === null ? '' : `${last.id}:${last.removed}:${key?.keyId ?? ''}`;
+  const last = chat.last, key = account.status === 'ready' || account.status === 'older' ? account.key : null, mark = last === null ? '' : `${last.id}:${last.removed}:${key?.keyId ?? ''}`;
   const now = useRef({ chat, key });
   useEffect(() => { now.current = { chat, key }; });
   const wanted = last !== null && !last.removed && key !== null;

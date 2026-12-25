@@ -4,7 +4,8 @@ import { useSearchParams } from 'next/navigation';
 import { useAuthorizedRead } from '../use-authorized-read';
 import { useAccountKey, type AccountKey } from './account-key';
 import { Home, type HomeData } from './home';
-import { KeySettings, KeySetup, KeyUnlock } from './key-setup';
+import type { DeviceKey } from '../../lib/message-keys';
+import { KeySettings, KeySetup, KeyUnlock, StartedAgain } from './key-setup';
 import { API } from './messages-api';
 import { messagesHref, placeFrom, type Place } from './model';
 import { NewPost, PostView } from './posts';
@@ -42,8 +43,8 @@ export function MessagesApp({ locationId }: { readonly locationId: string }) {
   if (home === null) return <div className="msg"><h1>Messages</h1>{error === '' ? <p role="status" className="msg-note">Loading messages…</p>
     : <p role="alert" className="module-message module-message--error">{denied ? 'Messages are not available to you at this store.' : 'Messages could not be loaded. Check your connection.'} <button type="button" className="msg-link" onClick={() => void refresh()}>Try again</button></p>}</div>;
   const backHref = messagesHref(locationId), here = home.location.name;
-  const pane = place.view === 'private' ? <PrivatePane key={place.id} userId={home.me.user_id} account={account} wide={wide} backHref={backHref} reload={reload} refresh={refresh}>{key => <PrivateRoom key={`${place.id}:${key.keyId}`} chatId={place.id} me={home.me.user_id} accountKey={key} wide={wide} backHref={backHref} onChanged={changed} />}</PrivatePane>
-    : place.view === 'keys' ? <PrivatePane key="keys" userId={home.me.user_id} account={account} wide={wide} backHref={backHref} reload={reload} refresh={refresh}>{(_key, startAgain) => <KeySettings userId={home.me.user_id} onChanged={reload} onStartAgain={startAgain} />}</PrivatePane>
+  const pane = place.view === 'private' ? <PrivatePane key={place.id} userId={home.me.user_id} account={account} wide={wide} backHref={backHref} reload={reload} refresh={refresh}>{(key, older) => <PrivateRoom key={`${place.id}:${key.keyId}`} chatId={place.id} me={home.me.user_id} accountKey={key} older={older} wide={wide} backHref={backHref} onChanged={changed} />}</PrivatePane>
+    : place.view === 'keys' ? <PrivatePane key="keys" userId={home.me.user_id} account={account} wide={wide} backHref={backHref} reload={reload} refresh={refresh} settings>{(_key, _older, startAgain) => <KeySettings userId={home.me.user_id} onChanged={reload} onStartAgain={startAgain} />}</PrivatePane>
       : place.view === 'post' ? <PostView key={place.id} me={home.me.user_id} id={place.id} onChanged={changed} onGone={() => { go({ view: 'home', id: '' }); changed(); }} />
         : place.view === 'new' ? <NewPost me={home.me.user_id} locationId={locationId} locationName={here} canPin={home.can_pin} canUrgent={home.can_urgent} onCancel={() => go({ view: 'home', id: '' })} onPosted={() => { go({ view: 'home', id: '' }); changed(); }} />
           : place.view === 'team' || wide ? <TeamRoom me={home.me.user_id} locationId={locationId} locationName={here} people={home.people_count} unread={home.team.unread} wide={wide} backHref={backHref} onChanged={changed} /> : null;
@@ -57,16 +58,21 @@ export function MessagesApp({ locationId }: { readonly locationId: string }) {
 }
 
 /** Private chat needs this person's own key: first set it up, or open it on this phone. */
-function PrivatePane({ userId, account, wide, backHref, reload, refresh, children }: {
+function PrivatePane({ userId, account, wide, backHref, reload, refresh, settings = false, children }: {
+  readonly settings?: boolean;
   readonly userId: string; readonly account: AccountKey; readonly wide: boolean; readonly backHref: string; readonly reload: () => void; readonly refresh: () => Promise<unknown>;
-  readonly children: (key: Extract<AccountKey, { status: 'ready' }>['key'], startAgain: () => void) => React.ReactNode;
+  readonly children: (key: DeviceKey, older: React.ReactNode, startAgain: () => void) => React.ReactNode;
 }) {
   // Held until the last step is finished, so a refresh in between does not take the screen away.
-  const [flow, setFlow] = useState<'setup' | 'again' | null>(null);
+  const [flow, setFlow] = useState<'setup' | 'again' | 'unlock' | null>(null);
   const done = async () => { await refresh(); reload(); setFlow(null); };
-  if (account.status === 'ready' && flow === null) return children(account.key, () => setFlow('again'));
+  const startAgain = () => setFlow('again');
+  if (account.status === 'ready' && flow === null) return children(account.key, null, startAgain);
+  // Only an older key here: the older messages can still be read, and the way back in is next to them.
+  if (account.status === 'older' && flow === null && !settings) return children(account.key, <><StartedAgain /><p>You can read your older messages here. To write, open private chat with your newer code or your passkey.</p>
+    <div className="msg-actions"><button type="button" className="module-button" onClick={() => setFlow('unlock')}>Open private chat here</button><button type="button" className="module-button module-button--secondary" onClick={() => setFlow('unlock')}>I don&rsquo;t have the newer code</button></div></>, startAgain);
   const inside = account.status === 'loading' && flow === null ? <p role="status" className="msg-note">Opening private chat…</p>
-    : account.status === 'setup' || flow !== null ? <KeySetup key={flow === 'again' ? 'again' : 'first'} userId={userId} again={flow === 'again'} onCancel={flow === 'again' ? () => setFlow(null) : undefined} onSaved={() => setFlow(now => now ?? 'setup')} onDone={() => void done()} onConflict={() => void done()} />
-      : <KeyUnlock userId={userId} onDone={() => void done()} onStartAgain={() => setFlow('again')} />;
+    : account.status === 'setup' || flow === 'setup' || flow === 'again' ? <KeySetup key={flow === 'again' ? 'again' : 'first'} userId={userId} again={flow === 'again'} onCancel={flow === 'again' ? () => setFlow(null) : undefined} onSaved={() => setFlow(now => now ?? 'setup')} onDone={() => void done()} onConflict={() => void done()} />
+      : <KeyUnlock userId={userId} older={account.status === 'older'} onDone={() => void done()} onStartAgain={startAgain} />;
   return <div className="msg-page msg-keys">{!wide && <a className="msg-back" href={backHref}>Back to messages</a>}{!wide && <h1>Private chat</h1>}{inside}</div>;
 }

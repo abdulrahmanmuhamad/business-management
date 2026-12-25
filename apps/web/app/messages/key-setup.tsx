@@ -2,12 +2,20 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { addPasskeyUnlock, MessageKeysError, passkeyUnlockSupported, replaceRecoveryCode, serverKeyState, setUpPrivateChat, startAgain, unlockWithCode, unlockWithPasskey, forgetDevice, type PrivateChatSetup } from '../../lib/message-keys';
 import { MessageCryptoError, normalizeRecoveryCode, recoveryCodeGroups, recoveryGroupMatches } from '../../lib/message-crypto';
+import { confirmWithPasskey } from '../module-client-utils';
 import { ModalDialog } from '../modal-dialog';
 import { useConfirm } from '../confirm-dialog';
 import { twoGroups } from './model';
 
 /** Key problems already carry plain words; anything else gets one plain sentence. Never the code or a key. */
 const problemText = (error: unknown) => error instanceof MessageKeysError || error instanceof MessageCryptoError ? error.message : 'Something went wrong. Try again.';
+/** The server may ask for a fresh passkey sign-in before a key change: ask once, then do the same step again. */
+async function withPasskey<T>(work: () => Promise<T>): Promise<T> {
+  try { return await work(); } catch (error) {
+    if (!(error instanceof MessageKeysError) || error.code !== 'PASSKEY_REQUIRED' || !(await confirmWithPasskey()).ok) throw error;
+    return await work();
+  }
+}
 const randomNumber = () => (crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) / 2 ** 32;
 
 function Step({ number, of, title, children }: { readonly number: number; readonly of: number; readonly title: string; readonly children: ReactNode }) {
@@ -57,7 +65,7 @@ export function KeySetup({ userId, again = false, onSaved, onDone, onConflict, o
   async function run(work: () => Promise<void>) {
     if (busy) return;
     setBusy(true); setProblem('');
-    try { await work(); } catch (error) { setProblem(problemText(error)); if (error instanceof MessageKeysError && error.code === 'CONFLICT') onConflict(); } finally { setBusy(false); }
+    try { await withPasskey(work); } catch (error) { setProblem(problemText(error)); if (error instanceof MessageKeysError && error.code === 'CONFLICT') onConflict(); } finally { setBusy(false); }
   }
   if (step === 'what') return <Step key="what" number={1} of={of} title={again ? 'Start private chat again' : 'Set up private chat'}>
     <p>Only you and the other person can read a private chat. Managers can&rsquo;t. The owner can&rsquo;t. Support can&rsquo;t.</p>
@@ -83,16 +91,21 @@ export function KeySetup({ userId, again = false, onSaved, onDone, onConflict, o
       onSaved(); setNotKept(!kept.stored && shared === false);
       if (passkeys || (!kept.stored && shared === false)) setStep('passkey'); else { setCode(''); onDone(); }
     })} /></Step>;
-  return <Step key="passkey" number={5} of={5} title={passkeys ? 'Also open with your passkey?' : 'Private chat is ready'}>
+  return <Step key="passkey" number={5} of={5} title={passkeys ? 'Also open with your passkey' : 'Private chat is ready'}>
     {notKept && <p className="module-message module-message--warning">This browser would not keep your key. You will need your code each time you open private chat here.</p>}
-    {passkeys && <p>Then your fingerprint or face can open your old messages on a new phone, if your passkey is on that phone too. Keep the code anyway.</p>}
+    {passkeys && <p><strong>We recommend this.</strong> If you ever lose the code, your fingerprint or face can still open your old messages, on any phone that has your passkey. Keep the code anyway.</p>}
     <Problem text={problem} /><div className="msg-actions">
       {passkeys && <button type="button" className="module-button" disabled={busy} onClick={() => void run(async () => { await addPasskeyUnlock({ userId, code }); setCode(''); onDone(); })}>{busy ? 'Waiting for your passkey…' : 'Also open with my passkey'}</button>}
       <button type="button" className={`module-button${passkeys ? ' module-button--secondary' : ''}`} disabled={busy} onClick={() => { setCode(''); onDone(); }}>{passkeys ? 'Not now' : 'Continue'}</button></div></Step>;
 }
 
+/** Said wherever this phone holds only an older key. */
+export function StartedAgain() {
+  return <p className="module-message module-message--warning"><strong>Private chat was started again on another device.</strong> If that was not you, someone may be using your email account: check it now, and tell the owner.</p>;
+}
 /** A new phone: the passkey or the code brings every old message back. */
-export function KeyUnlock({ userId, onDone, onStartAgain }: { readonly userId: string; readonly onDone: () => void; readonly onStartAgain: () => void }) {
+export function KeyUnlock({ userId, older = false, onDone, onStartAgain }: {
+  /** This phone still holds an older key. */ readonly older?: boolean; readonly userId: string; readonly onDone: () => void; readonly onStartAgain: () => void }) {
   const [shared, setShared] = useState<boolean | null>(null), [code, setCode] = useState(''), [busy, setBusy] = useState<'code' | 'passkey' | null>(null), [problem, setProblem] = useState(''), [passkey, setPasskey] = useState(false);
   useEffect(() => {
     let live = true;
@@ -107,7 +120,7 @@ export function KeyUnlock({ userId, onDone, onStartAgain }: { readonly userId: s
     try { if (kind === 'code') await unlockWithCode(code, { userId, sharedPhone: shared }); else await unlockWithPasskey({ userId, sharedPhone: shared }); setCode(''); onDone(); }
     catch (error) { setProblem(problemText(error)); } finally { setBusy(null); }
   }
-  return <section className="msg-card msg-setup"><h2>Open my old messages</h2><p>Your private chats are locked on this phone. Your code{passkey ? ' or your passkey' : ''} opens all of them.</p>
+  return <section className="msg-card msg-setup"><h2>{older ? 'Open private chat here' : 'Open my old messages'}</h2>{older ? <><StartedAgain /><p>Use the newer code from that device{passkey ? ', or your passkey' : ''}. Older messages stay open on this phone.</p></> : <p>Your private chats are locked on this phone. Your code{passkey ? ' or your passkey' : ''} opens all of them.</p>}
     <PhoneChoice shared={shared} onChange={value => { setShared(value); setProblem(''); }} />
     {passkey && <button type="button" className="module-button" disabled={busy !== null} onClick={() => void open('passkey')}>{busy === 'passkey' ? 'Waiting for your passkey…' : 'Open with my passkey'}</button>}
     <form className="msg-form" onSubmit={event => { event.preventDefault(); void open('code'); }}>
@@ -131,14 +144,14 @@ function StartAgainButton({ onStart }: { readonly onStart: () => void }) {
 export function KeySettings({ userId, onChanged, onStartAgain }: { readonly userId: string; readonly onChanged: () => void; readonly onStartAgain: () => void }) {
   const [panel, setPanel] = useState<'code' | 'passkey' | null>(null), [wraps, setWraps] = useState<{ readonly supported: boolean; readonly passkey: boolean } | null>(null), [note, setNote] = useState(''), [turn, setTurn] = useState(0);
   const confirm = useConfirm();
-  useEffect(() => { let live = true; void Promise.all([passkeyUnlockSupported(), serverKeyState(userId)]).then(([supported, state]) => { if (live) setWraps({ supported, passkey: state.wraps.some(wrap => wrap.kind === 'passkey') }); }, () => undefined); return () => { live = false; }; }, [userId, turn]);
+  useEffect(() => { let live = true; void Promise.all([passkeyUnlockSupported(), serverKeyState(userId)]).then(([supported, state]) => { if (live) setWraps({ supported, passkey: state.wraps.some(wrap => wrap.kind === 'passkey' && wrap.key_id === state.key?.key_id && wrap.retired_at === null) }); }, () => undefined); return () => { live = false; }; }, [userId, turn]);
   async function forget() {
     if (!(await confirm({ title: 'Close private chat on this phone?', message: 'You will need your recovery code or passkey to open it here again. Your messages are not deleted.', confirmLabel: 'Close it here', cancelLabel: 'Keep it open' })).confirmed) return;
     await forgetDevice(userId); onChanged();
   }
   return <section className="msg-card msg-setup"><h2>Private chat settings</h2>
     <p>Private chat is open on this phone. Only you and the other person can read your private chats.</p>{note !== '' && <p role="status" className="module-message module-message--success">{note}</p>}
-    <div className="msg-setting"><div><strong>Recovery code</strong><small>Make a new one if you lost it or someone saw it. The old code stops working.</small></div><button type="button" className="module-button module-button--secondary" onClick={() => { setNote(''); setPanel('code'); }}>New recovery code</button></div>
+    <div className="msg-setting"><div><strong>Recovery code</strong><small>{wraps?.supported === true && wraps.passkey ? 'Make a new one if you lost it or someone saw it. You need your passkey or your current code.' : 'Make a new one if someone may have seen it. You need your current code: if you lost it and have no passkey here, nobody can make a new one.'}</small></div><button type="button" className="module-button module-button--secondary" onClick={() => { setNote(''); setPanel('code'); }}>New recovery code</button></div>
     {wraps?.supported === true && <div className="msg-setting"><div><strong>Passkey</strong><small>{wraps.passkey ? 'Your passkey can open your old messages.' : 'Let your passkey open your old messages too.'}</small></div>
       <button type="button" className="module-button module-button--secondary" onClick={() => { setNote(''); setPanel('passkey'); }}>{wraps.passkey ? 'Add another passkey' : 'Also open with my passkey'}</button></div>}
     <div className="msg-setting"><div><strong>This phone</strong><small>Close private chat here, for example before you give the phone away.</small></div><button type="button" className="module-button module-button--secondary" onClick={() => void forget()}>Close it on this phone</button></div>
@@ -153,7 +166,7 @@ function NewCode({ userId, passkey, onClose, onDone }: { readonly userId: string
     setBusy(true); setProblem('');
     try { change.current = replaceRecoveryCode({ userId, current }); setCode((await change.current.prepare()).code); setOld(''); } catch (error) { setProblem(problemText(error)); } finally { setBusy(false); }
   }
-  async function finish() { setBusy(true); setProblem(''); try { await change.current?.confirm(); onDone(); } catch (error) { setProblem(problemText(error)); } finally { setBusy(false); } }
+  async function finish() { setBusy(true); setProblem(''); try { await withPasskey(async () => { await change.current?.confirm(); }); onDone(); } catch (error) { setProblem(problemText(error)); } finally { setBusy(false); } }
   return <ModalDialog panel title="New recovery code" onClose={() => { if (!busy) onClose(); }}><div className="msg-sheet">
     {code === '' ? <><p>First show it is you, with {passkey ? 'your passkey or ' : ''}your current code.</p>
       {passkey && <button type="button" className="module-button" disabled={busy} onClick={() => void start({ passkey: true })}>Use my passkey</button>}
@@ -164,7 +177,7 @@ function NewCode({ userId, passkey, onClose, onDone }: { readonly userId: string
 }
 function AddPasskey({ userId, onClose, onDone }: { readonly userId: string; readonly onClose: () => void; readonly onDone: () => void }) {
   const [code, setCode] = useState(''), [busy, setBusy] = useState(false), [problem, setProblem] = useState('');
-  async function add() { setBusy(true); setProblem(''); try { await addPasskeyUnlock({ userId, code }); setCode(''); onDone(); } catch (error) { setProblem(problemText(error)); } finally { setBusy(false); } }
+  async function add() { setBusy(true); setProblem(''); try { await withPasskey(() => addPasskeyUnlock({ userId, code })); setCode(''); onDone(); } catch (error) { setProblem(problemText(error)); } finally { setBusy(false); } }
   return <ModalDialog panel title="Also open with my passkey" onClose={() => { if (!busy) onClose(); }}><form className="msg-sheet" onSubmit={event => { event.preventDefault(); void add(); }}>
     <p>Type your recovery code, then use your fingerprint or face.</p><label className="form-field">Recovery code<input value={code} onChange={event => setCode(event.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false} /></label>
     <Problem text={problem} /><button type="submit" className="module-button" disabled={busy || code.trim() === ''}>{busy ? 'Waiting for your passkey…' : 'Continue'}</button></form></ModalDialog>;

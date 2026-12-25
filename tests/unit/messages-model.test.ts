@@ -12,7 +12,7 @@ describe('Messages: addresses', () => {
     expect(at('')).toEqual({ view: 'home', id: '' });
     expect(at('view=team')).toEqual({ view: 'team', id: '' });
     expect(at(`view=private&id=${id}`)).toEqual({ view: 'private', id });
-    expect(at('view=private')).toEqual({ view: 'home', id: '' });
+    expect(at('view=private')).toEqual({ view: 'keys', id: '' });
     expect(at('view=private&id=../../x')).toEqual({ view: 'home', id: '' });
     expect(at('view=anything')).toEqual({ view: 'home', id: '' });
   });

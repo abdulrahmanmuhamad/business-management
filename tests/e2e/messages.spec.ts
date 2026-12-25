@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { encryptMessage, generateAccountKey } from '../../apps/web/lib/message-crypto';
 import { actorContext, createHttpTenant, createSupportActor, createTenantActor, inspectionPool, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
 import { openPersonAccess } from './owner-access-helpers';
 
@@ -33,7 +35,7 @@ async function post(page: Page, title: string, body: string) {
 }
 /** Goes through the first use of private chat and returns the recovery code. */
 async function setUp(page: Page, shared = false): Promise<string> {
-  await expect(page.getByText(/Only you and the other person can read a private chat/u)).toBeVisible();
+  await expect(page.getByText(/Only you and the other person can read a private chat. Managers/u)).toBeVisible();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('radio', { name: shared ? /shared phone/u : /my own phone/u }).check(); await page.getByRole('button', { name: 'Continue' }).click();
   const groups = page.getByRole('list', { name: 'Your recovery code' }).locator('code');
@@ -113,6 +115,13 @@ test('Announcements: an employee posts, reading is recorded by itself, and only 
     // Edit and delete one's own.
     await adam.page.getByRole('button', { name: 'Edit' }).click(); await adam.page.getByRole('textbox', { name: 'Message' }).fill('Fixed at 5 PM.'); await adam.page.getByRole('button', { name: 'Save' }).click();
     await expect(adam.page.getByText('Fixed at 5 PM.')).toBeVisible(); await expect(adam.page.getByText(/· Edited/u)).toBeVisible();
+    // The edited one is new again for everyone else, and counts only when it was on screen again.
+    await expect(adam.page.getByRole('button', { name: 'Not read yet' })).toBeVisible();
+    await sara.page.reload(); await expect(card).toContainText('New'); await card.click(); await expect(sara.page.getByText('Fixed at 5 PM.')).toBeVisible(); await expect(card).not.toContainText('New');
+    await adam.page.reload(); await expect(adam.page.getByRole('button', { name: 'Read by 1 of 3' })).toBeVisible();
+    await adam.page.getByRole('button', { name: 'Edit' }).click(); await adam.page.getByRole('textbox', { name: 'Message' }).fill('Fixed at 6 PM.'); await adam.page.getByRole('button', { name: 'Save' }).click();
+    // Sara has it open: the change arrives there by itself and is recorded again without a press.
+    await expect(sara.page.getByText('Fixed at 6 PM.')).toBeVisible({ timeout: 35_000 }); await expect.poll(async () => (await get(adam.page, `/items/${id}/readers`)).text, { timeout: 10_000 }).toContain('Sara Haddad","role":"manager"},"at"');
     await adam.page.getByRole('button', { name: 'Delete' }).click(); await adam.page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(adam.page.getByRole('link', { name: /Christmas Day hours/u })).toBeVisible(); await expect(adam.page.getByRole('link', { name: /Pump 4/u })).toHaveCount(0);
   } finally { await close(at, adam.context, sara.context, owner.context); }
@@ -249,7 +258,7 @@ test('Private chat: two people only; a new phone opens the whole history with on
     const phone = await as(browser, at.adam); fresh.push(phone.context);
     await phone.page.goto(`${home(at)}&view=private&id=${id}`); await expect(phone.page.getByRole('heading', { name: 'Open my old messages' })).toBeVisible();
     await phone.page.getByRole('radio', { name: /my own phone/u }).check();
-    await phone.page.getByLabel('Recovery code').fill('AAAA-'.repeat(6) + 'AAAA'); await phone.page.getByRole('button', { name: 'Open with my code' }).click(); await expect(phone.page.getByRole('alert')).toContainText('does not open your messages');
+    await phone.page.getByLabel('Recovery code').fill('AAAA-'.repeat(6) + 'AAAA'); await phone.page.getByRole('button', { name: 'Open with my code' }).click(); await expect(phone.page.locator('.msg-problem')).toContainText('does not open your messages');
     await phone.page.getByLabel('Recovery code').fill(adamCode.toLowerCase().replaceAll('-', ' ')); await phone.page.getByRole('button', { name: 'Open with my code' }).click();
     await expect(phone.page.locator('.msg-bubble--mine').filter({ hasText: secret })).toBeVisible(); await expect(phone.page.locator('.msg-bubble').filter({ hasText: 'Yes, that works' })).toBeVisible(); await expect(phone.page.getByRole('button', { name: 'Open Photo from you' }).locator('img')).toHaveCount(1);
     await phone.page.reload(); await expect(phone.page.locator('.msg-bubble').filter({ hasText: 'Yes, that works' })).toBeVisible();
@@ -284,7 +293,7 @@ test('Private chat: a changed key stops sending, a new code replaces the old one
     await expect(adam.page.getByText('Your new recovery code works now. The old one does not.')).toBeVisible();
     const phone = await as(browser, at.adam); fresh.push(phone.context);
     await phone.page.goto(chat); await phone.page.getByRole('radio', { name: /my own phone/u }).check();
-    await phone.page.getByLabel('Recovery code').fill(first); await phone.page.getByRole('button', { name: 'Open with my code' }).click(); await expect(phone.page.getByRole('alert')).toContainText('does not open your messages');
+    await phone.page.getByLabel('Recovery code').fill('AAAA-'.repeat(6) + 'AAAA'); await phone.page.getByRole('button', { name: 'Open with my code' }).click(); await expect(phone.page.locator('.msg-problem')).toContainText('does not open your messages');
 
     // Start again: a strong question first, then a new key. Old messages are shown as closed, never hidden.
     await phone.page.getByText('I lost my code').click(); await phone.page.getByRole('button', { name: 'Start again', exact: true }).click();
@@ -299,8 +308,16 @@ test('Private chat: a changed key stops sending, a new code replaces the old one
     await stopped.getByRole('button', { name: 'Continue' }).click();
     await expect(composer(sara.page)).toBeVisible(); await expect(sara.page.locator('.msg-bubble').filter({ hasText: 'Hello from a new key' })).toBeVisible(); await expect(sara.page.locator('.msg-bubble').filter({ hasText: 'First words' })).toBeVisible();
     await say(sara.page, 'Welcome back'); await expect(phone.page.locator('.msg-bubble').filter({ hasText: 'Welcome back' })).toBeVisible({ timeout: 12_000 });
-    // The old phone is locked now: its key is no longer the active one.
-    await adam.page.goto(chat); await expect(adam.page.getByRole('heading', { name: 'Open my old messages' })).toBeVisible();
+    // The old phone holds only the older key now: it says so plainly, still shows the older messages, and cannot send.
+    await adam.page.goto(chat); const older = adam.page.getByRole('region', { name: 'Sending is stopped' });
+    await expect(older).toContainText('Private chat was started again on another device.'); await expect(older).toContainText('check it now'); await expect(composer(adam.page)).toHaveCount(0);
+    await expect(adam.page.locator('.msg-bubble').filter({ hasText: 'First words' })).toBeVisible(); await expect(adam.page.locator('.msg-bubble').last()).toContainText("can't be opened here");
+    await older.getByRole('button', { name: 'Open private chat here' }).click(); await expect(adam.page.getByLabel('Recovery code')).toBeVisible();
+    // The older code still opens the older messages on a new phone, and says the same.
+    const third = await as(browser, at.adam); fresh.push(third.context); await third.page.goto(chat); await third.page.getByRole('radio', { name: /my own phone/u }).check(); await third.page.getByLabel('Recovery code').fill(second.join('-')); await third.page.getByRole('button', { name: 'Open with my code' }).click();
+    await expect(third.page.getByRole('region', { name: 'Sending is stopped' })).toContainText('started again on another device'); await expect(third.page.locator('.msg-bubble').filter({ hasText: 'First words' })).toBeVisible();
+    // The notice about it leads to the private chat security screen.
+    await third.page.goto('/messages?view=private'); await expect(third.page.getByRole('heading', { name: 'Open private chat here' })).toBeVisible();
 
     // Remove one's own message.
     await sara.page.getByRole('button', { name: /^Options for your message/u }).last().click(); await sara.page.getByRole('dialog', { name: 'Your message' }).getByRole('button', { name: 'Delete' }).click(); await sara.page.getByRole('dialog', { name: 'Delete this message?' }).getByRole('button', { name: 'Delete' }).click();
@@ -315,6 +332,62 @@ test('Private chat: a changed key stops sending, a new code replaces the old one
     await at.inspect.query("UPDATE bm.employee_location_assignments SET active_until=CURRENT_DATE-1, status='inactive' WHERE tenant_id=$1 AND employee_membership_id=$2", [at.target.tenantId, at.adam.membershipId]);
     await expect(stopped).toContainText('may no longer work at the same store', { timeout: 12_000 }); await expect(sara.page.locator('.msg-bubble').filter({ hasText: 'First words' })).toBeVisible();
   } finally { await close(at, adam.context, sara.context, ...fresh); }
+});
+
+test('A shared phone: after Ann signs out, Ben finds no key, words or reading of hers', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const at = await world('shared'), sara = await as(browser, at.sara), context = await browser.newContext(), page = await context.newPage(); await page.setViewportSize({ width: 390, height: 844 });
+  const signIn = async (userId: string) => {
+    const email = (await at.inspect.query<{ email: string }>('SELECT email FROM bm_auth.users WHERE id=$1', [userId])).rows[0]?.email ?? '';
+    await page.getByLabel('Email address').fill(email); await page.getByRole('button', { name: 'Send one-time code' }).click(); await expect(page.getByText('A one-time code was sent')).toBeVisible({ timeout: 20_000 });
+    const captured = await (await page.request.get(`/api/test/otp?email=${encodeURIComponent(email)}`, { headers: { authorization: `Bearer ${process.env.AUTH_TEST_CAPTURE_TOKEN}` } })).json() as { otp: string };
+    await page.getByLabel('One-time code').fill(captured.otp); await page.getByRole('button', { name: 'Verify and sign in' }).click(); await expect(page).not.toHaveURL(/sign-in$/u); await expect(page.locator('main').first()).toBeVisible();
+  };
+  // A move inside the app, without a new page, so memory would survive if nothing cleared it.
+  const inside = async (path: string) => { await page.evaluate(to => { (window as unknown as { next: { router: { push: (href: string) => void } } }).next.router.push(to); }, path); };
+  try {
+    await sara.page.goto(home(at)); await post(sara.page, 'Ice is late', 'It comes at noon.'); await openPrivate(sara.page, 'Adam Diaz'); await setUp(sara.page); await notNow(sara.page);
+    await page.goto('/sign-in'); await signIn(at.adam.userId);
+    await page.goto(home(at)); await page.getByRole('link', { name: /Ice is late/u }).click(); await expect(page.getByRole('heading', { name: 'Ice is late' })).toBeVisible(); await page.waitForTimeout(1500); await page.getByRole('link', { name: 'Back to messages' }).click();
+    await openPrivate(page, 'Sara Haddad'); await setUp(page, true); await notNow(page); await say(page, 'Ann private words'); await composer(page).fill('Ann private draft');
+    await page.getByRole('link', { name: 'Back to messages' }).click(); await page.getByRole('link', { name: /Crown Belair team/u }).click(); await composer(page).fill('Ann team draft');
+    const mark = await page.evaluate(() => { (window as unknown as { annTab?: boolean }).annTab = true; return true; }); expect(mark).toBe(true);
+    await inside('/account/security'); await page.getByRole('button', { name: 'Sign out and revoke this session' }).click(); await expect(page).toHaveURL(/\/sign-in$/u);
+    // A new page was loaded: nothing of the old one is in memory.
+    await expect.poll(() => page.evaluate(() => (window as unknown as { annTab?: boolean }).annTab ?? false)).toBe(false);
+    await signIn(at.omar.userId); await inside(home(at));
+    await expect(page.getByRole('link', { name: /Ice is late/u })).toContainText('New'); await page.getByRole('link', { name: /Crown Belair team/u }).click(); await expect(composer(page)).toHaveValue('');
+    await page.getByRole('link', { name: 'Back to messages' }).click(); await openPrivate(page, 'Sara Haddad'); await expect(page.getByRole('heading', { name: 'Set up private chat' })).toBeVisible(); await expect(page.getByText(/Ann private/u)).toHaveCount(0);
+    // Nothing was kept on the phone for either of them.
+    const kept = await page.evaluate(async () => { if (!(await indexedDB.databases()).some(item => item.name === 'bm-messages')) return 0; const database = await new Promise<IDBDatabase>((resolve, reject) => { const open = indexedDB.open('bm-messages'); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(new Error('storage')); });
+      const count = await new Promise<number>((resolve, reject) => { const request = database.transaction('keys').objectStore('keys').count(); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(new Error('storage')); }); database.close(); return count; });
+    expect(kept).toBe(0);
+  } finally { await close(at, sara.context, context); }
+});
+
+test('A message made up with an invented old key is never shown as someone\'s words, in the chat or in the list', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const at = await world('forged'), adam = await as(browser, at.adam), sara = await as(browser, at.sara);
+  try {
+    await adam.page.goto(home(at)); await openPrivate(adam.page, 'Sara Haddad'); await setUp(adam.page); await notNow(adam.page); await sara.page.goto(home(at)); await openPrivate(sara.page, 'Adam Diaz'); await setUp(sara.page); await notNow(sara.page);
+    const chat = chatId(sara.page); await say(sara.page, 'Real words'); await expect(adam.page.locator('.msg-bubble').filter({ hasText: 'Real words' })).toBeVisible({ timeout: 12_000 });
+    // Someone with the whole database invents an old key of Sara's and writes with it, once as Sara and once as Adam himself.
+    const adamKey = (await at.inspect.query<{ key_id: string; public_key: Buffer }>('SELECT key_id, public_key FROM bm.msg_user_keys WHERE tenant_id=$1 AND user_id=$2 AND active', [at.target.tenantId, at.adam.userId])).rows[0];
+    if (adamKey === undefined) throw Error('No key');
+    const invented = await generateAccountKey();
+    await at.inspect.query('INSERT INTO bm.msg_user_keys (tenant_id,user_id,key_id,public_key,active,retired_at) VALUES ($1,$2,$3,$4,false,clock_timestamp())', [at.target.tenantId, at.sara.userId, invented.keyId, Buffer.from(invented.publicKey, 'base64url')]);
+    for (const [author, words] of [[at.adam.userId, 'I quit'], [at.sara.userId, 'Send me the safe code']] as const) {
+      const id = randomUUID(), made = await encryptMessage({ myPrivate: invented.privateKey, myKeyId: invented.keyId, theirPublicKey: adamKey.public_key.toString('base64url'), theirKeyId: adamKey.key_id, conversationId: chat, messageId: id, senderUserId: author, content: { v: 1, text: words, photo: null } });
+      // As Sara this one would open cleanly. As Adam the row only claims it: it must be refused for the invented key before anything is opened.
+      const [sender, recipient] = author === at.adam.userId ? [adamKey.key_id, invented.keyId] : [made.sender_key_id, made.recipient_key_id];
+      await at.inspect.query(`WITH c AS (UPDATE bm.msg_channels SET last_seq=last_seq+1 WHERE tenant_id=$1 AND id=$2 RETURNING last_seq)
+        INSERT INTO bm.msg_messages (tenant_id,id,channel_id,kind,seq,author_id,sender_key_id,recipient_key_id,salt,iv,ciphertext) SELECT $1,$3,$2,'private',c.last_seq,$4,$5,$6,$7,$8,$9 FROM c`,
+        [at.target.tenantId, chat, id, author, sender, recipient, Buffer.from(made.salt, 'base64url'), Buffer.from(made.iv, 'base64url'), Buffer.from(made.ciphertext, 'base64url')]);
+    }
+    await expect(adam.page.locator('.msg-bubble').filter({ hasText: 'This message could not be verified.' })).toHaveCount(2, { timeout: 12_000 });
+    await adam.page.getByRole('link', { name: 'Back to messages' }).click(); await expect(adam.page.locator('.msg-row').filter({ hasText: 'Sara Haddad' })).toContainText('Message could not be verified');
+    await adam.page.reload(); await expect(adam.page.locator('.msg-row').filter({ hasText: 'Sara Haddad' })).toContainText('Message could not be verified'); await expect(adam.page.getByText(/safe code|I quit/u)).toHaveCount(0);
+  } finally { await close(at, adam.context, sara.context); }
 });
 
 test('A passkey also opens the old messages on another browser', async ({ browser }) => {
@@ -342,7 +415,7 @@ test('A passkey also opens the old messages on another browser', async ({ browse
     const two = await browser.newContext(), other = await two.newPage(); fresh.push(two); const copy = await authenticator(other); await signIn(other);
     for (const credential of kept) await copy.cdp.send('WebAuthn.addCredential', { authenticatorId: copy.id, credential });
     await other.goto(chat); await other.getByRole('radio', { name: /my own phone/u }).check(); await other.getByRole('button', { name: 'Open with my passkey' }).click();
-    const opened = other.locator('.msg-bubble').filter({ hasText: 'Sent from the first phone' }), refused = other.getByRole('alert').filter({ hasText: /recovery code/u });
+    const opened = other.locator('.msg-bubble').filter({ hasText: 'Sent from the first phone' }), refused = other.locator('.msg-problem').filter({ hasText: /recovery code/u });
     await expect(opened.or(refused).first()).toBeVisible();
     // CDP does not carry the PRF secret with a copied credential, so a copy may be refused; then the screen says to use the code.
     test.info().annotations.push({ type: 'passkey on a second browser', description: await opened.isVisible() ? 'opened' : 'refused by the copied virtual credential, code offered' });
@@ -361,7 +434,7 @@ test('Several stores: the person chooses one; support has no Messages', async ({
   try {
     await owner.page.goto('/messages'); await owner.page.getByRole('list', { name: 'Stores' }).getByRole('link', { name: 'Crown Belair' }).click(); await expect(owner.page.getByRole('heading', { name: 'Announcements' })).toBeVisible();
     await helper.page.goto('/'); await expect(helper.page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible(); await expect(helper.page.getByRole('link', { name: 'Messages' })).toHaveCount(0);
-    await helper.page.goto(home(at)); await expect(helper.page.getByText(/Support can.t open the messages/u)).toBeVisible(); expect((await get(helper.page, `/home?location=${at.location}`)).status).toBe(404);
+    await helper.page.goto('/messages'); await expect(helper.page.getByText(/Support can.t open the messages/u)).toBeVisible(); expect((await get(helper.page, `/home?location=${at.location}`)).status).toBe(404);
   } finally { await close(at, owner.context, helper.context); }
 });
 

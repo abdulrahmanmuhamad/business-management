@@ -30,8 +30,9 @@ function Bubble({ row, showWho }: { readonly row: RoomRow; readonly showWho: boo
 }
 
 /** The messages of one chat: keeps the place where the person is reading, and follows new ones only at the bottom. */
-export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, onRetry }: {
+export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, onRetry, names = true }: {
   readonly thread: Thread<T>; readonly rows: readonly RoomRow[]; readonly unread: number; readonly label: string; readonly empty: string; readonly onOlder: () => void; readonly onRetry: () => void;
+  /** Off in a private chat: there is only one other person. */ readonly names?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null), bottom = useRef(true), shown = useRef<{ first: string; last: string; height: number } | null>(null);
   const [away, setAway] = useState(false), [spoken, setSpoken] = useState('');
@@ -87,7 +88,7 @@ export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, on
         return <Fragment key={row.id}>
           {newDay && <li className="msg-day"><span>{day}</span></li>}
           {row.id === line && <li className="msg-day msg-day--new"><span>New messages</span></li>}
-          <Bubble row={row} showWho={!row.mine && (newDay || previous === undefined || previous.mine || previous.who !== row.who)} /></Fragment>;
+          <Bubble row={row} showWho={names && !row.mine && (newDay || previous === undefined || previous.mine || previous.who !== row.who)} /></Fragment>;
       })}</ol>
     </div>
     <div className="visually-hidden" role="log" aria-live="polite" aria-label="New messages">{spoken}</div>

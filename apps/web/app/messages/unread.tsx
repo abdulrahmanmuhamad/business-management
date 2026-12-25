@@ -31,6 +31,7 @@ function subscribe(listener: () => void) {
   }
   return () => { listeners.delete(listener); };
 }
+export function forgetUnread(): void { count = undefined; known = false; }
 export function messagesChanged() { window.dispatchEvent(new Event(CHANGED)); }
 
 export function useUnreadMessages(initial: string | undefined): string | undefined {

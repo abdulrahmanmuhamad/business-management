@@ -2,7 +2,8 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { authClient } from "../../../lib/auth-client";
+import { authClient, PASSKEY_EXTENSIONS } from "../../../lib/auth-client";
+import { forgetMessages } from "../../messages/forget";
 import { KeptNotice, useKeptState } from "../../form-session";
 
 interface PasskeySummary { readonly id: string; readonly name?: string | undefined; readonly createdAt: Date }
@@ -27,14 +28,17 @@ export function SecurityControls({initialName}:{readonly initialName:string}) {
   }, []);
   async function addPasskey() {
     setMessage("");
-    const result = await authClient.passkey.addPasskey({ name: "Business Management passkey" });
+    const result = await authClient.passkey.addPasskey({ name: "Business Management passkey", extensions: PASSKEY_EXTENSIONS });
     if (result.error !== null) setMessage(result.error.message ?? "Passkey registration failed.");
     else { setMessage("Passkey registered."); await refresh(); }
   }
   async function signOut() {
-    await authClient.signOut();
-    router.push("/sign-in");
-    router.refresh();
+    const result = await authClient.signOut();
+    if (result.error !== null) { setMessage("You are still signed in. Check your connection, then try again."); return; }
+    // Everything this tab holds for this person goes: Messages keys and words in memory, and typing that was never saved.
+    // Then a full page load, so nothing in memory reaches the next person on the same phone.
+    forgetMessages();
+    window.location.assign(new URL("/sign-in", window.location.href).href);
   }
   async function updateProfile(event:FormEvent<HTMLFormElement>){
     event.preventDefault();setMessage("");const normalized=name.trim();

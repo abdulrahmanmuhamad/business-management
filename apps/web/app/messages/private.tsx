@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { MsgEnvelope, MsgPrivateChat, MsgPrivateMessage, MsgPublicKey } from '@bm/database';
 import { encryptMessage, encryptPhoto, securityNumber, type PrivatePhoto } from '../../lib/message-crypto';
 import { acceptContactKeys, type DeviceKey } from '../../lib/message-keys';
@@ -16,7 +16,7 @@ type PrivatePage = Page<MsgPrivateMessage> & { readonly chat: MsgPrivateChat; re
 interface Talk { readonly chat: MsgPrivateChat; readonly contact: Contact }
 const same = (a: Talk | null, b: Talk) => a !== null && JSON.stringify(a) === JSON.stringify(b);
 
-export function PrivateRoom({ chatId, me, accountKey, wide, backHref, onChanged }: { readonly chatId: string; readonly me: string; readonly accountKey: DeviceKey; readonly wide: boolean; readonly backHref: string; readonly onChanged: () => void }) {
+export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onChanged }: { readonly chatId: string; readonly me: string; readonly accountKey: DeviceKey; /** Shown in place of the box when this phone holds only an older key: reading only. */ readonly older: ReactNode; readonly wide: boolean; readonly backHref: string; readonly onChanged: () => void }) {
   const [talk, setTalk] = useState<Talk | null>(null), [startUnread, setStartUnread] = useState<number | null>(null), [panel, setPanel] = useState<'options' | 'number' | null>(null), [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState('');
   const confirm = useConfirm();
@@ -105,8 +105,8 @@ export function PrivateRoom({ chatId, me, accountKey, wide, backHref, onChanged 
     <RoomHead title={name === '' ? 'Private chat' : name} sub={name === '' ? 'Only you two can read this chat.' : `Private. Only you and ${first} can read this chat.`} wide={wide} backHref={backHref}>
       {talk !== null && <button type="button" className="msg-options msg-options--head" aria-label="Chat options" onClick={() => setPanel('options')}><span aria-hidden="true">•••</span></button>}</RoomHead>
     {problem !== '' && <p role="alert" className="msg-problem msg-problem--bar">{problem}</p>}
-    <MessageList thread={thread} rows={rows} unread={startUnread ?? 0} label={`Messages with ${name}`} empty={why === null ? `No messages yet. Write to ${first}.` : 'No messages yet.'} onOlder={() => void loadOlder()} onRetry={() => void refresh(true)} />
-    {thread.phase === 'ready' && talk !== null && (why === null
+    <MessageList names={false} thread={thread} rows={rows} unread={startUnread ?? 0} label={`Messages with ${name}`} empty={why === null ? `No messages yet. Write to ${first}.` : 'No messages yet.'} onOlder={() => void loadOlder()} onRetry={() => void refresh(true)} />
+    {older !== null ? <div className="msg-closed" role="region" aria-label="Sending is stopped">{older}</div> : thread.phase === 'ready' && talk !== null && (why === null
       ? <Composer keepAs={`${me}:private:${chatId}`} label={`Message to ${name}`} ids={ids} onSend={post} onProblem={error => isStatus(error, 409) ? `Not sent. ${first}'s security key may have changed. Check below, then try again.` : null} />
       : <div className="msg-closed" role="region" aria-label="Sending is stopped">
         {why === 'blocked_by_me' && <><p>You blocked {first}.</p><button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void block(false)}>Unblock</button></>}

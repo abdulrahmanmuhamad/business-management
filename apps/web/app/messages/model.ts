@@ -9,6 +9,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 export function placeFrom(query: { get(name: string): string | null }): Place {
   const view = query.get('view') ?? '', id = query.get('id') ?? '';
   if (view === 'team' || view === 'new' || view === 'keys') return { view, id: '' };
+  // The "private chat security changed" notice names no chat: it opens the private chat security screen.
+  if (view === 'private' && id === '') return { view: 'keys', id: '' };
   if ((view === 'private' || view === 'post') && UUID.test(id)) return { view, id };
   return { view: 'home', id: '' };
 }

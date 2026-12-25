@@ -10,7 +10,7 @@ export type OpenedMessage = MsgPrivateMessage & { readonly opened: Opened };
 /** The other person of one chat: the keys the server names for them, and which of those this phone never accepted. */
 export interface Contact { readonly userId: string; readonly theirs: readonly MsgPublicKey[]; readonly state: ContactKeyState; readonly untrusted: readonly string[] }
 
-export const CANNOT = "This message can't be opened. It was locked with a key you no longer have, or it was changed.";
+export const CANNOT = "This message can't be opened here. It was locked with a key this phone does not have, or it was changed.";
 export const UNVERIFIED = 'This message could not be verified.';
 export const noteFor = (state: Opened['state']) => state === 'removed' ? 'Message removed' : state === 'cannot' ? CANNOT : state === 'unverified' ? UNVERIFIED : null;
 

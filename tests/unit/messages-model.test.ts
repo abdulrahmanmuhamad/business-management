@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  attemptFor, badge, dayName, firstUnread, initials, inView, mergeRows, messagesHref, nameAndRole, placeFrom, receiptText, sendBlock, teamLine, twoGroups, whenText
+  attemptFor, badge, dayName, draftSignature, firstUnread, initials, inView, mergeRows, messagesHref, nameAndRole, placeFrom, quoteOf, receiptText, replyBar, sendBlock, teamLine, twoGroups, whenText
 } from '../../apps/web/app/messages/model';
 import type { MsgPublicKey, MsgTeamMessage } from '@bm/database';
 
@@ -54,12 +54,39 @@ describe('Messages: the list', () => {
     expect(mergeRows(list, [row('z', 0)]).map(item => item.id)).toEqual(['z', 'a', 'b', 'c']);
     expect(mergeRows(list, [])).toBe(list);
   });
+  it('an answer that was on its way during an edit never brings the older words back', () => {
+    const at = (version: number, text: string) => ({ id: 'a', seq: 1, version, text });
+    expect(mergeRows([at(2, 'new')], [at(1, 'old')])).toEqual([at(2, 'new')]); expect(mergeRows([at(2, 'new')], [at(3, 'newer')])).toEqual([at(3, 'newer')]);
+    expect(mergeRows([at(2, 'sent')], [at(2, 'read')])).toEqual([at(2, 'read')]);
+  });
   it('starts the new messages at the oldest unread one from someone else', () => {
     const list = [{ id: 'a', mine: false }, { id: 'b', mine: false }, { id: 'c', mine: true }, { id: 'd', mine: false }];
     expect(firstUnread(list, 0)).toBeNull(); expect(firstUnread(list, 1)).toBe('d'); expect(firstUnread(list, 2)).toBe('b'); expect(firstUnread(list, 9)).toBe('a');
   });
   it('counts something as on screen at half its height, or half the window when it is taller', () => {
     expect(inView(0.5, 40, 800)).toBe(true); expect(inView(0.2, 40, 800)).toBe(false); expect(inView(0.2, 420, 800)).toBe(true); expect(inView(0, 0, 0)).toBe(false);
+  });
+});
+describe('Messages: replies', () => {
+  const lina = { who: 'Lina Morris', mine: false, text: 'Cooler 2 was at 45 degrees', photo: false, removed: false };
+  it('quotes the original as it is now, and says plainly when there is nothing left of it', () => {
+    expect(quoteOf(id, lina)).toEqual({ id, who: 'Lina Morris', line: 'Cooler 2 was at 45 degrees', there: true });
+    expect(quoteOf(id, { ...lina, mine: true })).toMatchObject({ who: 'You' });
+    expect(quoteOf(id, { ...lina, text: ' ', photo: true })).toMatchObject({ line: 'Photo' });
+    expect(quoteOf(id, { ...lina, removed: true })).toEqual({ id, who: null, line: 'Message removed', there: true });
+    expect(quoteOf(id, { ...lina, text: '', closed: true }).line).toBe("This message can't be opened here");
+    expect(quoteOf(id, 'gone')).toEqual({ id, who: null, line: 'Original message no longer available', there: false });
+    expect(quoteOf(id, 'earlier')).toMatchObject({ who: null, there: true });
+  });
+  it('says who is being answered', () => {
+    expect(replyBar(lina)).toEqual({ title: 'Replying to Lina Morris', line: 'Cooler 2 was at 45 degrees' });
+    expect(replyBar({ ...lina, mine: true, text: '', photo: true })).toEqual({ title: 'Replying to yourself', line: 'Photo' });
+    expect(replyBar({ ...lina, removed: true }).line).toBe('Message removed'); expect(replyBar(null).title).toBe('Replying to an earlier message');
+  });
+  it('what is answered is part of the draft: another original, or none, is another message', () => {
+    const photo = { name: 'a.jpg', size: 3, lastModified: 4 }, one = draftSignature('hi ', photo, id);
+    expect(draftSignature('hi', photo, id)).toBe(one);
+    for (const other of [draftSignature('hi', photo, null), draftSignature('hi', photo, 'b'), draftSignature('hi', null, id), draftSignature('ho', photo, id)]) expect(other).not.toBe(one);
   });
 });
 describe('Messages: sending', () => {
@@ -89,8 +116,14 @@ describe('Messages: what the screens never do', () => {
     for (const [name, text] of files) expect(text, name).not.toMatch(/localStorage|sessionStorage|form-drafts|persist|console\.|document\.title/u);
   });
   it('keeps private chat away from the shared draft, saved-command and submission helpers', () => {
-    for (const [name, text] of files.filter(([file]) => /^(private|key-setup|account-key)/u.test(file))) expect(text, name).not.toMatch(/form-session|apiSend|useKept|KeptForm|intent/u);
+    for (const [name, text] of files.filter(([file]) => /^(private|key-setup|account-key|options|reply-target)/u.test(file))) expect(text, name).not.toMatch(/form-session|apiSend|useKept|KeptForm|intent/u);
     expect(files.find(([name]) => name === 'room.tsx')?.[1]).toContain('ready: !privately');
+  });
+  it('never asks the server for the original of a private reply', () => {
+    // It is looked up among the pages on the screen; an address with its id would tell the server what is answered.
+    const text = files.find(([name]) => name === 'private.tsx')?.[1] ?? '', addresses = [...text.matchAll(/`\$\{API\}[^`]*`/gu)].map(match => match[0]);
+    expect(new Set(addresses)).toEqual(new Set(['`${API}/private/${chatId}`', '`${API}/blocks`', '`${API}/items/${item.id}`']));
+    expect(text).not.toMatch(/reply_to: (?!replyTo \})/u);
   });
   it('has no button to say something was read', () => {
     for (const [name, text] of files) expect(text, name).not.toMatch(/mark (as )?read|i read (it|this)/iu);

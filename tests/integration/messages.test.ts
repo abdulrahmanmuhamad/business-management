@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addTenantMembership, assignLocation, createDatabasePool, createScheduleVersion, databaseErrorCode, databaseErrorConstraint, listNotificationPage, personalNotification, provisionIdentity,
   publishScheduleVersion, purgeExpiredMessages,
-  msgBlock, msgHome, msgKeyCreate, msgKeyState, msgPeople, msgPhoto, msgPhotoAdd, msgPinAccess, msgPinAccessSet, msgPost, msgPostCreate, msgPostEdit, msgPostPin, msgPosts, msgPrivateMessages,
+  msgBlock, msgHome, msgKeyCreate, msgKeyState, msgPeople, msgPhoto, msgPhotoAdd, msgPinAccess, msgPinAccessSet, msgPost, msgPostCreate, msgPostEdit, msgPostPin, msgPosts, msgPrivateEdit, msgPrivateMessages,
   msgPrivateOpen, msgPrivateSend, msgRead, msgReaders, msgRemove, msgTeam, msgTeamEdit, msgTeamSend, msgUnread, msgWrapSet, type MsgEnvelope, type MsgWrap, type MsgWrapInput } from "@bm/database";
 import { createPosMigrationTenant } from "../support/pos-migration-fixture.js";
 
@@ -214,6 +214,57 @@ describe("team chat", () => {
   });
 });
 
+describe("replies in the team chat", () => {
+  const list = async (who: Person, id: string, locationId = a) => (await msgTeam(pool, { sessionId: who.sid, locationId })).items.find((item) => item.id === id);
+  it("quote the original as it is now: edited, removed, and no longer kept", async () => {
+    const original = await say(ann, `Cooler 2 ${"x".repeat(400)}`), reply = await say(ben, "I will look", { replyTo: original.id });
+    expect(original.reply_to).toBeNull();
+    expect(reply.reply_to).toEqual({ id: original.id, original: { author: { user_id: ann.userId, name: "Ann Employee", role: "employee" }, mine: false, body: `Cooler 2 ${"x".repeat(291)}`, photo: false, removed: false, version: 1 } });
+    expect((await list(ann, reply.id))?.reply_to?.original).toMatchObject({ mine: true });
+    // One can answer oneself, and answer an answer.
+    expect((await say(ben, "Done", { replyTo: reply.id })).reply_to?.original).toMatchObject({ mine: true, body: "I will look" });
+    await msgTeamEdit(pool, { sessionId: ann.sid, id: original.id, body: "Cooler 3", expectedVersion: 1 });
+    expect((await list(manager, reply.id))?.reply_to?.original).toMatchObject({ body: "Cooler 3", version: 2 });
+    // The reply itself can be edited and still answers the same message.
+    expect(await msgTeamEdit(pool, { sessionId: ben.sid, id: reply.id, body: "I looked", expectedVersion: 1 })).toMatchObject({ body: "I looked", reply_to: { id: original.id } });
+    await msgRemove(pool, { sessionId: ann.sid, id: original.id });
+    expect((await list(ben, reply.id))?.reply_to).toEqual({ id: original.id, original: expect.objectContaining({ removed: true, body: null, photo: false }) as object });
+    // A year later the original is cleared. The reply stays.
+    await inspect.query("UPDATE bm.msg_messages SET created_at = clock_timestamp() - interval '366 days' WHERE id=$1", [original.id]);
+    await purgeExpiredMessages(worker);
+    expect(await list(ben, original.id)).toBeUndefined(); expect(await list(ben, reply.id)).toMatchObject({ body: "I looked", reply_to: { id: original.id, original: null } });
+    // A removed reply says nothing any more, not even what it answered.
+    await msgRemove(pool, { sessionId: ben.sid, id: reply.id });
+    expect(await list(ann, reply.id)).toMatchObject({ removed: true, body: null, reply_to: null });
+    expect((await inspect.query("SELECT reply_to FROM bm.msg_messages WHERE id=$1", [reply.id])).rows[0]).toEqual({ reply_to: null });
+  });
+
+  it("only answer a message of the same team chat that is still there, with one answer for every reason", async () => {
+    const foreign = await createPosMigrationTenant(pool, `Reply ${randomUUID().slice(0, 6)}`);
+    const elsewhere = await say(ben, "other store", { locationId: b }), announcement = await post(ann), secret = await whisper(ben, ann), removed = await say(ann, "gone");
+    const abroad = await msgTeamSend(pool, { sessionId: foreign.owner.sessionId, id: randomUUID(), locationId: foreign.locations[0], body: "other business" });
+    await msgRemove(pool, { sessionId: ann.sid, id: removed.id });
+    // Ben may read all of these but the last two, and still can't bring them in here.
+    for (const replyTo of [elsewhere.id, announcement.id, secret.id, removed.id, abroad.id, randomUUID()]) expect(await refused(say(ben, "hm", { replyTo }))).toBe("BM409 msg_reply");
+    expect(await refused(say(ann, "hm", { replyTo: elsewhere.id, locationId: b }))).toBe("BM404 msg_access");
+    const self = randomUUID(); expect(await refused(say(ann, "hm", { id: self, replyTo: self }))).toBe("BM409 msg_reply");
+  });
+
+  it("sent again after a lost answer are the same message, also when the original is gone meanwhile", async () => {
+    const original = await say(ann, "first"), other = await say(ann, "second"), id = randomUUID(), sent = await say(ben, "yes", { id, replyTo: original.id });
+    await msgRemove(pool, { sessionId: ann.sid, id: original.id });
+    expect(await say(ben, "yes", { id, replyTo: original.id })).toMatchObject({ id, seq: sent.seq, reply_to: { id: original.id, original: { removed: true } } });
+    for (const replyTo of [other.id, null]) expect(await refused(say(ben, "yes", { id, replyTo }))).toBe("BM409 msg_id_used");
+    expect((await inspect.query("SELECT 1 FROM bm.msg_messages WHERE id=$1", [id])).rowCount).toBe(1);
+  });
+
+  it("the release before this one can still send: it leaves out the last value", async () => {
+    const id = randomUUID(), client = await pool.connect();
+    try { await client.query("BEGIN"); await client.query("SET LOCAL ROLE bm_app"); expect((await client.query<{ r: object }>("SELECT bm.msg_team_send($1,$2,$3,$4,$5) AS r", [ann.sid, id, a, "from before", null])).rows[0]?.r).toMatchObject({ id, body: "from before", reply_to: null }); await client.query("COMMIT"); }
+    finally { client.release(); }
+  });
+});
+
 describe("private chats", () => {
   it("only the two people can reach one, whatever anyone's role", async () => {
     const sent = await whisper(ann, ben), chatId = await chatOf(ben, ann);
@@ -287,6 +338,72 @@ describe("private chats", () => {
     for (const bad of [{ v: 2 as unknown as 1 }, { sender_key_id: "x" }]) expect(await refused(whisper(ann, to, { envelope: { ...good, ...bad } }))).toBe("BM422 msg_envelope");
     for (const bad of [{ iv: b64(13) }, { salt: `${good.salt}==` }, { ciphertext: b64(24_577) }, { ciphertext: "" }]) expect(await refused(whisper(ann, to, { envelope: { ...good, ...bad } }))).toBe("BM422 msg_encoding");
     expect(await refused(whisper(ann, to, { envelope: { ...good, ciphertext: b64(24_576) } }))).toBe("allowed");
+  });
+});
+
+describe("editing a private message", () => {
+  const change = async (from: Person, to: Person, id: string, expectedVersion: number, over: Partial<MsgEnvelope> = {}, chatId?: string) =>
+    msgPrivateEdit(pool, { sessionId: from.sid, id, chatId: chatId ?? await chatOf(ann, ben), envelope: { ...await envelope(from, to), ...over }, expectedVersion });
+  const seen = async (who: Person, id: string) => (await msgPrivateMessages(pool, { sessionId: who.sid, chatId: await chatOf(ann, ben) })).items.find((item) => item.id === id);
+  it("puts a new envelope in place of the old one, keeps the photo, and starts reading again", async () => {
+    const photoId = randomUUID(), chatId = await chatOf(ann, ben);
+    await msgPhotoAdd(pool, { sessionId: ann.sid, id: photoId, chatId, mediaType: "image/jpeg", bytes: randomBytes(40) });
+    const sent = await whisper(ann, ben, { photoId }); expect(sent).toMatchObject({ version: 1, edited_at: null, photo_id: photoId });
+    await msgRead(pool, { sessionId: ben.sid, ids: [sent.id], versions: [1] }); expect(await seen(ann, sent.id)).toMatchObject({ read: true });
+    const notices = (await inbox(ben)).length, next = await envelope(ann, ben), edited = await msgPrivateEdit(pool, { sessionId: ann.sid, id: sent.id, chatId, envelope: next, expectedVersion: 1 });
+    expect(edited).toMatchObject({ id: sent.id, seq: sent.seq, version: 2, envelope: next, photo_id: photoId, read: false, removed: false, edited_at: expect.any(String) as string });
+    expect(await seen(ben, sent.id)).toMatchObject({ version: 2, envelope: next, edited_at: edited.edited_at }); expect("read" in (await seen(ben, sent.id) ?? {})).toBe(false);
+    expect((await inbox(ben)).length).toBe(notices); // no new notice for an edit
+    // Nothing of the old envelope is kept.
+    const kept = JSON.stringify((await inspect.query("SELECT to_jsonb(m) FROM bm.msg_messages m WHERE id=$1", [sent.id])).rows);
+    for (const old of [sent.envelope?.ciphertext, sent.envelope?.salt, sent.envelope?.iv]) expect(kept).not.toContain(Buffer.from(old ?? "", "base64url").toString("hex"));
+    // Having read the first words is not having read the new ones: a page that still shows version 1 records nothing.
+    await msgRead(pool, { sessionId: ben.sid, ids: [sent.id], versions: [1] }); expect(await seen(ann, sent.id)).toMatchObject({ read: false });
+    await msgRead(pool, { sessionId: ben.sid, ids: [sent.id], versions: [2] }); expect(await seen(ann, sent.id)).toMatchObject({ read: true });
+    expect((await msgPhoto(pool, { sessionId: ben.sid, id: photoId })).encrypted).toBe(true);
+    await msgRemove(pool, { sessionId: ann.sid, id: sent.id }); expect(await seen(ben, sent.id)).toMatchObject({ removed: true, envelope: null, photo_id: null, version: 3 });
+    expect(await refused(change(ann, ben, sent.id, 3))).toBe("BM409 msg_changed");
+  });
+
+  it("is for its author only, whatever anyone's role, and only in its own chat", async () => {
+    const sent = await whisper(ann, ben), line = await say(ann), foreign = await createPosMigrationTenant(pool, `Edit ${randomUUID().slice(0, 6)}`), chatId = await chatOf(ann, ben);
+    expect(await refused(change(ben, ann, sent.id, 1))).toBe("BM404 msg_missing");
+    for (const by of [owner, manager, far]) expect(await refused(change(by, ben, sent.id, 1, {}, chatId))).toBe("BM404 msg_chat");
+    expect(await refused(msgPrivateEdit(pool, { sessionId: foreign.owner.sessionId, id: sent.id, chatId, envelope: await envelope(ann, ben), expectedVersion: 1 }))).toBe("BM404 msg_chat");
+    expect(await refused(change(ann, manager, sent.id, 1, {}, await chatOf(ann, manager)))).toBe("BM404 msg_missing");
+    expect(await refused(change(ann, ben, line.id, 1))).toBe("BM404 msg_missing"); expect(await refused(change(ann, ben, randomUUID(), 1))).toBe("BM404 msg_missing");
+    for (const by of [owner, manager]) expect(await refused(msgTeamEdit(pool, { sessionId: by.sid, id: line.id, body: "x", expectedVersion: 1 }))).toBe("BM404 msg_missing");
+    expect(await seen(ben, sent.id)).toMatchObject({ version: 1, envelope: sent.envelope });
+  });
+
+  it("the version seen decides, and the same edit sent again is one edit", async () => {
+    const sent = await whisper(ann, ben), chatId = await chatOf(ann, ben), one = await envelope(ann, ben), edit = { sessionId: ann.sid, id: sent.id, chatId, envelope: one, expectedVersion: 1 };
+    const first = await msgPrivateEdit(pool, edit); expect(await msgPrivateEdit(pool, edit)).toEqual(first);
+    for (const expectedVersion of [1, 3, 2_147_483_647]) expect(await refused(change(ann, ben, sent.id, expectedVersion))).toBe("BM409 msg_changed");
+    const race = await Promise.allSettled([change(ann, ben, sent.id, 2), change(ann, ben, sent.id, 2)]); expect(race.filter((item) => item.status === "fulfilled")).toHaveLength(1);
+    expect((await seen(ann, sent.id))?.version).toBe(3);
+  });
+
+  it("needs a whole new envelope for the keys in use now, and a chat that can be written in", async () => {
+    const sent = await whisper(ann, ben), old = sent.envelope; if (old === null) throw new Error("Expected an envelope.");
+    for (const bad of [{ v: 2 as unknown as 1 }, { sender_key_id: "x" }, { salt: old.salt }, { iv: old.iv }]) expect(await refused(change(ann, ben, sent.id, 1, bad))).toBe("BM422 msg_envelope");
+    for (const bad of [{ iv: b64(13) }, { ciphertext: b64(24_577) }, { ciphertext: "" }]) expect(await refused(change(ann, ben, sent.id, 1, bad))).toBe("BM422 msg_encoding");
+    expect(await refused(change(ann, ben, sent.id, 1, { recipient_key_id: newKey().keyId }))).toBe("BM409 msg_key_changed"); expect(await refused(change(ann, ben, sent.id, 1, { sender_key_id: newKey().keyId }))).toBe("BM409 msg_own_key_changed");
+    await msgBlock(pool, { sessionId: ben.sid, userId: ann.userId, blocked: true });
+    expect(await refused(change(ann, ben, sent.id, 1))).toBe("BM403 msg_cannot_send"); await msgBlock(pool, { sessionId: ben.sid, userId: ann.userId, blocked: false });
+    // They no longer share a store: read, remove, but not edit.
+    const mover = await person("employee", [a], "Edit Mover"), last = await whisper(ann, mover), chatId = await chatOf(ann, mover);
+    await inspect.query("UPDATE bm.employee_location_assignments SET active_until=current_date-1 WHERE employee_membership_id=$1", [mover.id]);
+    expect(await refused(change(ann, mover, last.id, 1, {}, chatId))).toBe("BM403 msg_cannot_send"); expect(await msgRemove(pool, { sessionId: ann.sid, id: last.id })).toEqual({ ok: true });
+    expect(await seen(ben, sent.id)).toMatchObject({ version: 1, envelope: old });
+  });
+
+  it("the database itself never holds what a private reply answers, or an edit that does not say so", async () => {
+    const sent = await whisper(ann, ben), line = await say(ann);
+    expect(await refused(inspect.query("UPDATE bm.msg_messages SET reply_to=$2 WHERE id=$1", [sent.id, line.id]))).toBe("23514 msg_messages_reply");
+    expect(await refused(inspect.query("UPDATE bm.msg_messages SET reply_to=id WHERE id=$1", [line.id]))).toBe("23514 msg_messages_reply");
+    expect(await refused(inspect.query("UPDATE bm.msg_messages SET version=2 WHERE id=$1", [sent.id]))).toBe("23514 msg_messages_private_edit");
+    expect((await inspect.query("SELECT 1 FROM pg_constraint WHERE contype='f' AND conrelid='bm.msg_messages'::regclass AND confrelid='bm.msg_messages'::regclass")).rowCount).toBe(0);
   });
 });
 

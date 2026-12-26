@@ -89,10 +89,10 @@ button.msg-row .msg-row__text > span { white-space: normal; }
 .msg-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .msg-setting { display: grid; gap: 10px; padding: 12px 0; } .msg-setting > .module-button { justify-self: start; }
 .msg-sheet { display: grid; gap: 12px; font-size: 15px; line-height: 1.5; }
-.msg-sheet p { margin: 0; } .msg-sheet .module-button { min-height: 48px; }
+.msg-sheet p { margin: 0; } .msg-sheet__hint { font-size: 13px; } .msg-sheet .module-button { min-height: 48px; }
 .msg-number { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 18px; text-align: center; }
 dialog.hp-drawer:has(.msg-sheet, .msg-readers) { margin: 0 0 0 auto; width: min(460px, 100vw); max-width: 100vw; height: 100dvh; max-height: none; box-sizing: border-box; border-radius: 0; padding: 22px; overflow: auto; }
-@media (max-width: 48rem) { dialog.hp-drawer:has(.msg-sheet, .msg-readers) { margin: auto 0 0; width: 100vw; height: auto; max-height: 92dvh; border-radius: 18px 18px 0 0; padding: 16px 18px max(22px, env(safe-area-inset-bottom)); } }
+@media (max-width: 48rem) { dialog.hp-drawer:has(.msg-sheet, .msg-readers) { margin: auto 0 0; width: 100vw; height: fit-content; max-height: 92dvh; border-radius: 18px 18px 0 0; padding: 16px 18px max(22px, env(safe-area-inset-bottom)); } }
 
 /* An open chat. */
 .msg-room { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--canvas); }
@@ -115,10 +115,27 @@ dialog.hp-drawer:has(.msg-sheet, .msg-readers) { margin: 0 0 0 auto; width: min(
 .msg-bubble .msg-bubble__box--note { border: 1px dashed var(--control-border); background: transparent; color: var(--muted-text); font-size: 14px; }
 .msg-bubble__meta { display: flex; align-items: center; gap: 8px; min-height: 26px; color: var(--muted-text); font-size: 13px; }
 .msg-bubble--mine .msg-bubble__meta { min-height: 44px; margin-bottom: -10px; }
-.msg-receipt, .msg-options { min-width: 44px; min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
-.msg-receipt:hover { text-decoration: underline; }
+.msg-bubble__meta.msg-bubble__meta--reply { min-height: 44px; margin-bottom: -10px; }
+.msg-receipt, .msg-options, .msg-reply { min-width: 44px; min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+.msg-reply { font-weight: 700; }
+.msg-receipt:hover, .msg-reply:hover { text-decoration: underline; }
 .msg-options { color: var(--muted-text); font-size: 12px; letter-spacing: 1px; border-radius: 10px; } .msg-options:hover { background: var(--surface-2); }
 .msg-options--head { flex: none; font-size: 14px; }
+/* What a reply answers: a darker (in dark mode lighter) part of one's own bubble, a soft one in others'. */
+.msg-quote { display: grid; align-content: center; gap: 1px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 7px 10px; border: 0; border-radius: 9px; background: var(--accent-soft); color: var(--text); font: inherit; font-size: 13px; line-height: 1.4; text-align: left; overflow-wrap: anywhere; }
+button.msg-quote { cursor: pointer; } @media (hover: hover) { button.msg-quote:hover { text-decoration: underline; } }
+.msg-quote strong { color: var(--accent); font-size: 13px; }
+.msg-bubble--mine .msg-quote { background: var(--accent-hover); color: var(--on-accent); } .msg-bubble--mine .msg-quote strong { color: inherit; }
+.msg-bubble--mine button.msg-quote:focus-visible { outline-color: var(--on-accent); }
+.msg-quote__line, .msg-sheet__line { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.msg-quote__note { font-style: italic; font-synthesis: style; }
+.msg-bubble:focus { outline: none; }
+.msg-bubble--found .msg-bubble__box, .msg-bubble:focus-visible .msg-bubble__box { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.msg-replying { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 4px 8px 12px; border-radius: 12px; background: var(--accent-soft); font-size: 13px; line-height: 1.4; }
+.msg-replying > div { display: grid; flex: 1; min-width: 0; } .msg-replying strong { color: var(--accent); overflow-wrap: anywhere; }
+.msg-replying span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-replying button { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--text); cursor: pointer; }
+.msg-search { padding: 8px 16px; background: var(--surface-2); font-size: 13px; }
 .msg-photo { display: block; width: 200px; max-width: 100%; height: 150px; padding: 0; overflow: hidden; border: 0; border-radius: 10px; background: var(--surface-2); color: var(--muted-text); cursor: zoom-in; }
 .msg-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .msg-photo-failed { font-size: 14px; } .msg-bubble--mine .msg-photo-failed .msg-link { color: inherit; text-decoration: underline; }

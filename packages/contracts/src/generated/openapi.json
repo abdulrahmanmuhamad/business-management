@@ -108053,6 +108053,321 @@
             }
           }
         }
+      },
+      "patch": {
+        "operationId": "patchMessagesPrivateChatId",
+        "summary": "PATCH /api/v1/messages/private/{chatId} {id, envelope, expected_version} : new encrypted words for your own message, in place of the old ones.",
+        "description": "PATCH /messages/private/{chatId}\n\nNeeds a signed-in session. The request must come from the app's own origin. Counts toward the business change rate limit.\n\nServed by `apps/web/app/api/v1/messages/private/[chatId]/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/messages/private/[chatId]/route.ts",
+        "x-bm-authority": [
+          "rate-limit",
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "chatId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "envelope": {
+                    "type": "object",
+                    "properties": {
+                      "v": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "sender_key_id": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "recipient_key_id": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "salt": {
+                        "type": "string",
+                        "minLength": 22,
+                        "maxLength": 22,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "iv": {
+                        "type": "string",
+                        "minLength": 16,
+                        "maxLength": 16,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "ciphertext": {
+                        "type": "string",
+                        "minLength": 363,
+                        "maxLength": 32768,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      }
+                    },
+                    "required": [
+                      "ciphertext",
+                      "iv",
+                      "recipient_key_id",
+                      "salt",
+                      "sender_key_id",
+                      "v"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Encrypted on the sender's device. The server has no key for it."
+                  },
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The version on the author's screen. The envelope is sealed as the next one."
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The caller's own message in this chat."
+                  }
+                },
+                "required": [
+                  "envelope",
+                  "expected_version",
+                  "id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeMsgPrivateMessage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/messages/private": {
@@ -109109,7 +109424,7 @@
       },
       "post": {
         "operationId": "postMessagesTeam",
-        "summary": "POST /api/v1/messages/team?location= {id, body, photo_id} : send to the team chat.",
+        "summary": "POST /api/v1/messages/team?location= {id, body, photo_id, reply_to} : send to the team chat, on its own or as a reply.",
         "description": "POST /messages/team\n\nNeeds a signed-in session. The request must come from the app's own origin. Counts toward the business change rate limit.\n\nServed by `apps/web/app/api/v1/messages/team/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
         "x-bm-contract-level": "code",
         "x-bm-source": "apps/web/app/api/v1/messages/team/route.ts",
@@ -109156,6 +109471,14 @@
                       "null"
                     ],
                     "format": "uuid"
+                  },
+                  "reply_to": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid",
+                    "description": "The team message this one answers. It must be in the same team chat and not removed."
                   }
                 },
                 "required": [
@@ -118475,6 +118798,41 @@
         ],
         "x-bm-from-code": "packages/database/src/messages.ts#MsgOk"
       },
+      "CodeMsgOriginal": {
+        "type": "object",
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/CodeMsgPerson"
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "photo": {
+            "type": "boolean"
+          },
+          "removed": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "author",
+          "mine",
+          "body",
+          "photo",
+          "removed",
+          "version"
+        ],
+        "x-bm-from-code": "packages/database/src/messages.ts#MsgOriginal"
+      },
       "CodeMsgPerson": {
         "type": "object",
         "properties": {
@@ -118731,8 +119089,18 @@
           "created_at": {
             "type": "string"
           },
+          "edited_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "removed": {
             "type": "boolean"
+          },
+          "version": {
+            "type": "number",
+            "description": "Goes up with each edit. From 2 on it is sealed into the envelope."
           },
           "read": {
             "type": "boolean",
@@ -118747,7 +119115,9 @@
           "envelope",
           "photo_id",
           "created_at",
-          "removed"
+          "edited_at",
+          "removed",
+          "version"
         ],
         "x-bm-from-code": "packages/database/src/messages.ts#MsgPrivateMessage"
       },
@@ -118898,6 +119268,32 @@
               "null"
             ]
           },
+          "reply_to": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "original": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CodeMsgOriginal"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "original"
+            ],
+            "description": "`original` is null when it is no longer kept."
+          },
           "created_at": {
             "type": "string"
           },
@@ -118924,6 +119320,7 @@
           "mine",
           "body",
           "photo_id",
+          "reply_to",
           "created_at",
           "edited_at",
           "removed",

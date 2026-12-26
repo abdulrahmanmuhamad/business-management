@@ -144,7 +144,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("418fae140af9b5c421e9f6e4ccefd2b93d4ba43af8326599021630fd828301dc");
+      .toBe("ddbdcf11ddea11df7dcc78a8297d00d4653f6ee754d9f5ae155903c7c521abea");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -371,6 +371,43 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(createHash('sha256').update(messagesParentBytes).digest('hex')).toBe('c2eb80f716d9331544e4c934d8180b3450918add30c5e62b346dc3505dec28d5');
     expect(messagesDelta.parent_file_sha256).toBe('c2eb80f716d9331544e4c934d8180b3450918add30c5e62b346dc3505dec28d5');
     const messagesParent=JSON.parse(messagesParentBytes.toString('utf8')) as CommercialDocument;
+    // Replies and private edits (25 Dec 2026, migration 286) layer on that: one new operation, what a team message answers,
+    // and the version of a private message. Nothing else changed.
+    const repliesDeltaBytes=readFileSync('docs/m0/contracts/message-replies-contract-delta.json');
+    expect(createHash('sha256').update(repliesDeltaBytes).digest('hex')).toBe('0ce44d5b1abd080ab020536bf3dec1691e83e7902f34dda81961708309f8a72c');
+    const repliesDelta=JSON.parse(repliesDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;changed_operations:Record<string,{before:string;after:string}>;new_schemas:Record<string,string>;changed_schemas:Record<string,{before:string;after:string}>};
+    const repliesParentBytes=execFileSync('git',['show',repliesDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(repliesParentBytes).digest('hex')).toBe('418fae140af9b5c421e9f6e4ccefd2b93d4ba43af8326599021630fd828301dc');
+    expect(repliesDelta.parent_file_sha256).toBe('418fae140af9b5c421e9f6e4ccefd2b93d4ba43af8326599021630fd828301dc');
+    const repliesParent=JSON.parse(repliesParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreRepliesBaseline(current:CommercialDocument):void{
+      expect(Object.keys(repliesDelta.new_operations)).toEqual(["patch /messages/private/{chatId}"]);
+      const chat=current.paths['/messages/private/{chatId}'],team=current.paths['/messages/team'],before=repliesParent.paths['/messages/team']?.post;
+      if(chat===undefined||team===undefined||before===undefined)throw new Error('Missing messages operation');
+      expect(repliesParent.paths['/messages/private/{chatId}']?.patch).toBeUndefined();
+      expect(operationHash(chat.patch)).toBe(repliesDelta.new_operations["patch /messages/private/{chatId}"]);Reflect.deleteProperty(chat,'patch');
+      expect(Object.keys(repliesDelta.changed_operations)).toEqual(["post /messages/team"]);
+      expect(operationHash(before)).toBe(repliesDelta.changed_operations["post /messages/team"]?.before);expect(operationHash(team.post)).toBe(repliesDelta.changed_operations["post /messages/team"]?.after);
+      type Body={requestBody:{content:{'application/json':{schema:{properties:Record<string,unknown>;required:string[]}}}}};
+      const fields=(operation:unknown)=>(operation as Body).requestBody.content['application/json'].schema;
+      expect(Object.keys(fields(team.post).properties).filter(key=>!(key in fields(before).properties))).toEqual(['reply_to']);expect(fields(team.post).required).toEqual(fields(before).required);
+      team.post=structuredClone(before);
+      expect(Object.keys(repliesDelta.new_schemas)).toEqual(["CodeMsgOriginal"]);
+      for(const[name,hash]of Object.entries(repliesDelta.new_schemas)){
+        expect(repliesParent.components.schemas[name],name).toBeUndefined();
+        expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      const added:Record<string,string[]>={CodeMsgPrivateMessage:['edited_at','version'],CodeMsgTeamMessage:['reply_to']};
+      expect(Object.keys(repliesDelta.changed_schemas).sort()).toEqual(Object.keys(added));
+      for(const[name,patch]of Object.entries(repliesDelta.changed_schemas)){
+        expect(operationHash(repliesParent.components.schemas[name]),name).toBe(patch.before);expect(operationHash(current.components.schemas[name]),name).toBe(patch.after);
+        type Props={properties:Record<string,unknown>};
+        const old=repliesParent.components.schemas[name] as Props,after=current.components.schemas[name] as Props;
+        expect(Object.keys(after.properties).filter(key=>!(key in old.properties)).sort(),name).toEqual(added[name]);
+        current.components.schemas[name]=structuredClone(repliesParent.components.schemas[name]);
+      }
+      expect(current).toEqual(repliesParent);
+    }
     function restoreMessagesBaseline(current:CommercialDocument):void{
       expect(Object.keys(messagesDelta.new_operations)).toHaveLength(24);
       for(const[key,hash]of Object.entries(messagesDelta.new_operations)){
@@ -705,6 +742,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restoreRepliesBaseline(current);
       restoreMessagesBaseline(current);
       restorePartnerStoresBaseline(current);
       restoreClockApprovalBaseline(current);

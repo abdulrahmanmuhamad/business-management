@@ -1,6 +1,6 @@
 import {
   databaseErrorCode, databaseErrorConstraint, isPasskeyStepUp, msgBlock, msgHome, msgKeyCreate, msgKeyState, msgPeople, msgPhoto, msgPhotoAdd,
-  msgPinAccess, msgPinAccessSet, msgPost, msgPostCreate, msgPostEdit, msgPostPin, msgPosts, msgPrivateMessages, msgPrivateOpen, msgPrivateSend, msgRead,
+  msgPinAccess, msgPinAccessSet, msgPost, msgPostCreate, msgPostEdit, msgPostPin, msgPosts, msgPrivateEdit, msgPrivateMessages, msgPrivateOpen, msgPrivateSend, msgRead,
   msgReaders, msgRemove, msgTeam, msgTeamEdit, msgTeamSend, msgUnread, msgWrapSet, PASSKEY_STEP_UP_MESSAGE, type MsgEnvelope, type MsgWrapInput
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
@@ -30,6 +30,7 @@ const REFUSALS: Readonly<Record<string, readonly [number, string, string]>> = {
   msg_key_exists: [409, "STATE_CONFLICT", "Private chat is already set up on another device. Reload to continue."],
   msg_id_used: [409, "ID_USED", "This was already sent. Reload to see it."],
   msg_changed: [409, "STATE_CONFLICT", "This message was changed or removed. Reload and try again."],
+  msg_reply: [409, "REPLY_GONE", "The message you are replying to was removed. Cancel the reply to send your words without it."],
   msg_cannot_send: [403, "CANNOT_SEND", "You can't send messages in this chat now."],
   msg_pin: [403, "FORBIDDEN", "You don't have access to pin announcements here."],
   msg_urgent: [403, "FORBIDDEN", "Only managers, partners and the owner can mark an announcement urgent."],
@@ -186,13 +187,13 @@ export async function messageTeamGET(request: Request) {
   if (locationId === null || range === null) return invalid();
   try { return success(await msgTeam(policyPool(), { ...ctx, locationId, ...range })); } catch (e) { return refused(e); }
 }
-/** POST /api/v1/messages/team?location= {id, body, photo_id} : send to the team chat. */
+/** POST /api/v1/messages/team?location= {id, body, photo_id, reply_to} : send to the team chat, on its own or as a reply. */
 export async function messageTeamPOST(request: Request) {
   const ctx = await session(request, { write: "messages.send" }); if (ctx instanceof Response) return ctx;
-  const input = strictObjectBody(await body(request), ["id", "location_id", "body", "photo_id"]); if (input === null) return invalid();
-  const id = newId(input.id), locationId = storeId(input.location_id, new URL(request.url).searchParams.get("location")), photoId = optionalId(input.photo_id);
-  if (id === null || locationId === null || photoId === undefined || !text(input.body, 4000)) return invalid();
-  try { return success(await msgTeamSend(policyPool(), { ...ctx, id, locationId, body: input.body, ...(photoId === null ? {} : { photoId }) }), 201); } catch (e) { return refused(e); }
+  const input = strictObjectBody(await body(request), ["id", "location_id", "body", "photo_id", "reply_to"]); if (input === null) return invalid();
+  const id = newId(input.id), locationId = storeId(input.location_id, new URL(request.url).searchParams.get("location")), photoId = optionalId(input.photo_id), replyTo = optionalId(input.reply_to);
+  if (id === null || locationId === null || photoId === undefined || replyTo === undefined || replyTo === id || !text(input.body, 4000)) return invalid();
+  try { return success(await msgTeamSend(policyPool(), { ...ctx, id, locationId, body: input.body, ...(photoId === null ? {} : { photoId }), ...(replyTo === null ? {} : { replyTo }) }), 201); } catch (e) { return refused(e); }
 }
 /** PATCH /api/v1/messages/team/{id} {body, expected_version} : edit your own team message. */
 export async function messageTeamItemPATCH(request: Request, { params }: IdParams) {
@@ -253,6 +254,14 @@ export async function messagePrivateChatPOST(request: Request, { params }: ChatP
   const id = newId(input.id), sent = strictObjectBody(input.envelope, ["v", "sender_key_id", "recipient_key_id", "salt", "iv", "ciphertext"]), envelope = envelopeOf(sent), photoId = optionalId(input.photo_id);
   if (id === null || envelope === null || photoId === undefined) return invalid();
   try { return success(await msgPrivateSend(policyPool(), { ...ctx, id, chatId, envelope, ...(photoId === null ? {} : { photoId }) }), 201); } catch (e) { return refused(e); }
+}
+/** PATCH /api/v1/messages/private/{chatId} {id, envelope, expected_version} : new encrypted words for your own message, in place of the old ones. */
+export async function messagePrivateChatPATCH(request: Request, { params }: ChatParams) {
+  const ctx = await session(request, { write: "messages.write" }); if (ctx instanceof Response) return ctx;
+  const chatId = uuidString((await params).chatId), input = strictObjectBody(await body(request), ["id", "envelope", "expected_version"]); if (chatId === null || input === null) return invalid();
+  const id = uuidString(input.id), sent = strictObjectBody(input.envelope, ["v", "sender_key_id", "recipient_key_id", "salt", "iv", "ciphertext"]), envelope = envelopeOf(sent);
+  if (id === null || envelope === null || !version(input.expected_version)) return invalid();
+  try { return success(await msgPrivateEdit(policyPool(), { ...ctx, id, chatId, envelope, expectedVersion: input.expected_version })); } catch (e) { return refused(e); }
 }
 /** PUT /api/v1/messages/blocks {user_id, blocked} : stop or allow private messages from this person. */
 export async function messageBlocksPUT(request: Request) {

@@ -15,7 +15,8 @@ export interface MsgEnvelope { v: 1; sender_key_id: string; recipient_key_id: st
 export interface PrivatePhoto { id: string; key: string; iv: string; sha256: string; type: "image/jpeg"; w: number; h: number }
 /** What a photo message carries about its photo, before the sender adds the picture's width and height. */
 export type PhotoSecret = Omit<PrivatePhoto, "w" | "h">;
-export interface PrivateContent { v: 1; text: string; photo: PrivatePhoto | null }
+/** `reply_to`: the id of the message of the same chat this one answers; left out when it answers none. Only the two people learn it. */
+export interface PrivateContent { v: 1; text: string; photo: PrivatePhoto | null; reply_to?: string }
 export interface KeyOwner { userId: string; keyId: string }
 export interface AccountKey { keyId: string; publicKey: string; /** Extractable: setup only, never stored. */ privateKey: CryptoKey }
 
@@ -174,7 +175,7 @@ function photoRef(value: unknown): PrivatePhoto {
 function contentOf(value: unknown): PrivateContent {
   if (!isObject(value) || value.v !== 1 || typeof value.text !== "string" || value.photo === undefined) return fail("BAD_INPUT");
   if (value.text.length > MAX_TEXT_LENGTH) return fail("TOO_LONG");
-  return { v: 1, text: value.text, photo: value.photo === null ? null : photoRef(value.photo) };
+  return { v: 1, text: value.text, photo: value.photo === null ? null : photoRef(value.photo), ...(value.reply_to === undefined || value.reply_to === null ? {} : { reply_to: uuid(value.reply_to) }) };
 }
 function pad(content: PrivateContent): Bytes {
   const json = utf8(JSON.stringify(content)), size = Math.ceil((json.length + 4) / PAD) * PAD;
@@ -195,22 +196,26 @@ async function messageKey(myPrivate: CryptoKey, otherPublic: CryptoKey, salt: By
   const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: otherPublic }, myPrivate, 256).catch(() => fail("BAD_INPUT")));
   try { return await hkdfAesKey(shared, salt, `bm-messages/v1/message|${conversationId}|${low}|${high}`, usage); } finally { shared.fill(0); }
 }
-const messageAad = (conversationId: string, messageId: string, senderUserId: string, senderKeyId: string, recipientKeyId: string) =>
-  utf8(`bm-messages/v1/message|${conversationId}|${messageId}|${senderUserId}|${senderKeyId}|${recipientKeyId}`);
+/** The first revision has no number here, so every message from before editing still opens. From the second on the number is sealed in. */
+const messageAad = (conversationId: string, messageId: string, senderUserId: string, senderKeyId: string, recipientKeyId: string, revision: number) =>
+  utf8(`bm-messages/v1/message|${conversationId}|${messageId}|${senderUserId}|${senderKeyId}|${recipientKeyId}${revision === 1 ? "" : `|${revision}`}`);
+const revisionNumber = (value: unknown): number => typeof value === "number" && Number.isSafeInteger(value) && value >= 1 ? value : fail("BAD_INPUT");
 
 export interface EncryptMessageInput {
   myPrivate: CryptoKey; myKeyId: string; theirPublicKey: string; theirKeyId: string;
   conversationId: string; messageId: string; senderUserId: string; content: PrivateContent;
+  /** For an edit, the version it will be saved as. Left out: 1, a new message. */
+  revision?: number;
 }
 export async function encryptMessage(input: EncryptMessageInput): Promise<MsgEnvelope> {
-  const conversationId = uuid(input.conversationId), messageId = uuid(input.messageId), senderUserId = uuid(input.senderUserId), myKeyId = keyIdText(input.myKeyId);
+  const conversationId = uuid(input.conversationId), messageId = uuid(input.messageId), senderUserId = uuid(input.senderUserId), myKeyId = keyIdText(input.myKeyId), revision = revisionNumber(input.revision ?? 1);
   const content = contentOf(input.content);
   if (content.text.trim() === "" && content.photo === null) return fail("BAD_INPUT");
   const theirs = await importPublicKey(input.theirPublicKey, input.theirKeyId);
   if (theirs.keyId === myKeyId) return fail("BAD_INPUT");
   const plain = pad(content), salt = random(16), iv = random(12);
   const key = await messageKey(input.myPrivate, theirs.key, salt, conversationId, myKeyId, theirs.keyId, "encrypt");
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: messageAad(conversationId, messageId, senderUserId, myKeyId, theirs.keyId), tagLength: 128 }, key, plain);
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: messageAad(conversationId, messageId, senderUserId, myKeyId, theirs.keyId, revision), tagLength: 128 }, key, plain);
   return { v: 1, sender_key_id: myKeyId, recipient_key_id: theirs.keyId, salt: toBase64Url(salt), iv: toBase64Url(iv), ciphertext: toBase64Url(new Uint8Array(ciphertext)) };
 }
 
@@ -219,17 +224,19 @@ export interface DecryptMessageInput {
   /** The other person's key named by the envelope: the sender's for a received message, the recipient's for my own. */
   otherPublicKey: string;
   conversationId: string; messageId: string; senderUserId: string; envelope: MsgEnvelope;
+  /** The version the server gives with it (left out: 1). A wrong one does not open. */
+  revision?: number;
 }
 export async function decryptMessage(input: DecryptMessageInput): Promise<PrivateContent> {
   const { envelope } = input;
-  const conversationId = uuid(input.conversationId), messageId = uuid(input.messageId), senderUserId = uuid(input.senderUserId);
+  const conversationId = uuid(input.conversationId), messageId = uuid(input.messageId), senderUserId = uuid(input.senderUserId), revision = revisionNumber(input.revision ?? 1);
   if (!isObject(envelope) || envelope.v !== 1) return fail("BAD_INPUT");
   const sender = keyIdText(envelope.sender_key_id), recipient = keyIdText(envelope.recipient_key_id);
   const salt = fromBase64Url(envelope.salt, 16), iv = fromBase64Url(envelope.iv, 12), ciphertext = fromBase64Url(envelope.ciphertext, PAD + TAG, MAX_CIPHERTEXT_BYTES);
   const other = await importPublicKey(input.otherPublicKey);
   if (sender === recipient || other.keyId !== sender && other.keyId !== recipient) return fail("KEY_MISMATCH");
   const key = await messageKey(input.myPrivate, other.key, salt, conversationId, sender, recipient, "decrypt");
-  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: messageAad(conversationId, messageId, senderUserId, sender, recipient), tagLength: 128 }, key, ciphertext).catch(() => fail("CANNOT_OPEN"));
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: messageAad(conversationId, messageId, senderUserId, sender, recipient, revision), tagLength: 128 }, key, ciphertext).catch(() => fail("CANNOT_OPEN"));
   return unpad(new Uint8Array(plain));
 }
 

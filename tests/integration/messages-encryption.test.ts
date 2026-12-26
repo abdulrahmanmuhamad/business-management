@@ -17,14 +17,14 @@ vi.mock("../../apps/web/lib/server-context", () => ({
 const routes = await import("../../apps/web/lib/message-routes");
 const site = "https://app.example.test", bodies: string[] = [];
 interface Person { userId: string; sessionId: string }
-let ann: Person, ben: Person, cara: Person, dan: Person;
+let ann: Person, ben: Person, cara: Person, dan: Person, newPerson: (name: string) => Promise<Person>;
 
 async function serve(path: string, init: { method?: string; body?: string } = {}): Promise<Response> {
   const method = init.method ?? "GET"; bodies.push(init.body ?? "");
   const request = new Request(`${site}${path}`, { method, headers: { origin: site, "content-type": "application/json" }, ...(init.body === undefined ? {} : { body: init.body }) });
   const wraps = /\/keys\/([0-9a-f]+)\/wraps$/u.exec(path)?.[1], chatId = /\/private\/([0-9a-f-]+)/u.exec(path)?.[1];
   if (wraps !== undefined) return await routes.messageKeyWrapsPUT(request, { params: Promise.resolve({ keyId: wraps }) });
-  if (chatId !== undefined) return await (method === "POST" ? routes.messagePrivateChatPOST : routes.messagePrivateChatGET)(request, { params: Promise.resolve({ chatId }) });
+  if (chatId !== undefined) return await (method === "POST" ? routes.messagePrivateChatPOST : method === "PATCH" ? routes.messagePrivateChatPATCH : routes.messagePrivateChatGET)(request, { params: Promise.resolve({ chatId }) });
   if (path.endsWith("/private")) return await routes.messagePrivatePOST(request);
   return await (method === "POST" ? routes.messageKeysPOST : routes.messageKeysGET)(request);
 }
@@ -32,15 +32,16 @@ const as = (who: Person) => { signedIn.userId = who.userId; signedIn.sessionId =
 /** A new phone: nothing remembered. Storage is blocked, so the key stays in the tab, which is all this test needs. */
 async function phone() { vi.resetModules(); vi.stubGlobal("fetch", serve); return await import("../../apps/web/lib/message-keys"); }
 type Phone = Awaited<ReturnType<typeof phone>>;
-interface Page { has_more: boolean; items: { id: string; seq: number; sender_user_id: string; mine: boolean; envelope: MsgEnvelope }[]; keys: { mine: MsgPublicKey[]; theirs: MsgPublicKey[] } }
+interface Page { has_more: boolean; items: { id: string; seq: number; sender_user_id: string; mine: boolean; version: number; envelope: MsgEnvelope }[]; keys: { mine: MsgPublicKey[]; theirs: MsgPublicKey[] } }
 const json = async (path: string, init?: { method: string; body: unknown }) => {
   const response = await serve(`/api/v1/messages${path}`, init === undefined ? {} : { method: init.method, body: JSON.stringify(init.body) });
   expect(response.ok, await response.clone().text()).toBe(true); return await response.json() as unknown;
 };
-async function send(who: Person, app: Phone, chat: string, words: string) {
+async function send(who: Person, app: Phone, chat: string, words: string, edit?: { id: string; version: number }, replyTo?: string): Promise<string> {
   as(who); const { keys } = await json(`/private/${chat}`) as Page, key = await app.loadDeviceKey(who.userId), theirs = keys.theirs.find((item) => item.active); if (key === null || theirs === undefined) throw new Error("keys");
-  const id = randomUUID(), envelope = await encryptMessage({ myPrivate: key.privateKey, myKeyId: key.keyId, theirPublicKey: theirs.public_key, theirKeyId: theirs.key_id, conversationId: chat, messageId: id, senderUserId: who.userId, content: { v: 1, text: words, photo: null } });
-  await json(`/private/${chat}`, { method: "POST", body: { id, envelope, photo_id: null } });
+  const id = edit?.id ?? randomUUID(), envelope = await encryptMessage({ myPrivate: key.privateKey, myKeyId: key.keyId, theirPublicKey: theirs.public_key, theirKeyId: theirs.key_id, conversationId: chat, messageId: id, senderUserId: who.userId, content: { v: 1, text: words, photo: null, ...(replyTo === undefined ? {} : { reply_to: replyTo }) }, revision: (edit?.version ?? 0) + 1 });
+  await json(`/private/${chat}`, edit === undefined ? { method: "POST", body: { id, envelope, photo_id: null } } : { method: "PATCH", body: { id, envelope, expected_version: edit.version } });
+  return id;
 }
 async function read(who: Person, other: Person, app: Phone, chat: string): Promise<string[]> { return await opened(who, other, app, chat, await pageOf(who, chat)); }
 const pageOf = async (who: Person, chat: string, before?: number) => { as(who); return await json(`/private/${chat}${before === undefined ? "" : `?before=${before}`}`) as Page; };
@@ -48,7 +49,7 @@ async function opened(who: Person, other: Person, app: Phone, chat: string, page
   const held = await app.loadDeviceKeys(who.userId), { untrusted } = await app.checkContactKeys(other.userId, page.keys.theirs);
   return await Promise.all(page.items.map(async (item) => {
     const found = keysForMessage(item.envelope, item.mine, held, page.keys.theirs, untrusted); if (found.state !== "ready") return found.state;
-    return (await decryptMessage({ myPrivate: found.myPrivate, otherPublicKey: found.otherPublicKey, conversationId: chat, messageId: item.id, senderUserId: item.sender_user_id, envelope: item.envelope })).text;
+    return (await decryptMessage({ myPrivate: found.myPrivate, otherPublicKey: found.otherPublicKey, conversationId: chat, messageId: item.id, senderUserId: item.sender_user_id, envelope: item.envelope, revision: item.version }).catch(() => ({ text: "refused" }))).text;
   }));
 }
 
@@ -67,7 +68,7 @@ beforeAll(async () => {
     await inspect.query(`INSERT INTO bm_auth.sessions (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`, [sessionId, userId, randomUUID(), t.tenantId]);
     return { userId, sessionId };
   };
-  ann = await person("Ann"); ben = await person("Ben"); cara = await person("Cara"); dan = await person("Dan");
+  newPerson = person; ann = await person("Ann"); ben = await person("Ben"); cara = await person("Cara"); dan = await person("Dan");
 });
 afterAll(async () => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); await Promise.all([pool.end(), inspect.end()]); });
 
@@ -114,4 +115,23 @@ it("a new phone opens all history when the contact changed key and the older key
   const latest = await pageOf(cara, chat), first = latest.items[0]; expect(latest.has_more).toBe(true); expect(latest.items).toHaveLength(50);
   expect(await opened(cara, dan, app, chat, latest)).toEqual(Array.from({ length: 50 }, (_, n) => `new ${n}`));
   expect(await opened(cara, dan, app, chat, await pageOf(cara, chat, first?.seq))).toEqual(["old 0", "old 1"]);
+});
+
+it("replies and edits stay between the two: the server gets neither words nor what is answered, and can't pass an older envelope off as the current one", async () => {
+  const eve = await newPerson("Eve"), finn = await newPerson("Finn"), e = await set(eve), f = await set(finn); as(eve);
+  const chat = (await json("/private", { method: "POST", body: { user_id: finn.userId } }) as { id: string }).id;
+  const original = await send(eve, e.app, chat, "Saturday or Sunday"); bodies.length = 0;
+  const reply = await send(finn, f.app, chat, "Sunday please", undefined, original);
+  // Not in the request, not in the row, and no column could hold it.
+  expect(bodies.join("\n")).not.toContain(original); expect(JSON.stringify((await inspect.query("SELECT to_jsonb(m) FROM bm.msg_messages m WHERE id=$1", [reply])).rows)).not.toContain(original);
+  const first = (await pageOf(finn, chat)).items.find((item) => item.id === reply)?.envelope;
+  await send(finn, f.app, chat, "Saturday please", { id: reply, version: 1 }, original); expect(bodies.join("\n")).not.toContain(original);
+  for (const [who, other, app] of [[eve, finn, e.app], [finn, eve, f.app]] as const) expect(await read(who, other, app, chat)).toEqual(["Saturday or Sunday", "Saturday please"]);
+  // Someone with the database puts the first envelope back under the current number.
+  if (first === undefined) throw new Error("envelope");
+  await inspect.query("UPDATE bm.msg_messages SET salt=$2, iv=$3, ciphertext=$4 WHERE id=$1", [reply, ...[first.salt, first.iv, first.ciphertext].map((value) => Buffer.from(value, "base64url"))]);
+  expect(await read(eve, finn, e.app, chat)).toEqual(["Saturday or Sunday", "refused"]);
+  // After starting again, an edit is sealed for the new key, and the person can read it with that key alone.
+  const again = await set(finn, true); as(eve); await e.app.acceptContactKeys(finn.userId, (await pageOf(eve, chat)).keys.theirs);
+  await send(eve, e.app, chat, "Sunday it is", { id: original, version: 1 }); expect(await read(finn, eve, again.app, chat)).toEqual(["Sunday it is", "locked"]);
 });

@@ -31,7 +31,7 @@ export async function openMessage(item: MsgPrivateMessage, chatId: string, me: s
   // Who sent it decides which key is theirs. The sender's id is also sealed into the message, so a wrong one fails to open.
   const keys = keysForMessage(envelope, mine, held, contact.theirs, contact.untrusted);
   if (keys.state !== 'ready') return { state: keys.state === 'untrusted' ? 'unverified' : 'cannot' };
-  try { return { state: 'open', content: await decryptMessage({ myPrivate: keys.myPrivate, otherPublicKey: keys.otherPublicKey, conversationId: chatId, messageId: item.id, senderUserId: item.sender_user_id, envelope }) }; }
+  try { return { state: 'open', content: await decryptMessage({ myPrivate: keys.myPrivate, otherPublicKey: keys.otherPublicKey, conversationId: chatId, messageId: item.id, senderUserId: item.sender_user_id, envelope, revision: item.version }) }; }
   catch { return { state: 'cannot' }; }
 }
 export async function openPhoto(content: PrivateContent, chatId: string): Promise<Blob> {

@@ -113,6 +113,49 @@ describe("history on a new device", () => {
   });
 });
 
+describe("replies and edits", () => {
+  const original = "40000000-0000-4000-8000-000000000001";
+  /** Written from the design with node:crypto, to check the format and not only that the module agrees with itself. */
+  function openAs(aad: string, writer: Person, envelope: MsgEnvelope, pkcs8: Buffer): string {
+    const raw = bytes(writer.key.publicKey), [low, high] = [envelope.sender_key_id, envelope.recipient_key_id].sort();
+    const pub = createPublicKey({ format: "jwk", key: { kty: "EC", crv: "P-256", x: raw.subarray(1, 33).toString("base64url"), y: raw.subarray(33).toString("base64url") } });
+    const key = Buffer.from(hkdfSync("sha256", diffieHellman({ privateKey: createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" }), publicKey: pub }), bytes(envelope.salt), `bm-messages/v1/message|${conversationId}|${low}|${high}`, 32));
+    const data = bytes(envelope.ciphertext), cipher = createDecipheriv("aes-256-gcm", key, bytes(envelope.iv)); cipher.setAAD(Buffer.from(aad)); cipher.setAuthTag(data.subarray(-16));
+    const plain = Buffer.concat([cipher.update(data.subarray(0, -16)), cipher.final()]);
+    return plain.subarray(4, 4 + plain.readUInt32BE(0)).toString("utf8");
+  }
+  it("a first version keeps the old format, with or without a reply; an edit has its number sealed in", async () => {
+    const a = await person(), b = await person(), id = uuid(), pkcs8 = Buffer.from(await crypto.subtle.exportKey("pkcs8", b.key.privateKey));
+    const seal = (content: PrivateContent, revision?: number) => encryptMessage({ myPrivate: a.key.privateKey, myKeyId: a.key.keyId, theirPublicKey: b.key.publicKey, theirKeyId: b.key.keyId, conversationId, messageId: id, senderUserId: a.userId, content, ...(revision === undefined ? {} : { revision }) });
+    const aad = `bm-messages/v1/message|${conversationId}|${id}|${a.userId}|${a.key.keyId}|${b.key.keyId}`;
+    expect(openAs(aad, a, await seal(text("plain")), pkcs8)).toBe('{"v":1,"text":"plain","photo":null}');
+    // A page from before replies reads text and photo and passes over the rest: it shows the answer without the quote.
+    expect(JSON.parse(openAs(aad, a, await seal({ ...text("answer"), reply_to: original }), pkcs8))).toEqual({ v: 1, text: "answer", photo: null, reply_to: original });
+    const edited = await seal({ ...text("better"), reply_to: original }, 2);
+    expect(JSON.parse(openAs(`${aad}|2`, a, edited, pkcs8))).toMatchObject({ text: "better", reply_to: original });
+    expect(() => openAs(aad, a, edited, pkcs8)).toThrow(); // what a page from before editing would try
+  });
+  it("an envelope opens only as the revision it was sealed for", async () => {
+    const a = await person(), b = await person(), id = uuid(), where = { conversationId, messageId: id, senderUserId: a.userId };
+    const versions = await Promise.all([1, 2, 3, 23].map(async (revision) => [revision, await encryptMessage({ ...where, myPrivate: a.key.privateKey, myKeyId: a.key.keyId, theirPublicKey: b.key.publicKey, theirKeyId: b.key.keyId, content: text(`words ${revision}`), revision })] as const));
+    for (const [sealedAs, envelope] of versions) for (const [claimed] of versions) {
+      const open = decryptMessage({ ...where, myPrivate: b.key.privateKey, otherPublicKey: a.key.publicKey, envelope, revision: claimed });
+      if (claimed === sealedAs) expect((await open).text).toBe(`words ${sealedAs}`); else expect(await code(open), `${sealedAs} as ${claimed}`).toBe("CANNOT_OPEN");
+    }
+    const [, first] = versions[0] ?? []; if (first === undefined) throw new Error("vector");
+    for (const revision of [0, -1, 1.5, Number.NaN, "2" as unknown as number]) expect(await code(decryptMessage({ ...where, myPrivate: b.key.privateKey, otherPublicKey: a.key.publicKey, envelope: first, revision }))).toBe("BAD_INPUT");
+    expect(new Set(versions.flatMap(([, envelope]) => [envelope.salt, envelope.iv])).size).toBe(8);
+  });
+  it("what a reply answers is a message id or nothing, and does not show in the size", async () => {
+    const a = await person(), b = await person(), publicKeys = new Map([[a.key.keyId, a.key.publicKey]]);
+    expect(await code(send(a, b, { ...text("x"), reply_to: "not an id" }))).toBe("BAD_INPUT");
+    const plain = await send(a, b, text("x")), reply = await send(a, b, { ...text("x"), reply_to: original });
+    expect(reply.envelope.ciphertext).toHaveLength(plain.envelope.ciphertext.length); expect(JSON.stringify(reply)).not.toContain(original);
+    expect(await read(b.key.privateKey, [b.key.keyId], publicKeys, reply)).toBe("x");
+    const longest = await send(a, b, { ...text("€".repeat(4000)), reply_to: original }); expect(bytes(longest.envelope.ciphertext).length).toBeLessThanOrEqual(MAX_CIPHERTEXT_BYTES);
+  });
+});
+
 describe("refusing what was changed", () => {
   it("any changed part of a message stops it opening", async () => {
     const a = await person(), b = await person(), stranger = await person(), m = await send(a, b, text("open the safe at 9"));

@@ -55,12 +55,12 @@ export function receiptText(receipt: MsgReceipt): string {
 }
 
 // ---------- lists ----------
-export interface Row { readonly id: string; readonly seq: number }
-/** Adds new rows and replaces changed ones by id, in sequence order. The same message never shows twice. */
+export interface Row { readonly id: string; readonly seq: number; /** Goes up with each change of the message. */ readonly version?: number }
+/** Adds new rows and replaces changed ones by id, in sequence order. The same message never shows twice, and an answer that was on its way during an edit never brings the older words back. */
 export function mergeRows<T extends Row>(now: readonly T[], incoming: readonly T[]): readonly T[] {
   if (incoming.length === 0) return now;
   const byId = new Map(now.map(item => [item.id, item]));
-  for (const item of incoming) byId.set(item.id, item);
+  for (const item of incoming) if ((byId.get(item.id)?.version ?? 0) <= (item.version ?? 0)) byId.set(item.id, item);
   return [...byId.values()].sort((a, b) => a.seq - b.seq);
 }
 /** Where "New messages" starts: the oldest of the last `unread` messages from other people. */
@@ -87,9 +87,31 @@ export function inView(ratio: number, visibleHeight: number, windowHeight: numbe
   return ratio >= 0.5 || (windowHeight > 0 && visibleHeight >= windowHeight * 0.5);
 }
 
+// ---------- replies ----------
+/** What a reply shows of the message it answers, taken from the message itself as it is now. */
+export interface Original { readonly who: string; readonly mine: boolean; readonly text: string; readonly photo: boolean; readonly removed: boolean; /** Can't be opened on this phone. */ readonly closed?: boolean }
+export interface Quote { readonly id: string; /** Null: only a line that says what became of it. */ readonly who: string | null; readonly line: string; /** False: there is nothing to go to. */ readonly there: boolean }
+export const messageLine = (text: string, photo: boolean) => text.trim() === '' && photo ? 'Photo' : text.trim();
+/** `earlier`: not among the messages on this screen, and there are older ones still to load. */
+export function quoteOf(id: string, original: Original | 'earlier' | 'gone'): Quote {
+  if (original === 'gone') return { id, who: null, line: 'Original message no longer available', there: false };
+  if (original === 'earlier') return { id, who: null, line: 'An earlier message. Tap to show it.', there: true };
+  if (original.removed) return { id, who: null, line: 'Message removed', there: true };
+  return { id, who: original.mine ? 'You' : original.who, line: original.closed === true ? "This message can't be opened here" : messageLine(original.text, original.photo), there: true };
+}
+/** The bar above the box while a reply is written. */
+export function replyBar(original: Original | null): { readonly title: string; readonly line: string } {
+  if (original === null) return { title: 'Replying to an earlier message', line: '' };
+  return { title: `Replying to ${original.mine ? 'yourself' : original.who}`, line: original.removed ? 'Message removed' : messageLine(original.text, original.photo) };
+}
+
 // ---------- sending ----------
 export interface Attempt { readonly id: string; readonly photoId: string; readonly signature: string; uploaded: boolean }
-/** The same text and photo keep the same ids, so pressing Send again can never post it twice. Changed text is a new message. */
+/** Everything that makes a draft the same message: its words, its photo and what it answers. */
+export function draftSignature(text: string, photo: { readonly name: string; readonly size: number; readonly lastModified: number } | null, replyTo: string | null): string {
+  return JSON.stringify([text.trim(), photo === null ? null : [photo.name, photo.size, photo.lastModified], replyTo]);
+}
+/** The same text, photo and original keep the same ids, so pressing Send again can never post it twice. Changed text is a new message. */
 export function attemptFor(last: Attempt | null, signature: string, uuid: () => string): Attempt {
   return last !== null && last.signature === signature ? last : { id: uuid(), photoId: uuid(), signature, uploaded: false };
 }

@@ -6,7 +6,7 @@ import { activateSupportGrantSession, addTenantMembership, approveOrExtendSuppor
   msgBlock, msgHome, msgKeyCreate, msgKeyState, msgPeople, msgPhotoAdd, msgPinAccess, msgPost, msgPostCreate, msgPrivateMessages, msgPrivateOpen, msgPrivateSend, msgRead, msgTeam, msgTeamSend, msgUnread, msgWrapSet, type MsgEnvelope, type MsgWrapInput } from "@bm/database";
 import { createPosMigrationTenant } from "../support/pos-migration-fixture.js";
 
-// Messages (migration 284): what must never leave a chat, whoever asks and whichever way.
+// Messages (migrations 284 and 286): what must never leave a chat, whoever asks and whichever way.
 if (existsSync(".env")) process.loadEnvFile(".env");
 const pool = createDatabasePool(process.env.TEST_DATABASE_URL ?? ""), inspect = createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL ?? ""),
   worker = createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? "");
@@ -52,7 +52,7 @@ describe("messages stay where they belong", () => {
     const open = functions.filter((fn) => fn.app);
     expect(open.filter((fn) => fn.first !== "session_id")).toEqual([]);
     expect(open.map((fn) => fn.name).sort()).toEqual(["msg_block", "msg_home", "msg_key_create", "msg_key_state", "msg_people", "msg_photo", "msg_photo_add", "msg_pin_access_read", "msg_pin_access_set", "msg_post", "msg_post_create",
-      "msg_post_edit", "msg_post_pin", "msg_posts", "msg_private_messages", "msg_private_open", "msg_private_send", "msg_read", "msg_readers", "msg_remove", "msg_team", "msg_team_edit", "msg_team_send", "msg_unread", "msg_wrap_set"]);
+      "msg_post_edit", "msg_post_pin", "msg_posts", "msg_private_edit", "msg_private_messages", "msg_private_open", "msg_private_send", "msg_read", "msg_readers", "msg_remove", "msg_team", "msg_team_edit", "msg_team_send", "msg_unread", "msg_wrap_set"]);
   });
 
   it("the owner's export and the audit log say nothing about messages, who wrote to whom, who read or whose keys changed", async () => {

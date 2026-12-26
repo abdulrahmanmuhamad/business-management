@@ -6,7 +6,7 @@ import { createBusinessRateLimitStore, consumeBusinessReadRateLimit } from "../.
 import { encryptMessage, encryptPhoto, generateAccountKey, newRecoveryCode, wrapWithCode, wrapWithPrf } from "../../apps/web/lib/message-crypto";
 
 const db = vi.hoisted(() => Object.fromEntries(["msgBlock", "msgHome", "msgKeyCreate", "msgKeyState", "msgPeople", "msgPhoto", "msgPhotoAdd", "msgPinAccess", "msgPinAccessSet", "msgPost", "msgPostCreate",
-  "msgPostEdit", "msgPostPin", "msgPosts", "msgPrivateMessages", "msgPrivateOpen", "msgPrivateSend", "msgRead", "msgReaders", "msgRemove", "msgTeam", "msgTeamEdit", "msgTeamSend", "msgUnread", "msgWrapSet"
+  "msgPostEdit", "msgPostPin", "msgPosts", "msgPrivateEdit", "msgPrivateMessages", "msgPrivateOpen", "msgPrivateSend", "msgRead", "msgReaders", "msgRemove", "msgTeam", "msgTeamEdit", "msgTeamSend", "msgUnread", "msgWrapSet"
 ].map((name) => [name, vi.fn()])));
 const context = vi.hoisted(() => vi.fn());
 vi.mock("../../apps/web/lib/server-context", () => ({ authenticatedContext: context, policyPool: () => "pool" }));
@@ -122,6 +122,31 @@ describe("what is accepted", () => {
       { ...envelope, ciphertext: randomBytes(300).toString("base64url") }, { ...envelope, ciphertext: randomBytes(24_592).toString("base64url") }, { ...envelope, recipient_key_id: envelope.sender_key_id }, "hello", null]) expect((await post({ id, envelope: bad })).status).toBe(400);
     expect((await post({ id, envelope, body: "hello" })).status).toBe(400);
     expect(db.msgPrivateSend).toHaveBeenCalledTimes(1);
+  });
+  it("an edited private message is a whole envelope with the version seen, and nothing about a reply", async () => {
+    const { envelope } = await privateMessage(), patch = (body: unknown, chatId = store) => ask(routes.messagePrivateChatPATCH, request(`/private/${chatId}`, { method: "PATCH", body }), { chatId }), good = { id, envelope, expected_version: 1 };
+    expect((await patch(good)).status).toBe(200);
+    expect(db.msgPrivateEdit).toHaveBeenCalledWith("pool", { sessionId: "session-1", id, chatId: store, envelope, expectedVersion: 1 });
+    for (const bad of [{ expected_version: undefined }, { expected_version: 0 }, { expected_version: "1" }, { id: "x" }, { envelope: null }, { envelope: { ...envelope, revision: 2 } }, { envelope: { ...envelope, ciphertext: randomBytes(300).toString("base64url") } },
+      { text: "hello" }, { body: "hello" }, { photo_id: null }, { reply_to: person }]) expect((await patch({ ...good, ...bad })).status, JSON.stringify(bad).slice(0, 60)).toBe(400);
+    expect((await patch(good, "x")).status).toBe(400);
+    expect(db.msgPrivateEdit).toHaveBeenCalledTimes(1);
+    // A new private message that names what it answers in the open is refused too.
+    expect((await ask(routes.messagePrivateChatPOST, request(`/private/${store}`, { method: "POST", body: { id, envelope, reply_to: person } }), { chatId: store })).status).toBe(400); expect(db.msgPrivateSend).not.toHaveBeenCalled();
+    db.msgPrivateEdit?.mockRejectedValue(refusal("BM409", "msg_changed")); expect(await patch(good)).toMatchObject({ status: 409, body: { code: "STATE_CONFLICT" } });
+    db.msgPrivateEdit?.mockRejectedValue(refusal("BM403", "msg_cannot_send")); expect(await patch(good)).toMatchObject({ status: 403, body: { code: "CANNOT_SEND" } });
+    expect((await ask(routes.messagePrivateChatPATCH, request(`/private/${store}`, { method: "PATCH", body: good, headers: { origin: "https://evil.example" } }), { chatId: store })).status).toBe(403);
+    context.mockResolvedValue(signedIn({ supportGrantId: "grant" })); expect((await patch(good)).status).toBe(404); context.mockResolvedValue(null); expect((await patch(good)).status).toBe(401);
+    expect(db.msgPrivateEdit).toHaveBeenCalledTimes(3);
+  });
+  it("a team reply names a message; a missing original is said in words", async () => {
+    const post = (reply_to: unknown) => ask(routes.messageTeamPOST, request("/team", { method: "POST", body: { id, location_id: store, body: "B", reply_to } }));
+    expect((await post(person)).status).toBe(201); expect(db.msgTeamSend).toHaveBeenLastCalledWith("pool", { sessionId: "session-1", id, locationId: store, body: "B", replyTo: person });
+    expect((await post(null)).status).toBe(201); expect(db.msgTeamSend).toHaveBeenLastCalledWith("pool", { sessionId: "session-1", id, locationId: store, body: "B" });
+    for (const bad of ["x", 1, { id: person }, id]) expect((await post(bad)).status).toBe(400);
+    db.msgTeamSend?.mockRejectedValue(refusal("BM409", "msg_reply")); expect(await post(person)).toMatchObject({ status: 409, body: { code: "REPLY_GONE", message: expect.stringContaining("Cancel the reply") as string } });
+    // Announcements get no replies.
+    expect((await ask(routes.messagePostsPOST, request("/posts", { method: "POST", body: { id, location_id: store, title: "T", body: "B", reply_to: person } }))).status).toBe(400);
   });
   it("a key needs one recovery copy and a public key that matches its id", async () => {
     const key = await generateAccountKey(), other = await generateAccountKey(), ids = { userId: person, keyId: key.keyId }, recovery = await wrapWithCode(key.privateKey, newRecoveryCode(), ids), prf = webcrypto.getRandomValues(new Uint8Array(32));

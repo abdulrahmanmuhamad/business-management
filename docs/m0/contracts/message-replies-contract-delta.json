@@ -1,0 +1,26 @@
+{
+  "parent_blob": "ae5b0f7ecb125da7c252429ec715d4b6c17e23ac:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "418fae140af9b5c421e9f6e4ccefd2b93d4ba43af8326599021630fd828301dc",
+  "new_operations": {
+    "patch /messages/private/{chatId}": "8bfc574150aba0222b879aa746c9b33a8ede7cff037005bf0ef5218c75cc2dc9"
+  },
+  "changed_operations": {
+    "post /messages/team": {
+      "before": "63ffbb64667d2b0ba323dffe49dd35655b38fc97e0d015814c63a98cd504e7b7",
+      "after": "7f84a9dfb98de1e4df0e5ee9b33d6a496de1b27d309f91177f629561c81f5d79"
+    }
+  },
+  "new_schemas": {
+    "CodeMsgOriginal": "ed682ad07e32ca8950cca6af1a338cee157297a97cd0337ad4dbea37d2e39f6c"
+  },
+  "changed_schemas": {
+    "CodeMsgPrivateMessage": {
+      "before": "38bac38a13501388d0caff99cd1e534b78289b8f356fb7ed1b2e1807fab7c6da",
+      "after": "ddcde9544bdb901370728f132c0da1ed82b1c6923788afee463cfd45aad69add"
+    },
+    "CodeMsgTeamMessage": {
+      "before": "0cfaf8f38eb4b097fc1e602b09b488f24f4bf4e4be775955d854684f4981024c",
+      "after": "a85a56eb8eaa61db5c15c66dfb93b3d9c8c8cdf24e87d718bce6b1cadaec1a86"
+    }
+  }
+}

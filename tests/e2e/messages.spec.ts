@@ -64,6 +64,9 @@ async function openPrivate(page: Page, name: string) {
   await page.getByRole('button', { name: 'New private chat' }).click();
   await page.getByRole('list', { name: 'People at this store' }).getByRole('button').filter({ hasText: name }).click();
 }
+/** Touch targets under 44 px. */
+const small = (page: Page) => page.locator('.msg').evaluate(root => [...root.querySelectorAll<HTMLElement>('a, button, summary, input:not([type=file]):not([type=radio]), textarea')].filter(item => item.offsetParent !== null)
+    .map(item => ({ name: (item.getAttribute('aria-label') ?? item.textContent ?? '').trim().slice(0, 40), box: item.getBoundingClientRect() })).filter(item => item.box.width > 0 && (item.box.height < 43.5 || item.box.width < 43.5)).map(item => `${item.name} ${Math.round(item.box.width)}x${Math.round(item.box.height)}`));
 const chatId = (page: Page) => new URL(page.url()).searchParams.get('id') ?? '';
 
 test('Announcements: an employee posts, reading is recorded by itself, and only the poster learns who read it', async ({ browser }) => {
@@ -202,6 +205,160 @@ test('Team chat: new messages arrive, a lost answer is never sent twice, edits, 
     await sara.page.getByRole('button', { name: /^Options for your message/u }).last().click(); await sara.page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click(); await sara.page.getByRole('dialog', { name: 'Delete this message?' }).getByRole('button', { name: 'Delete' }).click();
     await expect(sara.page.locator('.msg-bubble').last()).toContainText('Message removed');
     await omar.page.reload(); await expect(omar.page.locator('.msg-bubble').last()).toContainText('Message removed'); await expect(omar.page.getByText('Newest of all')).toHaveCount(0);
+  } finally { await close(at, adam.context, sara.context, omar.context); }
+});
+
+const bubble = (page: Page, text: string) => page.locator('.msg-bubble').filter({ has: page.locator('.msg-bubble__box > p', { hasText: text }) });
+const bar = (page: Page) => page.locator('.msg-replying');
+/** Coming back to the tab reads the latest page again at once, as every 30 seconds. */
+const refresh = (page: Page) => page.evaluate(() => { window.dispatchEvent(new Event('online')); });
+const mine = async (page: Page, text: string) => { await bubble(page, text).getByRole('button', { name: /^Options for your message/u }).click(); return page.getByRole('dialog', { name: 'Your message' }); };
+async function deleteOwn(page: Page, text: string) { await (await mine(page, text)).getByRole('button', { name: 'Delete' }).click(); await page.getByRole('dialog', { name: 'Delete this message?' }).getByRole('button', { name: 'Delete' }).click(); await expect(bubble(page, text)).toHaveCount(0); }
+
+test('Team chat replies: the bar stays until it is really sent, and the quote follows the original', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const at = await world('replies'), adam = await as(browser, at.adam), sara = await as(browser, at.sara), team = `${home(at)}&view=team`;
+  try {
+    await adam.page.goto(team); await say(adam.page, 'Cooler 2 was at 45 degrees'); await say(adam.page, 'The ice is by the back door');
+    await sara.page.goto(team); const first = bubble(sara.page, 'Cooler 2');
+    // One's own message has no Reply under it: it is in its sheet.
+    await expect(bubble(adam.page, 'Cooler 2').getByRole('button', { name: /^Reply/u })).toHaveCount(0);
+    await first.getByRole('button', { name: /^Reply to Adam Diaz/u }).click();
+    await expect(bar(sara.page)).toContainText('Replying to Adam Diaz'); await expect(bar(sara.page)).toContainText('Cooler 2 was at 45 degrees'); await expect(composer(sara.page)).toBeFocused();
+    await sara.page.getByRole('button', { name: 'Cancel reply' }).click(); await expect(bar(sara.page)).toHaveCount(0); await expect(composer(sara.page)).toBeFocused();
+
+    // The server saves it but the answer is lost: the bar and the words stay, and trying again sends nothing twice.
+    await first.getByRole('button', { name: /^Reply/u }).click();
+    let lost = 0; const path = (url: URL) => url.pathname === '/api/v1/messages/team';
+    await sara.page.route(path, async route => {
+      if (route.request().method() === 'POST' && lost === 0) { lost = 1; await route.fetch(); await route.abort('connectionreset'); return; }
+      if (route.request().method() === 'GET' && lost === 1) { await route.abort(); return; }
+      await route.continue();
+    });
+    await composer(sara.page).fill('It is 38 now'); await sara.page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(sara.page.getByText(/Not sent yet. Check your connection/u)).toBeVisible(); await expect(bar(sara.page)).toBeVisible(); await expect(composer(sara.page)).toHaveValue('It is 38 now');
+    lost = 2; await sara.page.getByRole('button', { name: 'Try again' }).click().catch(() => undefined);
+    await expect(bubble(sara.page, 'It is 38 now')).toHaveCount(1); await expect(bar(sara.page)).toHaveCount(0); await expect(composer(sara.page)).toHaveValue(''); await sara.page.unroute(path);
+    const saved = await at.inspect.query<{ n: number }>("SELECT count(*)::int AS n FROM bm.msg_messages r JOIN bm.msg_messages o ON o.tenant_id=r.tenant_id AND o.id=r.reply_to WHERE r.tenant_id=$1 AND r.body='It is 38 now' AND o.body LIKE 'Cooler 2%'", [at.target.tenantId]); expect(saved.rows[0]?.n).toBe(1);
+
+    // Both see the quote; it changes when the original is edited, and says when it is removed.
+    const quote = bubble(adam.page, 'It is 38 now').locator('.msg-quote'), hers = bubble(sara.page, 'It is 38 now').locator('.msg-quote');
+    await refresh(adam.page); await expect(quote).toContainText('You'); await expect(quote).toContainText('Cooler 2'); await expect(hers).toContainText('Adam Diaz');
+    await (await mine(adam.page, 'Cooler 2')).getByRole('button', { name: 'Edit' }).click(); const sheet = adam.page.getByRole('dialog', { name: 'Edit message' });
+    await expect(sheet.getByText('People will see “Edited” next to it.')).toBeVisible(); await expect(sheet.getByRole('textbox', { name: 'Message' })).toBeFocused(); await sheet.getByRole('textbox', { name: 'Message' }).fill('Cooler 3 was at 45 degrees'); await sheet.getByRole('button', { name: 'Save' }).click();
+    await expect(quote).toContainText('Cooler 3'); await refresh(sara.page); await expect(hers).toContainText('Cooler 3'); await expect(bubble(sara.page, 'Cooler 3')).toContainText('Edited');
+    await hers.click(); await expect(bubble(sara.page, 'Cooler 3')).toBeFocused(); await expect(bubble(sara.page, 'Cooler 3')).toHaveClass(/msg-bubble--found/u);
+
+    // Replying to oneself, from the sheet; what is answered is kept with the unsent words when the person looks elsewhere.
+    await (await mine(adam.page, 'The ice')).getByRole('button').nth(1).click(); await expect(bar(adam.page)).toContainText('Replying to yourself'); await expect(composer(adam.page)).toBeFocused(); await composer(adam.page).fill('It is there now');
+    await adam.page.getByRole('link', { name: 'Back to messages' }).click(); await adam.page.getByRole('link', { name: /Crown Belair team/u }).click(); await expect(bar(adam.page)).toContainText('The ice is by the back door'); await expect(composer(adam.page)).toHaveValue('It is there now');
+    await adam.page.getByRole('button', { name: 'Send', exact: true }).click(); await expect(bubble(adam.page, 'It is there now').locator('.msg-quote')).toContainText('You'); await expect(bar(adam.page)).toHaveCount(0);
+
+    // The original goes while Sara is answering it: nothing is lost, and it says what to do.
+    await refresh(sara.page); await bubble(sara.page, 'It is there now').getByRole('button', { name: /^Reply/u }).click(); await composer(sara.page).fill('Thank you'); await deleteOwn(adam.page, 'It is there now');
+    await sara.page.getByRole('button', { name: 'Send', exact: true }).click(); await expect(sara.page.getByText('The message you are replying to was removed.', { exact: false })).toBeVisible(); await expect(composer(sara.page)).toHaveValue('Thank you'); await expect(bar(sara.page)).toContainText('Message removed');
+    await sara.page.getByRole('button', { name: 'Cancel reply' }).click(); await sara.page.getByRole('button', { name: 'Send', exact: true }).click(); await expect(bubble(sara.page, 'Thank you')).toHaveCount(1); await expect(bubble(sara.page, 'Thank you').locator('.msg-quote')).toHaveCount(0);
+    await deleteOwn(adam.page, 'Cooler 3'); await expect(quote).toContainText('Message removed'); await refresh(sara.page); await expect(hers).toHaveText(/Message removed/u); await expect(hers).not.toContainText('Cooler');
+    await expect(sara.page.locator('.msg-bubble').filter({ hasText: 'Message removed' }).filter({ hasNot: sara.page.locator('.msg-quote') }).first().getByRole('button')).toHaveCount(0);
+
+    // Far back: a tap loads the older pages and goes there.
+    await say(adam.page, 'Far back words'); await refresh(sara.page); await bubble(sara.page, 'Far back').getByRole('button', { name: /^Reply/u }).click(); await composer(sara.page).fill('Answer to far back'); await sara.page.getByRole('button', { name: 'Send', exact: true }).click(); await expect(bubble(sara.page, 'Answer to far back')).toHaveCount(1);
+    // 120 other messages come between them.
+    await at.inspect.query(`WITH c AS (SELECT * FROM bm.msg_channels WHERE tenant_id=$1 AND kind='team'), r AS (UPDATE bm.msg_messages m SET seq=c.last_seq+200 FROM c WHERE m.tenant_id=$1 AND m.body='Answer to far back' RETURNING m.seq), u AS (UPDATE bm.msg_channels h SET last_seq=h.last_seq+200 FROM c WHERE h.tenant_id=$1 AND h.id=c.id)
+      INSERT INTO bm.msg_messages (tenant_id,id,channel_id,kind,seq,author_id,body) SELECT $1, gen_random_uuid(), c.id, 'team', c.last_seq+n, $2, 'Filler '||n FROM c, generate_series(1,120) n`, [at.target.tenantId, at.adam.userId]);
+    await sara.page.reload(); const far = bubble(sara.page, 'Answer to far back').locator('.msg-quote'); await expect(far).toContainText('Far back words'); await expect(bubble(sara.page, 'Far back words')).toHaveCount(0);
+    await far.click(); await expect(bubble(sara.page, 'Far back words')).toBeInViewport({ timeout: 15_000 }); await expect(bubble(sara.page, 'Far back words')).toBeFocused();
+    // Cleared after a year: the reply stays and says so, with nothing to tap.
+    await at.inspect.query("DELETE FROM bm.msg_messages WHERE tenant_id=$1 AND body='Far back words'", [at.target.tenantId]);
+    await sara.page.reload(); await expect(far).toContainText('Original message no longer available'); await expect(bubble(sara.page, 'Answer to far back').getByRole('button', { name: /Original/u })).toHaveCount(0);
+    // Announcements have no Reply.
+    await post(adam.page.url().includes('view=') ? (await adam.page.goto(home(at)), adam.page) : adam.page, 'Ice machine is off', 'Use the bags.'); await sara.page.goto(home(at)); await sara.page.getByRole('link', { name: /Ice machine/u }).click(); await expect(sara.page.getByRole('article')).toBeVisible(); await expect(sara.page.getByRole('button', { name: /Reply/u })).toHaveCount(0);
+  } finally { await close(at, adam.context, sara.context); }
+});
+
+test('Private chat: replies and edits stay sealed, "Edited" shows for both, and only while the chat can be written in', async ({ browser }) => {
+  test.setTimeout(240_000);
+  const at = await world('sealed'), adam = await as(browser, at.adam), sara = await as(browser, at.sara), sent: { url: string; method: string; body: string }[] = [];
+  for (const { page } of [adam, sara]) page.on('request', request => { sent.push({ url: request.url(), method: request.method(), body: request.postDataBuffer()?.toString('latin1') ?? '' }); });
+  const save = async (page: Page, words: string) => { const sheet = page.getByRole('dialog', { name: 'Edit message' }); await sheet.getByRole('textbox', { name: 'Message' }).fill(words); await sheet.getByRole('button', { name: 'Save' }).click(); return sheet; };
+  try {
+    await adam.page.goto(home(at)); await openPrivate(adam.page, 'Sara Haddad'); await setUp(adam.page); await notNow(adam.page);
+    await sara.page.goto(home(at)); await openPrivate(sara.page, 'Adam Diaz'); await setUp(sara.page); await notNow(sara.page);
+    const id = chatId(sara.page); await expect(composer(adam.page)).toBeVisible({ timeout: 12_000 }); await say(adam.page, 'Can I take Saturday');
+    await expect(bubble(sara.page, 'Can I take')).toBeVisible({ timeout: 12_000 }); await bubble(sara.page, 'Can I take').getByRole('button', { name: /^Reply to Adam Diaz/u }).click(); await expect(bar(sara.page)).toContainText('Replying to Adam Diaz');
+    await say(sara.page, 'Yes, that works'); await expect(bar(sara.page)).toHaveCount(0); await expect(bubble(sara.page, 'Yes, that').locator('.msg-quote')).toContainText('Adam Diaz');
+    const quote = bubble(adam.page, 'Yes, that').locator('.msg-quote'); await expect(quote).toContainText('You', { timeout: 12_000 }); await expect(quote).toContainText('Can I take Saturday');
+    await adam.page.reload(); await expect(bubble(adam.page, 'Can I take')).toContainText('Read');
+
+    // An edit whose answer is lost: the words stay in the sheet, and Save again is the same edit.
+    const original = await bubble(adam.page, 'Can I take').getAttribute('data-message') ?? '', path = (url: URL) => url.pathname === `/api/v1/messages/private/${id}`; let turn = 0;
+    await adam.page.route(path, async route => {
+      if (route.request().method() !== 'PATCH') { await route.continue(); return; }
+      turn += 1; if (turn === 1) { await route.fulfill({ status: 409, json: { code: 'STATE_CONFLICT', request_id: 'x', message: 'x' } }); return; }
+      if (turn === 2) { await route.fetch(); await route.abort('connectionreset'); return; }
+      await route.continue();
+    });
+    await (await mine(adam.page, 'Can I take')).getByRole('button', { name: 'Edit' }).click(); const sheet = await save(adam.page, 'Can I take Friday');
+    await expect(sheet.getByText('Sara will see “Edited” next to it.')).toBeVisible(); await expect(sheet.getByRole('alert')).toContainText('Your text is still here'); await expect(sheet.getByRole('textbox')).toHaveValue('Can I take Friday');
+    await sheet.getByRole('button', { name: 'Save' }).click(); await expect(sheet.getByRole('alert')).toContainText('Not saved yet'); await expect(sheet.getByRole('textbox')).toHaveValue('Can I take Friday');
+    await sheet.getByRole('button', { name: 'Save' }).click(); await expect(sheet).toHaveCount(0); await adam.page.unroute(path);
+    await expect(bubble(adam.page, 'Can I take Friday')).toContainText('Edited'); await expect(quote).toContainText('Friday');
+    expect((await at.inspect.query<{ version: number }>('SELECT version FROM bm.msg_messages WHERE id=$1', [original])).rows[0]?.version).toBe(2);
+    // The other open screen gets it like any other change, says so, and its quote follows. Reading starts again and is recorded for the new words.
+    await refresh(sara.page); await expect(bubble(sara.page, 'Can I take Friday')).toContainText('Edited'); await expect(bubble(sara.page, 'Yes, that').locator('.msg-quote')).toContainText('Friday'); await expect(sara.page.getByText('Saturday')).toHaveCount(0);
+    await expect.poll(async () => { await refresh(adam.page); return await bubble(adam.page, 'Can I take Friday').textContent(); }, { timeout: 12_000 }).toMatch(/Edited.*Read/u);
+    const reads = sent.filter(item => item.url.endsWith('/reads')).map(item => JSON.parse(item.body) as { ids: string[]; versions: number[] }); expect(reads.some(item => item.versions[item.ids.indexOf(original)] === 2)).toBe(true);
+    // Nothing readable, and not which message is answered, was in any request about the chat.
+    const chatRequests = sent.filter(item => item.url.includes('/messages/private')); expect(chatRequests.some(item => item.method === 'POST' && item.body.includes('envelope'))).toBe(true);
+    for (const words of ['Saturday', 'Friday', 'that works', 'reply']) expect(sent.some(item => item.url.includes(words) || item.body.includes(words))).toBe(false);
+    // The original's id is there for its own sending and editing only, never in Sara's reply and never in an address.
+    expect(chatRequests.filter(item => item.url.includes(original) || item.body.includes(original)).map(item => item.method)).toEqual(['POST', 'PATCH', 'PATCH', 'PATCH']);
+    expect(await adam.page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).not.toMatch(/Friday|Saturday/u);
+    // Photos: the picture stays after an edit, and may have no words.
+    await adam.page.getByLabel('Choose a photo').setInputFiles({ name: 'note.png', mimeType: 'image/png', buffer: await picture(adam.page) }); await expect(adam.page.getByAltText('Photo to send')).toBeVisible(); await say(adam.page, 'This one');
+    await (await mine(adam.page, 'This one')).getByRole('button', { name: 'Edit' }).click(); await save(adam.page, ''); await expect(adam.page.locator('.msg-bubble').last()).toContainText('Edited'); await expect(adam.page.getByRole('button', { name: 'Open Photo from you' }).locator('img')).toHaveCount(1);
+    await refresh(sara.page); await expect(sara.page.getByRole('button', { name: 'Open Photo from Adam Diaz' }).locator('img')).toHaveCount(1); await sara.page.locator('.msg-bubble').last().getByRole('button', { name: /^Reply/u }).click(); await expect(bar(sara.page)).toContainText('Photo'); await sara.page.getByRole('button', { name: 'Cancel reply' }).click();
+
+    // Many messages later the original is not on the screen: it says so until a tap finds it, without asking for it by its id.
+    await at.inspect.query(`WITH c AS (UPDATE bm.msg_channels SET last_seq=last_seq+200 WHERE tenant_id=$1 AND id=$2 RETURNING last_seq-200 AS last), r AS (UPDATE bm.msg_messages m SET seq=c.last+199 FROM c WHERE m.channel_id=$2 AND m.author_id=$3)
+      INSERT INTO bm.msg_messages (tenant_id,id,channel_id,kind,seq,author_id,removed_at,version) SELECT $1, gen_random_uuid(), $2, 'private', c.last+n, $3, clock_timestamp(), 2 FROM c, generate_series(1,70) n`, [at.target.tenantId, id, at.sara.userId]);
+    await adam.page.reload(); await expect(quote).toContainText('An earlier message. Tap to show it.'); await quote.click(); await expect(bubble(adam.page, 'Can I take Friday')).toBeFocused({ timeout: 15_000 }); await expect(bubble(adam.page, 'Can I take Friday')).toBeInViewport(); await expect(quote).toContainText('Can I take Friday');
+
+    // Blocked: nobody can reply or edit, and one can still delete one's own.
+    await sara.page.reload(); await sara.page.getByRole('button', { name: 'Chat options' }).click(); await sara.page.getByRole('button', { name: 'Block Adam' }).click(); await sara.page.getByRole('dialog', { name: 'Block Adam?' }).getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(sara.page.getByRole('region', { name: 'Sending is stopped' })).toBeVisible(); await expect(sara.page.getByRole('button', { name: /^Reply to/u })).toHaveCount(0);
+    const options = await mine(sara.page, 'Yes, that'); await expect(options.getByRole('button', { name: 'Delete' })).toBeVisible(); await expect(options.getByRole('button', { name: /Reply|Edit/u })).toHaveCount(0); await sara.page.keyboard.press('Escape');
+    await expect(adam.page.getByRole('region', { name: 'Sending is stopped' })).toBeVisible({ timeout: 12_000 }); await expect(adam.page.getByRole('button', { name: /^Reply to/u })).toHaveCount(0);
+    await deleteOwn(adam.page, 'Can I take Friday'); await expect(quote).toContainText('Message removed'); await expect(quote).not.toContainText('Friday');
+  } finally { await close(at, adam.context, sara.context); }
+});
+
+test('Replying and editing fit a 320 and a 390 phone and a computer, in light and dark', async ({ browser }, info) => {
+  test.setTimeout(300_000);
+  const at = await world('reply looks'), adam = await as(browser, at.adam), sara = await as(browser, at.sara), omar = await as(browser, at.omar), shots = process.env.MESSAGES_SHOTS;
+  const { page } = adam, team = `${home(at)}&view=team`;
+  const shot = async (name: string) => { await page.waitForTimeout(250); await page.screenshot({ path: shots ? `${shots}/${name}.png` : info.outputPath(`${name}.png`) }); expect(await fits(page), name).toBe(true); expect(await small(page), name).toEqual([]); };
+  const answer = async (who: Page, text: string, words: string) => { await refresh(who); await bubble(who, text).getByRole('button', { name: /^Reply/u }).click(); await say(who, words); };
+  try {
+    await omar.page.goto(team); await say(omar.page, 'Cooler 2 was at 45 degrees this morning. Somebody has to look at it before the milk delivery comes at noon, or we lose all of it again like last week.'); await say(omar.page, 'The ice is in the freezer.');
+    await sara.page.goto(team); await say(sara.page, 'Thanks Omar. The repair is booked for Friday.'); await (await mine(sara.page, 'Thanks Omar')).getByRole('button', { name: 'Edit' }).click();
+    await sara.page.getByRole('dialog', { name: 'Edit message' }).getByRole('textbox').fill('Thanks Omar. The repair is booked for Saturday.'); await sara.page.getByRole('button', { name: 'Save' }).click(); await expect(bubble(sara.page, 'Saturday')).toContainText('Edited');
+    await page.goto(team); await answer(page, 'Cooler 2', 'It was 38 degrees when I checked just now.'); await answer(sara.page, 'The ice is', 'The ice is by the back door.'); await deleteOwn(omar.page, 'The ice is in');
+    // The private chat: a question, an answer to it, and an edited one.
+    await sara.page.goto(home(at)); await openPrivate(sara.page, 'Adam Diaz'); await setUp(sara.page); await notNow(sara.page); await page.goto(home(at)); await openPrivate(page, 'Sara Haddad'); await setUp(page); await notNow(page);
+    const chat = page.url(); await say(page, 'Can I take Saturday morning instead of Sunday?'); await sara.page.goto(chat); await answer(sara.page, 'Can I take', 'Yes, that works. I will change the schedule.');
+    await say(page, 'Thank you. I will be there at 8.'); await (await mine(page, 'Thank you')).getByRole('button', { name: 'Edit' }).click(); await page.getByRole('dialog', { name: 'Edit message' }).getByRole('textbox').fill('Thank you. I will be there at 7.'); await page.getByRole('button', { name: 'Save' }).click(); await expect(bubble(page, 'at 7')).toContainText('Edited');
+    for (const [width, height, theme] of [[390, 844, 'light'], [390, 844, 'dark'], [320, 640, 'light'], [1280, 820, 'light'], [1280, 820, 'dark']] as const) {
+      const at = `${width}-${theme}`; await page.setViewportSize({ width, height }); await page.emulateMedia({ colorScheme: theme });
+      await page.goto(team); await expect(bubble(page, 'by the back door').locator('.msg-quote')).toContainText('Message removed'); await page.waitForTimeout(1500); await page.reload(); await expect(bubble(page, 'It was 38')).toBeVisible(); await shot(`after-${at}`);
+      await bubble(page, 'Saturday').getByRole('button', { name: /^Reply/u }).click(); await composer(page).fill('I will be there to open the door for them.'); await expect(bar(page)).toBeInViewport({ ratio: 1 }); await shot(`replying-${at}`); await page.getByRole('button', { name: 'Cancel reply' }).click(); await composer(page).fill('');
+      const sheet = await mine(page, 'It was 38'); await expect(sheet.getByRole('button', { name: 'Reply' })).toBeVisible(); await shot(`own-message-${at}`);
+      await sheet.getByRole('button', { name: 'Edit' }).click(); await shot(`edit-${at}`); await page.getByRole('dialog', { name: 'Edit message' }).getByRole('button', { name: 'Cancel' }).click();
+      await bubble(page, 'It was 38').locator('.msg-quote').click(); await expect(bubble(page, 'Cooler 2')).toHaveClass(/--found/u); await shot(`found-${at}`);
+      await page.goto(chat); await expect(bubble(page, 'at 7')).toBeVisible(); await shot(`private-chat-${at}`);
+      await bubble(page, 'Yes, that').getByRole('button', { name: /^Reply/u }).click(); await shot(`private-replying-${at}`); await page.getByRole('button', { name: 'Cancel reply' }).click();
+      await (await mine(page, 'at 7')).getByRole('button', { name: 'Edit' }).click(); await shot(`private-edit-${at}`); await page.keyboard.press('Escape');
+    }
   } finally { await close(at, adam.context, sara.context, omar.context); }
 });
 
@@ -469,8 +626,6 @@ test('Every screen fits a 320 and a 390 phone and a computer, in light and dark,
   test.setTimeout(300_000);
   const at = await world('looks'), adam = await as(browser, at.adam), sara = await as(browser, at.sara), shots = process.env.MESSAGES_SHOTS;
   const shot = async (page: Page, name: string) => { await page.screenshot({ path: shots ? `${shots}/${name}.png` : info.outputPath(`${name}.png`) }); };
-  const small = (page: Page) => page.locator('.msg').evaluate(root => [...root.querySelectorAll<HTMLElement>('a, button, summary, input:not([type=file]):not([type=radio]), textarea')].filter(item => item.offsetParent !== null)
-    .map(item => ({ name: (item.getAttribute('aria-label') ?? item.textContent ?? '').trim().slice(0, 40), box: item.getBoundingClientRect() })).filter(item => item.box.width > 0 && (item.box.height < 43.5 || item.box.width < 43.5)).map(item => `${item.name} ${Math.round(item.box.width)}x${Math.round(item.box.height)}`));
   try {
     await sara.page.goto(home(at)); await post(sara.page, 'Christmas Day hours', 'We open at 8 AM and close at 6 PM tomorrow. The evening shift ends at 6:30 PM so there is time to finish the PNC report.\n\nThank you all, and happy holidays.');
     await adam.page.goto(home(at)); await post(adam.page, 'Pump 4 card reader is down', 'Send customers inside to pay. I called the technician.');

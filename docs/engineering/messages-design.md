@@ -1,6 +1,6 @@
 # Messages: design and contract (25 Dec 2026)
 
-Status: being built on `feat/messages`. Not merged, not deployed. Baseline `8a3f1cb`, migration head 283.
+Status: Messages is on `main` (PR 353, migration head 285). Replies and editing private messages (migration 286) are built on `feat/messages-reply`: not merged, not deployed.
 Screens: https://claude.ai/artifact/WD1LJaV42TmCombkcJXkje (sample people).
 
 ## Owner decisions
@@ -15,7 +15,8 @@ Screens: https://claude.ai/artifact/WD1LJaV42TmCombkcJXkje (sample people).
 - Managers, partners and the owner can pin. Employees cannot until "Pin announcements" is switched on in People & access.
 - Only managers, partners and the owner can mark an announcement urgent.
 - Photos: one per message, at most 1 MB after resizing on the device. No video or voice.
-- Author can edit an announcement or team message, and remove any own message, at any time. Private messages can be removed, not edited. A removed message shows "Message removed".
+- Author can edit and remove any own message, private ones too, at any time. Nobody else can, whatever their role. An edited message shows "Edited", a removed one "Message removed".
+- A team or private message can answer another one of the same chat (approved 25 Dec 2026, see "Replies and edits"). Announcements get no replies.
 - A person can block another in private chat.
 - Phone alert text never carries message content.
 
@@ -53,11 +54,22 @@ A replaced copy is **retired, not deleted**, so someone with a stolen session ca
 
 ### Messages
 - Shared secret = ECDH(my private, their public), 256 bits. Per-message key = HKDF-SHA-256(shared secret, salt = 16 random bytes, info = `bm-messages/v1/message|<conversation_id>|<low key_id>|<high key_id>`), key ids in byte order.
-- AES-256-GCM, 12 random bytes IV, 128-bit tag. AAD = UTF-8 of `bm-messages/v1/message|<conversation_id>|<message_id>|<sender user_id>|<sender key_id>|<recipient key_id>`. `message_id` is a UUIDv4 made by the sender's device; the server refuses a reused id.
-- Plaintext = UTF-8 JSON `{"v":1,"text":string,"photo":null|{"id":uuid,"key":b64url,"iv":b64url,"sha256":hex,"type":"image/jpeg","w":n,"h":n}}`, preceded by a 4-byte big-endian length and zero-padded to a multiple of 256 bytes.
+- AES-256-GCM, 12 random bytes IV, 128-bit tag. AAD = UTF-8 of `bm-messages/v1/message|<conversation_id>|<message_id>|<sender user_id>|<sender key_id>|<recipient key_id>`, and for an edited message also `|<revision>` (2, 3, ...). The first revision has no number, so messages from before editing open unchanged. `message_id` is a UUIDv4 made by the sender's device; the server refuses a reused id.
+- Plaintext = UTF-8 JSON `{"v":1,"text":string,"photo":null|{"id":uuid,"key":b64url,"iv":b64url,"sha256":hex,"type":"image/jpeg","w":n,"h":n},"reply_to":uuid}`, where `reply_to` is left out when the message answers none, preceded by a 4-byte big-endian length and zero-padded to a multiple of 256 bytes.
 - A photo is encrypted with its own random AES-256-GCM key. AAD = `bm-messages/v1/photo|<conversation_id>|<photo_id>`. The key travels inside the message.
 - Every message names both key ids. Old public keys stay on the server, so old messages open after the other person starts again.
 - Binary in JSON is base64url without padding.
+
+### Replies and edits
+**Replies.** A private reply carries the id of the original inside the encrypted content. The server is not told: a request that names it is refused, a CHECK keeps `reply_to` empty on private rows, and the app never asks for a quoted message by its id. The phone looks the original up among the pages it has loaded. The name and text of a quote always come from that message, never from the reply, so nobody can put words in another person's mouth. While the original is not loaded, the quote says "An earlier message. Tap to show it."; a tap loads older pages, at most 10 at a time.
+A team reply is sent with `reply_to`. The server checks that the original is in the same team chat and not removed (one answer, BM409 `msg_reply`, for every reason), and gives the original as it is now with each reply. A message sent again after a lost answer is given back even if the original was removed meanwhile.
+A quote follows its original: new words after an edit, "Message removed", and "Original message no longer available" once the original is cleared after a year. There is no foreign key, so removing or clearing an original never touches its replies. A removed team reply also forgets what it answered.
+The unsent reply target is one id for each chat in the tab's memory. It is part of the draft's signature, so the same words to another message are another message.
+
+**Edits of private messages.** An edit is a whole new envelope, with a new salt and IV, for the keys in use now. The photo and `reply_to` go along inside. Its revision is `msg_messages.version`: the author seals `expected_version + 1` into the AAD. The database checks the author, the chat, that it is not removed, the version, that writing is allowed now, and both active keys. It overwrites the old ciphertext and starts "read" again. The same envelope sent again after a lost answer is one edit.
+"Edited" in a private chat comes from the sealed revision, not from a flag of the server. The server cannot show an older envelope as the current revision. It can still hold an edit back and go on giving the older revision with its own number, as it can hold back a new message; a screen that already has the newer one keeps it.
+
+**A page opened before this release** keeps working until it is loaded again. It shows a private reply without its quote. It keeps showing the words it already opened when they are edited, and shows an edited message it opens for the first time as "can't be opened". It reports version 1 as read, which the server does not count for an edited message, so the author never sees a false "Read".
 
 ### A changed key
 The device remembers each contact's key id the first time it sees it (IndexedDB). If it later differs, the chat shows "<Name>'s security key changed" and sending stops until the person continues. A "Check security number" screen shows 60 digits, identical on both phones: SHA-256 of `bm-messages/v1/number|` + low key id + high key id, taken as 12 groups of 5 digits (each group = 5-byte window mod 100000, windows from an iterated SHA-256 stream).
@@ -70,17 +82,18 @@ Limits found in the review of 25 Dec 2026, accepted and to be said when asked:
 - The server can drop, delay or reorder messages and set their times: `seq` and `created_at` are not authenticated. Replaying a message under another id, chat or direction is stopped by the AAD.
 - The first contact trusts the server. "Protected: the database" is true for reading what is stored, not against an active operator who swaps keys before two people first talk. The security number is the check for that.
 - Key pairs are static. Whoever holds a person's private key can also forge messages to that person, and a recipient could make a message that looks like the other person's. Messages are not proof of who wrote them.
-- Removing a message wipes the live row. Encrypted copies stay in backups until those expire.
+- Removing or editing a message overwrites the live row. Encrypted copies stay in backups until those expire.
 - The size of a photo is not padded.
+- Tapping a quote whose original is far back loads older pages and stops at the one that has it. The server sees that pages were asked for, as when someone scrolls back, so it could guess the page (50 messages), not the message.
 - Someone who starts again from a stolen inbox gets a working identity towards contacts who press Continue. It never opens old messages.
 
 Wording: "Only the two of you can read this" holds for the owner, managers, support, exports and backups, with these exceptions one tap away. Do not write "nobody can ever", "deleted everywhere" or "we cannot".
 
-## Database (migration 284, more if needed; append-only, existing files are never edited)
+## Database (migrations 284 and 286; append-only, existing files are never edited)
 Tables in `bm`, FORCE RLS, executor-only policy, no grants to `bm_app` or `bm_worker`. Only session-first SECURITY DEFINER functions named `bm.msg_*` are granted to `bm_app`. Rows are tenant-scoped; keys belong to a (tenant_id, user_id).
 
 Tables (names may be refined): `msg_channels` (kind `announcements|team|private`, location or user pair), `msg_messages` (with a per-channel increasing `seq`), `msg_reads`, `msg_photos` (bytea, at most 1,100,000 bytes), `msg_user_keys`, `msg_key_wraps`, `msg_blocks`, `msg_pin_access`.
-`msg_messages` has a CHECK: private rows have ciphertext and no plaintext body or title; other rows have no ciphertext.
+`msg_messages` has a CHECK: private rows have ciphertext and no plaintext body or title; other rows have no ciphertext. `reply_to` (286) is allowed on team rows only, and a private row with `version > 1` always has `edited_at`.
 
 ## TypeScript boundary: `packages/database/src/messages.ts`
 All take `(pool, { sessionId, ... })` and return exactly these JSON shapes. Times are UTC ISO strings. Errors: SQLSTATE BM403/BM404/BM409/BM422 with a `msg_*` constraint.
@@ -93,10 +106,11 @@ export interface MsgPost {                                                      
   photo_id: string | null; pinned: boolean; urgent: boolean; created_at: string; edited_at: string | null; unread: boolean;
   removed: boolean; version: number; can_pin: boolean; receipt?: MsgReceipt }
 export interface MsgTeamMessage { id: string; seq: number; author: MsgPerson; mine: boolean; body: string | null; photo_id: string | null;
-  created_at: string; edited_at: string | null; removed: boolean; version: number; receipt?: MsgReceipt }
+  reply_to: { id: string; original: MsgOriginal | null /* no longer kept */ } | null; created_at: string; edited_at: string | null; removed: boolean; version: number; receipt?: MsgReceipt }
+export interface MsgOriginal { author: MsgPerson; mine: boolean; body: string | null /* 300 characters */; photo: boolean; removed: boolean; version: number }
 export interface MsgEnvelope { v: 1; sender_key_id: string; recipient_key_id: string; salt: string; iv: string; ciphertext: string }
 export interface MsgPrivateMessage { id: string; seq: number; sender_user_id: string; mine: boolean; envelope: MsgEnvelope | null;
-  photo_id: string | null; created_at: string; removed: boolean; read?: boolean }        // read ONLY on the caller's own messages
+  photo_id: string | null; created_at: string; edited_at: string | null; removed: boolean; version: number; read?: boolean }        // read ONLY on the caller's own messages
 export interface MsgPublicKey { key_id: string; public_key: string; created_at: string; active: boolean }
 export interface MsgPrivateChat { id: string; other: MsgPerson; can_send: boolean; blocked_by_me: boolean; unread: number; last: MsgPrivateMessage | null }
 
@@ -110,7 +124,7 @@ msgPostCreate({ id, locationId, title, body, photoId?, pinned, urgent }) -> MsgP
 msgPostEdit({ id, title, body, expectedVersion }) -> MsgPost
 msgPostPin({ id, pinned })           -> MsgPost
 msgTeam({ locationId, beforeSeq?, afterSeq? }) -> { items: MsgTeamMessage[] /* ascending, max 50 */; has_more: boolean; people_count: number }
-msgTeamSend({ id, locationId, body, photoId? }) -> MsgTeamMessage
+msgTeamSend({ id, locationId, body, photoId?, replyTo? }) -> MsgTeamMessage
 msgTeamEdit({ id, body, expectedVersion }) -> MsgTeamMessage
 msgRead({ ids, versions? })                     -> { ok: true }                                      // max 100; own and unavailable ids are ignored silently
 msgRemove({ id })                    -> { ok: true }                                      // own only; private ciphertext and photo bytes are wiped
@@ -119,6 +133,7 @@ msgPeople({ locationId })            -> { items: (MsgPerson & { has_key: boolean
 msgPrivateOpen({ userId })           -> MsgPrivateChat                                    // get or create, idempotent
 msgPrivateMessages({ chatId, beforeSeq?, afterSeq? }) -> { chat: MsgPrivateChat; items: MsgPrivateMessage[]; has_more: boolean; keys: { mine: MsgPublicKey[]; theirs: MsgPublicKey[] } }
 msgPrivateSend({ id, chatId, envelope, photoId? }) -> MsgPrivateMessage                   // BM409 msg_key_changed when recipient_key_id is not their active key
+msgPrivateEdit({ id, chatId, envelope, expectedVersion }) -> MsgPrivateMessage           // own only; BM409 msg_changed, and the refusals of msgPrivateSend
 msgBlock({ userId, blocked })        -> { ok: true }
 msgPhotoAdd({ id, locationId | chatId, mediaType, bytes }) -> { id: string }              // unattached photos are cleared after 24 h
 msgPhoto({ id })                     -> { media_type: string; bytes: Buffer; encrypted: boolean }
@@ -134,7 +149,7 @@ Limits: title 1-120, body 1-4000, ciphertext at most 24 KB. 100 photos per perso
 
 A caller sees `receipt`/`read` keys only on own messages; for others the key is absent, not null.
 
-"Read" always means the current words. When the author edits a post or team message, earlier readers no longer count and see it as unread again, without a new notice. An edit that changes nothing does nothing. An edit by an author who may not pin takes the post off the pin.
+"Read" always means the current words. When the author edits a post, a team message or a private message, earlier readers no longer count and see it as unread again, without a new notice. An edit that changes nothing does nothing. An edit by an author who may not pin takes the post off the pin.
 
 The people a message goes to are fixed when it is sent. Someone who joins the location later can read it, but it does not count as unread for them. `audience_count` leaves out the author and people who left without reading.
 
@@ -151,14 +166,14 @@ Notices: new kinds `announcement`, `message` and `message_key` in the existing i
 | `/unread` | GET |
 | `/posts?location=&before=` | GET, POST |
 | `/posts/{id}` | GET, PATCH `{title, body, expected_version}` or `{pinned}` |
-| `/team?location=&before=&after=` | GET, POST |
+| `/team?location=&before=&after=` | GET, POST `{id, body, photo_id, reply_to}` |
 | `/team/{id}` | PATCH `{body, expected_version}` |
 | `/reads` | POST `{ids, versions}` |
 | `/items/{id}` | DELETE |
 | `/items/{id}/readers` | GET |
 | `/people?location=` | GET |
 | `/private` | POST `{user_id}` |
-| `/private/{chatId}?before=&after=` | GET, POST `{id, envelope, photo_id}` |
+| `/private/{chatId}?before=&after=` | GET, POST `{id, envelope, photo_id}`, PATCH `{id, envelope, expected_version}` |
 | `/blocks` | PUT `{user_id, blocked}` |
 | `/photos` | POST octet-stream, headers `x-photo-id`, `x-photo-type`, and `?location=` or `?chat=` |
 | `/photos/{id}` | GET |
@@ -175,8 +190,8 @@ generateAccountKey(): Promise<{ keyId; publicKey: string; privateKey: CryptoKey 
 newRecoveryCode(): string; normalizeRecoveryCode(text): string | null   // accepts lower case, spaces, dashes, O->0, I/L->1
 wrapWithCode(privateKey, code, { userId, keyId }): Promise<MsgWrapInput>;  unwrapWithCode(wrap, code, ids): Promise<CryptoKey /* extractable */>
 wrapWithPrf(privateKey, prf, prfSalt, credentialId, ids): Promise<MsgWrapInput>; unwrapWithPrf(wrap, prf, ids): Promise<CryptoKey>
-encryptMessage({ myPrivate, myKeyId, theirPublicKey, theirKeyId, conversationId, messageId, senderUserId, content }): Promise<MsgEnvelope>
-decryptMessage({ myPrivate, otherPublicKey, conversationId, messageId, senderUserId, envelope }): Promise<PrivateContent>
+encryptMessage({ myPrivate, myKeyId, theirPublicKey, theirKeyId, conversationId, messageId, senderUserId, content, revision? }): Promise<MsgEnvelope>
+decryptMessage({ myPrivate, otherPublicKey, conversationId, messageId, senderUserId, envelope, revision? }): Promise<PrivateContent>
 encryptPhoto(bytes, conversationId, photoId); decryptPhoto(bytes, meta, conversationId, photoId); securityNumber(keyIdA, keyIdB): Promise<string>
 // message-keys.ts
 loadDeviceKey(userId): Promise<{ keyId; privateKey } | null>          // null after "shared phone" tab closes
@@ -188,4 +203,4 @@ knownKey(contactUserId), rememberKey(contactUserId, keyId)
 Before using any public key from the server the browser checks that `key_id` is its hash.
 
 ## Rollback
-Redeploy the previous release; the migrations are additive and can stay.
+Redeploy the previous release; the migrations can stay. The release before 286 can send with it (`msg_team_send` has a default for the reply). It shows replies without their quotes, and private messages that were edited as "can't be opened" until the newer release is back; nothing is lost.

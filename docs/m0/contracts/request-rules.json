@@ -635,6 +635,9 @@
       "body": {
         "minLength": 1,
         "maxLength": 4000
+      },
+      "reply_to": {
+        "description": "The team message this one answers. It must be in the same team chat and not removed."
       }
     }
   },
@@ -743,6 +746,65 @@
             "pattern": "^[A-Za-z0-9_-]+$"
           }
         }
+      }
+    }
+  },
+  "PATCH /messages/private/{chatId}": {
+    "required": [
+      "envelope",
+      "expected_version",
+      "id"
+    ],
+    "properties": {
+      "envelope": {
+        "description": "Encrypted on the sender's device. The server has no key for it.",
+        "required": [
+          "ciphertext",
+          "iv",
+          "recipient_key_id",
+          "salt",
+          "sender_key_id",
+          "v"
+        ],
+        "properties": {
+          "v": {
+            "type": "integer",
+            "const": 1
+          },
+          "sender_key_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "recipient_key_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "salt": {
+            "type": "string",
+            "minLength": 22,
+            "maxLength": 22,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "iv": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 16,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "ciphertext": {
+            "type": "string",
+            "minLength": 363,
+            "maxLength": 32768,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        }
+      },
+      "expected_version": {
+        "minimum": 1,
+        "description": "The version on the author's screen. The envelope is sealed as the next one."
+      },
+      "id": {
+        "description": "The caller's own message in this chat."
       }
     }
   },

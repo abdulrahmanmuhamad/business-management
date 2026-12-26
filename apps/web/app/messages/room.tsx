@@ -1,12 +1,12 @@
 'use client';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useKeptState } from '../form-session';
-import { clock, attemptFor, dayName, firstUnread, type Attempt } from './model';
+import { clock, attemptFor, dayName, draftSignature, firstUnread, type Attempt, type Quote } from './model';
 import { isStatus, sendProblem, uncertain } from './messages-api';
 import { PhotoButton, PhotoDraft } from './photos';
 import { forgetPrivateDraft, usePrivateDraft } from './private-draft';
 import { useSeen, type Seen } from './seen';
-import type { Thread } from './use-thread';
+import type { Found, Thread } from './use-thread';
 
 export interface RoomRow {
   readonly id: string; readonly seq: number; readonly mine: boolean; readonly who: string; readonly at: string; readonly text: string;
@@ -14,25 +14,41 @@ export interface RoomRow {
   readonly note: string | null; readonly photo: ReactNode; readonly edited: boolean;
   /** Only on one's own messages. */
   readonly receipt: ReactNode; readonly onOptions: (() => void) | null;
+  /** What this message answers, or null. */
+  readonly quote: Quote | null;
+  /** Only on other people's messages that can be answered now. */
+  readonly onReply: (() => void) | null;
   /** Null for one's own and for anything not really shown. */
   readonly seen: Seen | null;
 }
 
-function Bubble({ row, showWho }: { readonly row: RoomRow; readonly showWho: boolean }) {
+function QuoteBox({ quote, onOpen }: { readonly quote: Quote; readonly onOpen: () => void }) {
+  const inside = <><span className="visually-hidden">In reply to: </span>{quote.who !== null && <strong>{quote.who}</strong>}<span className={quote.who === null ? 'msg-quote__note' : 'msg-quote__line'}>{quote.line}</span></>;
+  return quote.there ? <button type="button" className="msg-quote" onClick={onOpen}>{inside}</button> : <div className="msg-quote">{inside}</div>;
+}
+function Bubble({ row, showWho, found, onQuote }: { readonly row: RoomRow; readonly showWho: boolean; readonly found: boolean; readonly onQuote: (id: string) => void }) {
   const seen = useSeen(row.seen);
-  return <li ref={seen} className={`msg-bubble${row.mine ? ' msg-bubble--mine' : ''}`} data-message={row.id}>
+  return <li ref={seen} tabIndex={-1} className={`msg-bubble${row.mine ? ' msg-bubble--mine' : ''}${found ? ' msg-bubble--found' : ''}`} data-message={row.id}>
     {showWho && <span className="msg-bubble__who">{row.who}</span>}
     <div className={`msg-bubble__box${row.note === null ? '' : ' msg-bubble__box--note'}`}>
       {row.mine && <span className="visually-hidden">You: </span>}
-      {row.note ?? <>{row.photo}{row.text !== '' && <p>{row.text}</p>}</>}</div>
-    <span className="msg-bubble__meta"><time dateTime={row.at}>{clock(row.at)}</time>{row.edited && row.note === null && <span>Edited</span>}{row.receipt}
+      {row.note ?? <>{row.quote !== null && <QuoteBox quote={row.quote} onOpen={() => { if (row.quote !== null) onQuote(row.quote.id); }} />}{row.photo}{row.text !== '' && <p>{row.text}</p>}</>}</div>
+    <span className={`msg-bubble__meta${row.onReply === null ? '' : ' msg-bubble__meta--reply'}`}><time dateTime={row.at}>{clock(row.at)}</time>{row.edited && row.note === null && <span>Edited</span>}{row.receipt}
+      {row.onReply !== null && <button type="button" className="msg-reply" aria-label={`Reply to ${row.who}, ${clock(row.at)}`} onClick={row.onReply}>Reply</button>}
       {row.onOptions !== null && <button type="button" className="msg-options" aria-label={`Options for your message of ${clock(row.at)}`} onClick={row.onOptions}><span aria-hidden="true">•••</span></button>}</span>
   </li>;
 }
 
+const LOOKING = 'Looking for the original message…';
+const NOT_FOUND: Record<Exclude<Found, 'here'>, string> = {
+  gone: 'The original message is no longer available.',
+  further: 'The original message is further back. Press “Show older messages” to go on.',
+  failed: 'The original message could not be loaded. Check your connection, then tap it again.'
+};
 /** The messages of one chat: keeps the place where the person is reading, and follows new ones only at the bottom. */
-export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, onRetry, names = true }: {
+export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, onRetry, onFind, names = true }: {
   readonly thread: Thread<T>; readonly rows: readonly RoomRow[]; readonly unread: number; readonly label: string; readonly empty: string; readonly onOlder: () => void; readonly onRetry: () => void;
+  /** Brings a message onto the screen, for a tap on what a reply answers. */ readonly onFind: (id: string) => Promise<Found>;
   /** Off in a private chat: there is only one other person. */ readonly names?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null), bottom = useRef(true), shown = useRef<{ first: string; last: string; height: number } | null>(null);
@@ -40,6 +56,7 @@ export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, on
   // The line stays where it was when the chat was opened.
   const [line, setLine] = useState<string | null>(null);
   const placed = useRef(false);
+  const [target, setTarget] = useState<{ readonly id: string } | null>(null), [search, setSearch] = useState(''), searching = useRef(false);
   const first = rows[0]?.id ?? '', last = rows.at(-1);
   const now = new Date();
   useLayoutEffect(() => {
@@ -74,6 +91,31 @@ export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, on
     observer.observe(element);
     return () => observer.disconnect();
   }, [thread.phase]);
+  // The original of a reply: in the middle of the list, focused, and marked for a moment. It moves there at once, never by gliding.
+  useLayoutEffect(() => {
+    const element = box.current, item = target === null ? null : element?.querySelector<HTMLElement>(`[data-message="${target.id}"]`) ?? null;
+    if (element === null || item === null) return;
+    const at = item.getBoundingClientRect(), view = element.getBoundingClientRect();
+    element.scrollTop += at.top - view.top - Math.max(16, (view.height - at.height) / 2);
+    bottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 60;
+    item.focus({ preventScroll: true });
+    const timer = window.setTimeout(() => setTarget(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [target]);
+  useEffect(() => {
+    if (search === '' || search === LOOKING) return;
+    const timer = window.setTimeout(() => setSearch(''), 8000);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  async function goTo(id: string) {
+    if (searching.current) return;
+    searching.current = true; bottom.current = false; setSearch(LOOKING);
+    const found = await onFind(id);
+    searching.current = false; setSearch(found === 'here' ? '' : NOT_FOUND[found]);
+    if (found === 'here') { setTarget({ id }); return; }
+    const element = box.current;
+    if (element !== null) bottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 60;
+  }
   if (thread.phase === 'loading') return <div className="msg-list"><p role="status" className="msg-note">Loading messages…</p></div>;
   if (thread.phase === 'denied') return <div className="msg-list"><p role="alert" className="module-message module-message--error">This chat is not available to you.</p></div>;
   if (thread.phase === 'failed') return <div className="msg-list"><p role="alert" className="module-message module-message--error">The messages could not be loaded. Check your connection. <button type="button" className="msg-link" onClick={onRetry}>Try again</button></p></div>;
@@ -89,22 +131,26 @@ export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, on
         return <Fragment key={row.id}>
           {newDay && <li className="msg-day"><span>{day}</span></li>}
           {row.id === line && <li className="msg-day msg-day--new"><span>New messages</span></li>}
-          <Bubble row={row} showWho={names && !row.mine && (newDay || previous === undefined || previous.mine || previous.who !== row.who)} /></Fragment>;
+          <Bubble row={row} found={target?.id === row.id} onQuote={id => void goTo(id)} showWho={names && !row.mine && (newDay || previous === undefined || previous.mine || previous.who !== row.who)} /></Fragment>;
       })}</ol>
     </div>
     <div className="visually-hidden" role="log" aria-live="polite" aria-label="New messages">{spoken}</div>
     {away && <button type="button" className="module-button msg-jump" onClick={() => { const element = box.current; if (element) { element.scrollTop = element.scrollHeight; bottom.current = true; } setAway(false); }}>New messages below</button>}
+    {search !== '' && <p role="status" className="msg-search">{search}</p>}
     {thread.offline && <p role="status" className="msg-offline">No connection. New messages may be missing. Trying again…</p>}
   </>;
 }
 
-export interface Draft { readonly attempt: Attempt; readonly text: string; readonly photo: File | null }
+export interface Draft { readonly attempt: Attempt; readonly text: string; readonly photo: File | null; /** The message it answers. */ readonly replyTo: string | null }
+/** The message being answered, as shown above the box. `turn`: see reply-target.ts. */
+export interface ReplyDraft { readonly id: string; readonly turn: number; readonly title: string; readonly line: string }
 /**
- * The box at the bottom. What was typed stays in it until the message is really sent. The same words and photo keep the
+ * The box at the bottom. What was typed stays in it until the message is really sent. The same words, photo and original keep the
  * same message id, so a second press after a lost answer never sends it twice. Typing is kept in this tab's memory only.
  */
-export function Composer({ keepAs, label, ids, onSend, onProblem, needsText = false, privately = false }: {
+export function Composer({ keepAs, label, ids, onSend, onProblem, reply, onReplyDone, needsText = false, privately = false }: {
   /** A private chat: what is typed is kept by this page alone, in memory. */ readonly privately?: boolean;
+  readonly reply: ReplyDraft | null; /** The reply was sent, or let go. */ readonly onReplyDone: (id: string) => void;
   /** Team chat: a photo goes with a few words. */ readonly needsText?: boolean;
   readonly keepAs: string; readonly label: string; /** Messages already in the chat: a send whose answer was lost shows up here. */ readonly ids: ReadonlySet<string>;
   readonly onSend: (draft: Draft) => Promise<void>; readonly onProblem?: (error: unknown) => string | null;
@@ -112,19 +158,22 @@ export function Composer({ keepAs, label, ids, onSend, onProblem, needsText = fa
   const [text, setText] = useState(''), [photo, setPhoto] = useState<File | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState('');
   const [pending, setPending] = useState<string | null>(null);
   const attempt = useRef<Attempt | null>(null), sending = useRef(false), field = useRef<HTMLTextAreaElement>(null), problemId = useId();
-  const signature = JSON.stringify([text.trim(), photo === null ? null : [photo.name, photo.size, photo.lastModified]]);
+  const replyTo = reply?.id ?? null, signature = draftSignature(text, photo, replyTo);
   // Team words use the app's in-tab memory with its "unsent" question. Private words stay out of every shared helper.
   const kept = useKeptState({ kind: 'messages.composer', path: '', record: keepAs, label, value: text, initial: '', restore: setText, ready: !privately });
   usePrivateDraft(privately ? keepAs : null, text, setText);
-  const clear = useRef(kept.cancel);
-  useEffect(() => { clear.current = privately ? () => forgetPrivateDraft(keepAs) : kept.cancel; });
-  const sent = useCallback(() => { attempt.current = null; setPending(null); setProblem(''); setText(''); setPhoto(null); clear.current(); }, []);
+  const clear = useRef(kept.cancel), done = useRef(onReplyDone);
+  useEffect(() => { clear.current = privately ? () => forgetPrivateDraft(keepAs) : kept.cancel; done.current = onReplyDone; });
+  const sent = useCallback((answered: string | null) => { attempt.current = null; setPending(null); setProblem(''); setText(''); setPhoto(null); clear.current(); if (answered !== null) done.current(answered); }, []);
   // The answer was lost but the message is there: it was sent.
   useEffect(() => {
     if (pending === null || sending.current || !ids.has(pending) || attempt.current?.signature !== signature) return;
-    const timer = window.setTimeout(sent, 0);
+    const timer = window.setTimeout(() => sent(replyTo), 0);
     return () => window.clearTimeout(timer);
-  }, [ids, pending, signature, sent, busy]);
+  }, [ids, pending, signature, replyTo, sent, busy]);
+  // Reply was pressed: write at once.
+  const turn = reply?.turn ?? 0;
+  useEffect(() => { if (turn > 0) field.current?.focus({ preventScroll: true }); }, [turn]);
   useLayoutEffect(() => {
     const element = field.current;
     if (element === null) return;
@@ -136,12 +185,15 @@ export function Composer({ keepAs, label, ids, onSend, onProblem, needsText = fa
     sending.current = true; setBusy(true); setProblem('');
     const mine = attemptFor(attempt.current, signature, () => crypto.randomUUID());
     attempt.current = mine;
-    try { await onSend({ attempt: mine, text: text.trim(), photo }); sent(); field.current?.focus({ preventScroll: true }); }
+    try { await onSend({ attempt: mine, text: text.trim(), photo, replyTo }); sent(replyTo); field.current?.focus({ preventScroll: true }); }
     catch (error) { if (uncertain(error) || isStatus(error, 409)) setPending(mine.id); setProblem(onProblem?.(error) ?? sendProblem(error)); }
     finally { sending.current = false; setBusy(false); }
   }
   return <form className="msg-composer" aria-label={label} onSubmit={event => { event.preventDefault(); void submit(); }}>
     {problem !== '' && <p id={problemId} role="alert" className="msg-problem">{problem}</p>}
+    {reply !== null && <div className="msg-replying"><div role="status"><strong>{reply.title}</strong>{reply.line !== '' && <span>{reply.line}</span>}</div>
+      <button type="button" aria-label="Cancel reply" disabled={busy} onClick={() => { onReplyDone(reply.id); setProblem(''); field.current?.focus({ preventScroll: true }); }}>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M5 5l14 14M19 5L5 19" /></svg></button></div>}
     {photo !== null && <PhotoDraft file={photo} disabled={busy} onRemove={() => setPhoto(null)} />}
     <div className="msg-composer__row">
       <PhotoButton compact disabled={busy} onPhoto={file => { setPhoto(file); setProblem(''); }} onProblem={setProblem} />

@@ -72,7 +72,7 @@ let queue: Promise<unknown> = Promise.resolve();
 /** The last message of a private chat, opened on this phone by the same rules as the open chat. */
 function PrivateLine({ chat, me, account, open }: { readonly open: boolean; readonly chat: MsgPrivateChat; readonly me: string; readonly account: AccountKey }) {
   const [line, setLine] = useState<{ readonly mark: string; readonly text: string } | null>(null);
-  const last = chat.last, key = account.status === 'ready' || account.status === 'older' ? account.key : null, mark = last === null ? '' : `${last.id}:${last.removed}:${key?.keyId ?? ''}`;
+  const last = chat.last, key = account.status === 'ready' || account.status === 'older' ? account.key : null, mark = last === null ? '' : `${last.id}:${last.version}:${last.removed}:${key?.keyId ?? ''}`;
   const now = useRef({ chat, key });
   useEffect(() => { now.current = { chat, key }; });
   const wanted = open && last !== null && !last.removed && key !== null;

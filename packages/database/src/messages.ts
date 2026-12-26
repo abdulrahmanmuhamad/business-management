@@ -1,7 +1,7 @@
 import { withApplicationTransaction, withWorkerTransaction, type DatabasePool } from "./pool.js";
 
 /**
- * Messages (owner, 25 Dec 2026, migration 284; docs/engineering/messages-design.md): announcements, one team chat for each
+ * Messages (owner, 25 Dec 2026, migrations 284 and 286; docs/engineering/messages-design.md): announcements, one team chat for each
  * location and private one-to-one chats. Every rule is checked in the database. Private chats arrive and leave encrypted:
  * nothing here can read them, and nothing here may log them. Refusals are BM403/BM404/BM409/BM422 with a msg_* constraint
  * (pin access keeps the People & access ones: person_access, person_access_fixed, passkey_step_up).
@@ -17,8 +17,12 @@ export interface MsgPost {
   readonly photo_id: string | null; readonly pinned: boolean; readonly urgent: boolean; readonly created_at: string; readonly edited_at: string | null;
   readonly unread: boolean; readonly removed: boolean; readonly version: number; readonly can_pin: boolean; readonly receipt?: MsgReceipt;
 }
+/** The message a team reply answers, as it is now. `body`: its first 300 characters, null when removed. */
+export interface MsgOriginal { readonly author: MsgPerson; readonly mine: boolean; readonly body: string | null; readonly photo: boolean; readonly removed: boolean; readonly version: number }
 export interface MsgTeamMessage {
   readonly id: string; readonly seq: number; readonly author: MsgPerson; readonly mine: boolean; readonly body: string | null; readonly photo_id: string | null;
+  /** `original` is null when it is no longer kept. */
+  readonly reply_to: { readonly id: string; readonly original: MsgOriginal | null } | null;
   readonly created_at: string; readonly edited_at: string | null; readonly removed: boolean; readonly version: number; readonly receipt?: MsgReceipt;
 }
 /** Binary values are base64url without padding. */
@@ -27,7 +31,9 @@ export interface MsgEnvelope {
 }
 export interface MsgPrivateMessage {
   readonly id: string; readonly seq: number; readonly sender_user_id: string; readonly mine: boolean; readonly envelope: MsgEnvelope | null;
-  readonly photo_id: string | null; readonly created_at: string; readonly removed: boolean;
+  readonly photo_id: string | null; readonly created_at: string; readonly edited_at: string | null; readonly removed: boolean;
+  /** Goes up with each edit. From 2 on it is sealed into the envelope. */
+  readonly version: number;
   /** Only on the caller's own messages. */
   readonly read?: boolean;
 }
@@ -99,8 +105,9 @@ export const msgPostPin = (pool: DatabasePool, input: Session & { readonly id: s
 
 export const msgTeam = (pool: DatabasePool, input: Session & Page & { readonly locationId: string }) =>
   call<MsgTeamPage>(pool, "SELECT bm.msg_team($1,$2,$3,$4) AS result", [input.sessionId, input.locationId, input.beforeSeq ?? null, input.afterSeq ?? null]);
-export const msgTeamSend = (pool: DatabasePool, input: Session & { readonly id: string; readonly locationId: string; readonly body: string; readonly photoId?: string | null }) =>
-  call<MsgTeamMessage>(pool, "SELECT bm.msg_team_send($1,$2,$3,$4,$5) AS result", [input.sessionId, input.id, input.locationId, input.body, input.photoId ?? null]);
+/** BM409 msg_reply: the message it answers was removed, is gone, or is not in this team chat. */
+export const msgTeamSend = (pool: DatabasePool, input: Session & { readonly id: string; readonly locationId: string; readonly body: string; readonly photoId?: string | null; readonly replyTo?: string | null }) =>
+  call<MsgTeamMessage>(pool, "SELECT bm.msg_team_send($1,$2,$3,$4,$5,$6) AS result", [input.sessionId, input.id, input.locationId, input.body, input.photoId ?? null, input.replyTo ?? null]);
 export const msgTeamEdit = (pool: DatabasePool, input: Session & { readonly id: string; readonly body: string; readonly expectedVersion: number }) =>
   call<MsgTeamMessage>(pool, "SELECT bm.msg_team_edit($1,$2,$3,$4) AS result", [input.sessionId, input.id, input.body, input.expectedVersion]);
 
@@ -123,6 +130,10 @@ export const msgPrivateMessages = (pool: DatabasePool, input: Session & Page & {
 export const msgPrivateSend = (pool: DatabasePool, input: Session & { readonly id: string; readonly chatId: string; readonly envelope: MsgEnvelope; readonly photoId?: string | null }) =>
   call<MsgPrivateMessage>(pool, "SELECT bm.msg_private_send($1,$2,$3,$4::jsonb,$5) AS result",
     [input.sessionId, input.id, input.chatId, JSON.stringify(input.envelope), input.photoId ?? null]);
+/** Own message only. The envelope takes the place of the old one and is sealed as version expectedVersion + 1. BM409 msg_changed, and the refusals of msgPrivateSend. */
+export const msgPrivateEdit = (pool: DatabasePool, input: Session & { readonly id: string; readonly chatId: string; readonly envelope: MsgEnvelope; readonly expectedVersion: number }) =>
+  call<MsgPrivateMessage>(pool, "SELECT bm.msg_private_edit($1,$2,$3,$4::jsonb,$5) AS result",
+    [input.sessionId, input.chatId, input.id, JSON.stringify(input.envelope), input.expectedVersion]);
 export const msgBlock = (pool: DatabasePool, input: Session & { readonly userId: string; readonly blocked: boolean }) =>
   call<MsgOk>(pool, "SELECT bm.msg_block($1,$2,$3) AS result", [input.sessionId, input.userId, input.blocked]);
 

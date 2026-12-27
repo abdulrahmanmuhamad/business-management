@@ -3,6 +3,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 import { encryptMessage, generateAccountKey } from '../../apps/web/lib/message-crypto';
 import { actorContext, createHttpTenant, createSupportActor, createTenantActor, inspectionPool, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
 import { openPersonAccess } from './owner-access-helpers';
+import { activateMyGuestAccess, createGuest, redeemEnrollmentInvitation } from '../../packages/database/dist/index.js';
 
 // Messages (owner, 25 Dec 2026; docs/engineering/messages-design.md): announcements, team chat and private chats, as
 // different people in their own browsers. Reading is recorded by itself and only the poster can learn who read.
@@ -661,3 +662,42 @@ test('Every screen fits a 320 and a 390 phone and a computer, in light and dark,
 async function picture(page: Page): Promise<Buffer> {
   return Buffer.from(await page.evaluate(() => { const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 480; const draw = canvas.getContext('2d'); if (draw) { draw.fillStyle = '#3a7'; draw.fillRect(0, 0, 640, 480); draw.fillStyle = '#fff'; draw.fillRect(80, 80, 200, 120); } return canvas.toDataURL('image/png').split(',')[1] ?? ''; }), 'base64');
 }
+
+test('A guest sees Messages from the day they got access, and everyone sees who is a guest', async ({ browser }, info) => {
+  test.setTimeout(240_000);
+  const at = await world('guests'), sara = await as(browser, at.sara), omar = await as(browser, at.omar), shots = process.env.MESSAGES_SHOTS, open: BrowserContext[] = [sara.context, omar.context];
+  const shot = async (page: Page, name: string) => { await page.waitForTimeout(250); await page.screenshot({ path: shots ? `${shots}/${name}.png` : info.outputPath(`${name}.png`) }); expect(await fits(page), name).toBe(true); expect(await small(page), name).toEqual([]); };
+  const team = `${home(at)}&view=team`, bubble = (page: Page, text: string) => page.locator('.msg-bubble').filter({ hasText: text });
+  try {
+    await sara.page.goto(home(at)); await post(sara.page, 'Old cash drawer rules', 'From last month.'); await sara.page.goto(team); await say(sara.page, 'Omar was late again on Monday.');
+    // The guest signs up.
+    const email = `guest-${randomUUID()}@example.invalid`, day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+    const made = await createGuest(at.pool, { sessionId: at.target.owner.sessionId, locationId: at.location, firstName: 'Ali', lastName: 'Hassan', email, periodFrom: day(0), periodTo: day(2), days: [{ date: day(0), start: null, end: null }], hourlyRate: null });
+    const userId = (await at.inspect.query<{ id: string }>('UPDATE bm_auth.users SET email_verified=true WHERE email=$1 RETURNING id', [email])).rows[0]?.id ?? '';
+    const start = async (tenantId: string | null) => { const sessionId = randomUUID(), sessionToken = `${randomUUID()}${randomUUID()}`.replaceAll('-', '');
+      await at.pool.query(`INSERT INTO bm_auth.sessions (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`, [sessionId, userId, sessionToken, tenantId]); return { sessionId, sessionToken }; };
+    const first = await start(null); await redeemEnrollmentInvitation(at.pool, first.sessionId, made.secret ?? '', randomUUID()); await activateMyGuestAccess(at.pool, first.sessionId);
+    const guest = await as(browser, { userId, employeeLocationIds: [], ...await start(at.target.tenantId) }); open.push(guest.context);
+    // Reachable from the home page, and empty: nothing from before.
+    await guest.page.goto(`/?location=${at.location}`); await guest.page.locator('.home-messages').click();
+    await expect(guest.page.getByText('No announcements yet.')).toBeVisible(); await expect(guest.page.getByText('No messages yet', { exact: true })).toBeVisible();
+    await guest.page.goto(team); await expect(guest.page.getByText('You see messages sent since you joined.')).toBeVisible(); await expect(guest.page.getByText('Omar was late')).toHaveCount(0);
+    await say(guest.page, 'Hello, I am here until Sunday.');
+    // Everyone sees the mark. What is said now reaches the guest, a quote from before does not.
+    await omar.page.goto(team); await expect(bubble(omar.page, 'I am here until Sunday').locator('.msg-guest')).toHaveText('Guest');
+    await expect(bubble(omar.page, 'late again').locator('.msg-guest')).toHaveCount(0);
+    await bubble(omar.page, 'late again').getByRole('button', { name: /^Reply/u }).click(); await say(omar.page, 'I was on time today.'); await say(omar.page, 'Welcome Ali! The keys are in the office.');
+    await guest.page.reload(); await expect(bubble(guest.page, 'I was on time today.')).toContainText('A message from before you joined'); await expect(guest.page.getByText('late again')).toHaveCount(0);
+    expect((await get(guest.page, `/team?location=${at.location}`)).text).not.toContain('late again');
+    await sara.page.goto(home(at)); await post(sara.page, 'Closing early on Sunday', 'We close at 6 PM.');
+    await sara.page.getByRole('button', { name: 'New private chat' }).click(); const people = sara.page.getByRole('list', { name: 'People at this store' });
+    await expect(people.getByRole('button').filter({ hasText: 'Ali Hassan' }).locator('.msg-guest')).toBeVisible(); await expect(people.locator('.msg-guest')).toHaveCount(1); await shot(sara.page, 'guest-people-390-light');
+    await omar.page.goto(home(at)); await post(omar.page, 'Freezer is fixed', 'You can use it again.'); await guest.page.goto(home(at)); await post(guest.page, 'Found a phone charger', 'It is at the counter.');
+    await omar.page.goto(home(at)); await expect(omar.page.getByRole('link', { name: 'Found a phone charger' }).locator('.msg-guest')).toBeVisible();
+    for (const [width, height] of [[390, 844], [320, 640], [1280, 820]] as const) for (const theme of ['light', 'dark'] as const) for (const [who, page] of [['staff', omar.page], ['guest', guest.page]] as const) {
+      await page.setViewportSize({ width, height }); await page.emulateMedia({ colorScheme: theme });
+      await page.goto(team); await expect(composer(page)).toBeVisible(); await expect(bubble(page, 'Welcome Ali')).toBeVisible(); await shot(page, `guests-team-${who}-${width}-${theme}`);
+      await page.goto(home(at)); await expect(page.getByRole('link', { name: 'Freezer is fixed' })).toBeVisible(); await shot(page, `guests-home-${who}-${width}-${theme}`);
+    }
+  } finally { await close(at, ...open); }
+});

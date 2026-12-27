@@ -7,7 +7,7 @@ import { useToast } from '../toast';
 import { API, apiGet, isStatus, readProblem, send, sendPhoto, sendProblem } from './messages-api';
 import { attemptFor, receiptText, roleWord, whenText, type Attempt } from './model';
 import { MessagePhoto, PhotoButton, PhotoDraft } from './photos';
-import { Avatar, ReaderList } from './readers';
+import { Avatar, GuestTag, ReaderList } from './readers';
 import { useSeen } from './seen';
 
 function Switch({ label, help, on, onChange, disabled }: { readonly label: string; readonly help: string; readonly on: boolean; readonly onChange: (on: boolean) => void; readonly disabled: boolean }) {
@@ -69,7 +69,7 @@ export function PostView({ me, id, onChanged, onGone }: { readonly me: string; r
   }
   return <div className="msg-page">
     <article ref={seen} className="msg-card msg-article" data-message={post.id}>
-      {post.mine ? <p className="msg-note">You · {when}{extra}</p> : <div className="msg-author"><Avatar name={post.author.name} /><div><strong>{post.author.name}</strong><p className="msg-note">{roleWord(post.author.role)} · {when}{extra}</p></div></div>}
+      {post.mine ? <p className="msg-note">You · {when}{extra}</p> : <div className="msg-author"><Avatar name={post.author.name} /><div><strong>{post.author.name}<GuestTag person={post.author} /></strong><p className="msg-note">{roleWord(post.author.role)} · {when}{extra}</p></div></div>}
       {post.urgent && <span className="msg-urgent">Urgent</span>}
       {editing ? <EditPost post={post} onCancel={() => setEditing(false)} onSaved={saved => { setPost(saved); setEditing(false); onChanged(); }} onStale={() => void load()} /> : <><h1>{post.title}</h1><p className="msg-body">{post.body}</p>
         {post.photo_id !== null && <MessagePhoto src={`${API}/photos/${post.photo_id}`} alt={`Photo: ${post.title}`} />}</>}

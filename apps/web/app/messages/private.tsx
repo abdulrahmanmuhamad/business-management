@@ -55,7 +55,7 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
     const mine = item.sender_user_id === me, content = item.opened.state === 'open' ? item.opened.content : null;
     // What it answers is looked up among this chat's own messages: the reply brings only an id. An original always comes first.
     const answers = content?.reply_to, original = answers === undefined ? undefined : byId.get(answers);
-    return { id: item.id, seq: item.seq, mine, who: name, at: item.created_at, text: content?.text ?? '',
+    return { id: item.id, seq: item.seq, mine, who: name, guest: false, at: item.created_at, text: content?.text ?? '',
       // From the version sealed into the message, not from a flag of the server.
       edited: content !== null && item.version > 1,
       quote: answers === undefined ? null : quoteOf(answers, original === undefined ? thread.older ? 'earlier' : 'gone' : original.seq < item.seq ? originalOf(original, me, name) : 'gone'),
@@ -144,7 +144,7 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
   const own = picked === null ? undefined : byId.get(picked), ownWords = own?.opened.state === 'open' ? own.opened.content : null, answered = target === null ? undefined : byId.get(target.id);
   const keyChanged = (error: unknown, what: string) => error instanceof ApiRequestError && error.code === 'KEY_CHANGED' ? `${what} ${first}'s security key changed. Check it first.` : null;
   return <section className="msg-room" aria-label="Private chat">
-    <RoomHead title={name === '' ? 'Private chat' : name} sub={name === '' ? 'Only you two can read this chat.' : `Private. Only you and ${first} can read this chat.`} wide={wide} backHref={backHref}>
+    <RoomHead title={name === '' ? 'Private chat' : name} guest={talk?.chat.other.guest ?? false} sub={name === '' ? 'Only you two can read this chat.' : `Private. Only you and ${first} can read this chat.`} wide={wide} backHref={backHref}>
       {talk !== null && <button type="button" className="msg-options msg-options--head" aria-label="Chat options" onClick={() => setPanel('options')}><span aria-hidden="true">•••</span></button>}</RoomHead>
     {problem !== '' && <p role="alert" className="msg-problem msg-problem--bar">{problem}</p>}
     <MessageList names={false} thread={thread} rows={rows} unread={startUnread ?? 0} label={`Messages with ${name}`} empty={why === null ? `No messages yet. Write to ${first}.` : 'No messages yet.'} onOlder={() => void loadOlder()} onRetry={() => void refresh(true)} onFind={find} />

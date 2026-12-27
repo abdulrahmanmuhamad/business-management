@@ -23,6 +23,8 @@ Screens: https://claude.ai/artifact/WD1LJaV42TmCombkcJXkje (sample people).
 ## Who is at a location (audience)
 Active membership in the tenant AND (primary_owner, or partner with all stores, or an active in-date assignment at the location, any role; `store_partner` people count through their assignments). Support sessions, accountants, guests without a login and revoked people are never included. Chat is available off shift. Two people share a private chat if there is at least one location where both are in the audience. If they stop sharing one, both can still read, nobody can send.
 
+**Guests** (owner, 26 Dec 2026, migration 287). A guest (an active `bm.guest_passes` row at the location) is in the audience like an employee, but sees only announcements and team messages they wrote, that were sent to them, or that are pinned now. "Sent to them" is their row in `bm.msg_reads`, so a guest who returns sees both stays and not the time between. `bm.msg_shown` is the one rule: lists, the home page, one item, readers, photos, marking as read, and what a reply quotes (`reply_to.hidden`: "A message from before you joined") all use it. Any new read of a team message or announcement must too. Every person carries `guest`; the purple "Guest" tag stays on what a guest wrote after the access ended. Private chats are not limited.
+
 ## Private chat encryption (version 1)
 
 Only WebCrypto. No new dependencies, no home-made primitives.

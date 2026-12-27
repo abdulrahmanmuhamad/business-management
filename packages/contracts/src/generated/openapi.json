@@ -104256,6 +104256,267 @@
             }
           }
         }
+      },
+      "patch": {
+        "operationId": "patchMessagesItemsId",
+        "summary": "PATCH /api/v1/messages/team/{id} {body, expected_version} : edit your own team message.",
+        "description": "PATCH /messages/items/{id}\n\nNeeds a signed-in session. The request must come from the app's own origin. Counts toward the business change rate limit.\n\nServed by `apps/web/app/api/v1/messages/items/[id]/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/messages/items/[id]/route.ts",
+        "x-bm-authority": [
+          "rate-limit",
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pinned": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "pinned"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeMsgOk"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "request_id",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/messages/keys/{keyId}/wraps": {
@@ -118927,6 +119188,26 @@
         ],
         "x-bm-from-code": "packages/database/src/messages.ts#MsgPinAccess"
       },
+      "CodeMsgPinnedPost": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "urgent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "urgent"
+        ],
+        "x-bm-from-code": "packages/database/src/messages.ts#MsgPinnedPost"
+      },
       "CodeMsgPost": {
         "type": "object",
         "properties": {
@@ -119172,15 +119453,38 @@
               "theirs"
             ],
             "description": "On every page: the active keys and every key used by any message still kept in this chat."
+          },
+          "pins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeMsgPrivatePin"
+            }
           }
         },
         "required": [
           "chat",
           "items",
           "has_more",
-          "keys"
+          "keys",
+          "pins"
         ],
         "x-bm-from-code": "packages/database/src/messages.ts#MsgPrivatePage"
+      },
+      "CodeMsgPrivatePin": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/CodeMsgPrivateMessage"
+          },
+          "by_user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "by_user_id"
+        ],
+        "x-bm-from-code": "packages/database/src/messages.ts#MsgPrivatePin"
       },
       "CodeMsgPublicKey": {
         "type": "object",
@@ -119361,14 +119665,45 @@
           },
           "people_count": {
             "type": "number"
+          },
+          "pinned_posts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeMsgPinnedPost"
+            },
+            "description": "The store's pinned announcements, newest first (at most 5): they come before the pins of the chat."
+          },
+          "pins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeMsgTeamPin"
+            }
           }
         },
         "required": [
           "items",
           "has_more",
-          "people_count"
+          "people_count",
+          "pinned_posts",
+          "pins"
         ],
         "x-bm-from-code": "packages/database/src/messages.ts#MsgTeamPage"
+      },
+      "CodeMsgTeamPin": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/CodeMsgTeamMessage"
+          },
+          "by": {
+            "$ref": "#/components/schemas/CodeMsgPerson"
+          }
+        },
+        "required": [
+          "message",
+          "by"
+        ],
+        "x-bm-from-code": "packages/database/src/messages.ts#MsgTeamPin"
       },
       "CodeMsgWrap": {
         "type": "object",

@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { MsgEnvelope, MsgPrivateChat, MsgPrivateMessage, MsgPublicKey } from '@bm/database';
+import type { MsgEnvelope, MsgPrivateChat, MsgPrivateMessage, MsgPrivatePin, MsgPublicKey } from '@bm/database';
 import { encryptMessage, encryptPhoto, securityNumber, type PrivatePhoto } from '../../lib/message-crypto';
 import { acceptContactKeys, loadDeviceKeys, onlyInThisTab, type DeviceKey } from '../../lib/message-keys';
 import { ModalDialog } from '../modal-dialog';
@@ -16,7 +16,9 @@ import { Composer, MessageList, RoomHead, type Draft, type RoomRow } from './roo
 import { useReplyTarget } from './reply-target';
 import { useThread, type Page } from './use-thread';
 
-type PrivatePage = Page<MsgPrivateMessage> & { readonly chat: MsgPrivateChat; readonly keys: { readonly mine: readonly MsgPublicKey[]; readonly theirs: readonly MsgPublicKey[] } };
+type PrivatePage = Page<MsgPrivateMessage> & { readonly chat: MsgPrivateChat; readonly keys: { readonly mine: readonly MsgPublicKey[]; readonly theirs: readonly MsgPublicKey[] }; readonly pins: readonly MsgPrivatePin[] };
+/** A pinned message, opened on this phone like any other. */
+interface Pin { readonly message: OpenedMessage; readonly by: string }
 interface Talk { readonly chat: MsgPrivateChat; readonly contact: Contact }
 const originalOf = (item: OpenedMessage, me: string, name: string): Original => ({ who: name, mine: item.sender_user_id === me, removed: item.opened.state === 'removed', closed: item.opened.state !== 'open',
   text: item.opened.state === 'open' ? item.opened.content.text : '', photo: item.opened.state === 'open' && item.opened.content.photo !== null });
@@ -25,6 +27,7 @@ const same = (a: Talk | null, b: Talk) => a !== null && JSON.stringify(a) === JS
 export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onChanged }: { readonly chatId: string; readonly me: string; readonly accountKey: DeviceKey; /** Shown in place of the box when this phone holds only an older key: reading only. */ readonly older: ReactNode; readonly wide: boolean; readonly backHref: string; readonly onChanged: () => void }) {
   const [talk, setTalk] = useState<Talk | null>(null), [startUnread, setStartUnread] = useState<number | null>(null), [panel, setPanel] = useState<'options' | 'number' | null>(null), [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState('');
+  const [pins, setPins] = useState<readonly Pin[]>([]);
   const confirm = useConfirm();
   // Opened once per message and version: the text is kept in this page's memory only, and goes away with it.
   const opened = useRef(new Map<string, { readonly version: number; readonly value: Opened }>()), latest = useRef<Talk | null>(null);
@@ -44,6 +47,8 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
     latest.current = next;
     setTalk(now => same(now, next) ? now : next);
     setStartUnread(now => now ?? page.chat.unread);
+    const by = new Map(page.pins.map(pin => [pin.message.id, pin.by_user_id])), kept = (await openAll(page.pins.map(pin => pin.message), next.contact)).map(message => ({ message, by: by.get(message.id) ?? '' }));
+    setPins(now => JSON.stringify(now) === JSON.stringify(kept) ? now : kept);
     return await openAll(page.items, next.contact);
   });
   const ids = useMemo(() => new Set(thread.items.map(item => item.id)), [thread.items]);
@@ -51,6 +56,7 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
   const why = talk === null ? null : sendBlock(talk.chat, activeKey(talk.contact.theirs), talk.contact.state), canWrite = talk !== null && why === null && older === null;
   const keepAs = `${me}:private:${chatId}`, { target, answer, bring, drop } = useReplyTarget(keepAs);
   const byId = useMemo(() => new Map(thread.items.map(item => [item.id, item])), [thread.items]);
+  const pinnedIds = useMemo(() => new Set(pins.map(pin => pin.message.id)), [pins]);
   const { load, opened: openedPhoto } = usePrivatePhotos(chatId, thread.items);
   /** The small photo of a message that is answered. Until the chat has loaded it there is a camera: a quote never asks for it. */
   const small = useCallback((item: OpenedMessage | undefined) => item?.opened.state !== 'open' || item.opened.content.photo === null ? null : <QuotePhoto blob={openedPhoto(item.opened.content)} />, [openedPhoto]);
@@ -68,10 +74,10 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
       note: noteFor(item.opened.state),
       photo: content === null || content.photo === null ? null : <MessagePhoto key={content.photo.id} alt={`Photo from ${mine ? 'you' : name}`} load={() => load(content)} />,
       receipt: mine && !item.removed ? <span>{item.read === true ? 'Read' : 'Sent'}</span> : null,
-      onOptions: mine && !item.removed ? () => setPicked(item.id) : null,
+      onOptions: item.removed || !mine && content === null ? null : () => setPicked(item.id), pinned: pinnedIds.has(item.id),
       // A message that could not be opened was not read.
       seen: mine || content === null ? null : { me, id: item.id, version: item.version } };
-  }), [thread.items, thread.older, byId, me, name, canWrite, answer, load, small]);
+  }), [thread.items, thread.older, byId, me, name, canWrite, answer, load, small, pinnedIds]);
 
   const sealed = useRef(new Map<string, { envelope?: MsgEnvelope; photo?: { readonly bytes: Blob; readonly ref: PrivatePhoto } }>());
   /** The other person's key in use now, or a refusal. */
@@ -141,6 +147,8 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
     resealed.current = null;
     onChanged();
   }
+  /** The server is told which message is pinned, never what it says. */
+  async function pin(item: OpenedMessage, on: boolean) { try { await send(`${API}/items/${item.id}`, 'PATCH', { pinned: on }); } finally { void refresh(true); } }
   async function remove(item: OpenedMessage) {
     await send(`${API}/items/${item.id}`, 'DELETE');
     opened.current.delete(item.id);
@@ -152,7 +160,8 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
     <RoomHead title={name === '' ? 'Private chat' : name} guest={talk?.chat.other.guest ?? false} sub={name === '' ? 'Only you two can read this chat.' : `Private. Only you and ${first} can read this chat.`} wide={wide} backHref={backHref}>
       {talk !== null && <button type="button" className="msg-options msg-options--head" aria-label="Chat options" onClick={() => setPanel('options')}><span aria-hidden="true">•••</span></button>}</RoomHead>
     {problem !== '' && <p role="alert" className="msg-problem msg-problem--bar">{problem}</p>}
-    <MessageList names={false} thread={thread} rows={rows} unread={startUnread ?? 0} label={`Messages with ${name}`} empty={why === null ? `No messages yet. Write to ${first}.` : 'No messages yet.'} onOlder={() => void loadOlder()} onRetry={() => void refresh(true)} onFind={find} />
+    <MessageList names={false} thread={thread} rows={rows} unread={startUnread ?? 0} label={`Messages with ${name}`} empty={why === null ? `No messages yet. Write to ${first}.` : 'No messages yet.'} onOlder={() => void loadOlder()} onRetry={() => void refresh(true)} onFind={find}
+      pinned={{ posts: [], postHref: () => '', pins: pins.map(({ message, by }) => { const words = originalOf(message, me, name); return { id: message.id, who: words.mine ? 'You' : words.who, line: quoteOf(message.id, words).line, by: by === me ? 'you' : name }; }) }} />
     {older !== null ? <div className="msg-closed" role="region" aria-label="Sending is stopped">{older}</div> : thread.phase === 'ready' && talk !== null && (why === null
       ? <Composer keepAs={keepAs} reply={target === null ? null : { ...target, ...replyBar(answered === undefined ? null : originalOf(answered, me, name)), photo: small(answered) }} onReplyDone={drop} onReplyKept={bring} label={`Message to ${name}`} ids={ids} onSend={post} onProblem={error => keyChanged(error, 'Not sent.')} onPhone={!onlyInThisTab(me, accountKey.keyId)} />
       : <div className="msg-closed" role="region" aria-label="Sending is stopped">
@@ -166,9 +175,10 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
       <button type="button" className="module-button module-button--secondary" disabled={activeKey(talk.contact.theirs) === null} onClick={() => setPanel('number')}>Check security number</button>
       <button type="button" className="module-button module-button--secondary msg-danger" disabled={busy} onClick={() => void block(!talk.chat.blocked_by_me)}>{talk.chat.blocked_by_me ? 'Unblock' : 'Block'} {first}</button><Limits /></div></ModalDialog>}
     {panel === 'number' && talk !== null && <SecurityNumber mine={accountKey.keyId} theirs={activeKey(talk.contact.theirs)?.key_id ?? null} first={first} onClose={() => setPanel(null)} />}
-    {own !== undefined && own.sender_user_id === me && <MessageOptions key={own.id} text={ownWords?.text ?? ''} line={ownWords === null ? '' : messageLine(ownWords.text, ownWords.photo !== null)} removed={own.removed} removedFor={first}
+    {own !== undefined && <MessageOptions key={own.id} from={own.sender_user_id === me ? null : name}
+      pin={own.removed || !canWrite && !pinnedIds.has(own.id) ? null : { on: pinnedIds.has(own.id), by: pinnedIds.has(own.id) ? pins.find(item => item.message.id === own.id)?.by === me ? 'you' : name : null, set: on => pin(own, on) }} text={ownWords?.text ?? ''} line={ownWords === null ? '' : messageLine(ownWords.text, ownWords.photo !== null)} removed={own.removed} removedFor={first}
       onClose={() => setPicked(null)} onReply={ownWords === null || !canWrite ? null : () => { setPicked(null); answer(own.id); }}
-      edit={ownWords === null || !canWrite ? null : { hint: `${first} will see “Edited” next to it.`, mayBeEmpty: ownWords.photo !== null, save: text => edit(own, text), problem: error => keyChanged(error, 'Not saved.') }} remove={() => remove(own)} />}
+      edit={own.sender_user_id !== me || ownWords === null || !canWrite ? null : { hint: `${first} will see “Edited” next to it.`, mayBeEmpty: ownWords.photo !== null, save: text => edit(own, text), problem: error => keyChanged(error, 'Not saved.') }} remove={own.sender_user_id === me ? () => remove(own) : null} />}
   </section>;
 }
 function SecurityNumber({ mine, theirs, first, onClose }: { readonly mine: string; readonly theirs: string | null; readonly first: string; readonly onClose: () => void }) {

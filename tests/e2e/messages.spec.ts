@@ -815,3 +815,50 @@ test('An open chat fills just what can be seen when the keyboard is open: the he
     expect(await page.evaluate(() => [document.documentElement.style.getPropertyValue('--msg-height'), getComputedStyle(document.documentElement).overflowY === 'hidden'])).toEqual(['', false]);
   } finally { await close(at, sara.context); }
 });
+
+test('Anyone in a chat pins a message; pinned announcements stay above it; three at most; a private pin is never told in words', async ({ browser }, info) => {
+  test.setTimeout(300_000);
+  const at = await world('pins'), adam = await as(browser, at.adam), sara = await as(browser, at.sara), omar = await as(browser, at.omar), shots = process.env.MESSAGES_SHOTS, team = `${home(at)}&view=team`;
+  const shot = async (page: Page, name: string) => { await page.waitForTimeout(250); await page.screenshot({ path: shots ? `${shots}/${name}.png` : info.outputPath(`${name}.png`) }); expect(await fits(page), name).toBe(true); expect(await small(page), name).toEqual([]); };
+  const looks = async (page: Page, name: string) => { for (const [width, height] of [[390, 844], [320, 640], [1280, 820]] as const) for (const theme of ['light', 'dark'] as const) { await page.setViewportSize({ width, height }); await page.emulateMedia({ colorScheme: theme }); await shot(page, `${name}-${width}-${theme}`); } await page.setViewportSize({ width: 390, height: 844 }); await page.emulateMedia({ colorScheme: 'light' }); };
+  const pins = (page: Page) => page.getByRole('region', { name: 'Pinned' }), options = async (page: Page, text: string) => { await bubble(page, text).getByRole('button', { name: /^Options for/u }).click(); return page.getByRole('dialog'); };
+  const pin = async (page: Page, text: string, button = 'Pin to the top') => { const sheet = await options(page, text); await sheet.getByRole('button', { name: button, exact: true }).click(); await expect(sheet).toHaveCount(0); };
+  try {
+    await omar.page.goto(team); await say(omar.page, 'The new door code is with Sara. Ask her before your shift.');
+    for (let n = 1; n <= 54; n += 1) expect((await omar.page.evaluate(async ([location, id, body]) => (await fetch('/api/v1/messages/team', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, location_id: location, body }) })).status, [at.location, randomUUID(), `Delivery ${n} is in`] as const))).toBeLessThan(300);
+    await adam.page.goto(team); await expect(pins(adam.page)).toHaveCount(0);
+    // An employee pins somebody else's message, and it shows on the other phone by itself.
+    const sheet = await options(adam.page, 'Delivery 54'); await expect(sheet).toContainText('Message from Omar Khalil'); await expect(sheet.getByRole('button', { name: 'Edit' })).toHaveCount(0); await expect(sheet.getByRole('button', { name: 'Delete' })).toHaveCount(0); await expect(sheet.getByRole('button', { name: 'Who read this' })).toHaveCount(0);
+    await shot(adam.page, 'pin-sheet-390'); await sheet.getByRole('button', { name: 'Pin to the top' }).click();
+    await expect(pins(adam.page)).toContainText('Delivery 54 is in'); await expect(bubble(adam.page, 'Delivery 54')).toContainText('Pinned'); await expect(pins(omar.page)).toContainText('Delivery 54 is in', { timeout: 12_000 });
+    // Far up, not loaded yet: tapping the pin goes to it.
+    await omar.page.goto(team); const list = omar.page.locator('.msg-list'); await expect(bubble(omar.page, 'Delivery 54')).toBeVisible();
+    await expect(async () => { await list.evaluate(element => { element.scrollTop = 0; }); const older = omar.page.getByRole('button', { name: /older/iu }); if (await older.count() > 0) await older.first().click(); await expect(bubble(omar.page, 'The new door code')).toHaveCount(1, { timeout: 1500 }); }).toPass();
+    await pin(omar.page, 'The new door code'); await adam.page.reload(); await expect(bubble(adam.page, 'The new door code')).toHaveCount(0);
+    await pins(adam.page).getByRole('button', { name: /The new door code/u }).click(); await expect(bubble(adam.page, 'The new door code')).toHaveClass(/--found/u); await expect(bubble(adam.page, 'The new door code')).toBeInViewport();
+    // The announcement a manager pinned comes first, above both; the third is allowed and the fourth is not.
+    await sara.page.goto(`${home(at)}`); await sara.page.getByRole('link', { name: 'New announcement' }).click(); await sara.page.getByLabel('Title').fill('Inspection on Monday at 9'); await sara.page.getByLabel('Message', { exact: true }).fill('Please have the binders ready.'); await sara.page.getByRole('switch', { name: 'Pin to the top' }).click(); await sara.page.getByRole('button', { name: 'Post', exact: true }).click(); await expect(sara.page.getByRole('link', { name: 'Inspection on Monday' }).first()).toBeVisible();
+    await adam.page.goto(team); await expect(pins(adam.page).getByRole('listitem')).toHaveCount(2); await expect(pins(adam.page).getByRole('listitem').first()).toContainText('Announcement'); await expect(pins(adam.page).getByRole('listitem').first()).toContainText('Inspection on Monday at 9'); await expect(pins(adam.page).getByRole('listitem').nth(1)).toContainText('The new door code');
+    await looks(adam.page, 'pins');
+    await pins(adam.page).getByRole('button', { name: 'Show all 3 pinned' }).click(); await expect(pins(adam.page).getByRole('listitem')).toHaveCount(3); await looks(adam.page, 'pins-all'); await pins(adam.page).getByRole('button', { name: 'Show less' }).click();
+    await pin(adam.page, 'Delivery 53'); const full = await options(adam.page, 'Delivery 52'); await full.getByRole('button', { name: 'Pin to the top' }).click(); await expect(full.getByRole('alert')).toContainText('3 messages are already pinned here. Unpin one first.'); await adam.page.keyboard.press('Escape');
+    // Someone else takes one away; a deleted one goes by itself; the announcement opens.
+    await sara.page.goto(team); const pinned = await options(sara.page, 'Delivery 54'); await expect(pinned).toContainText('Pinned by Adam Diaz'); await pinned.getByRole('button', { name: 'Unpin' }).click(); await expect(pinned).toHaveCount(0); await expect(bubble(sara.page, 'Delivery 54')).not.toContainText('Pinned');
+    await omar.page.goto(team); await deleteOwn(omar.page, 'Delivery 53'); await omar.page.reload(); await expect(pins(omar.page).getByRole('listitem')).toHaveCount(2); await expect(pins(omar.page).getByRole('button', { name: /Show all/u })).toHaveCount(0);
+    await pins(omar.page).getByRole('link', { name: /Inspection on Monday/u }).click(); await expect(omar.page.getByText('Please have the binders ready.')).toBeVisible();
+    // Keyboard open: one line only, so the messages keep their room.
+    await adam.page.reload(); await expect(pins(adam.page).getByRole('listitem')).toHaveCount(2);
+    await adam.page.evaluate(() => { const view = window.visualViewport; if (view === null) return; Object.defineProperty(view, 'height', { configurable: true, value: 430 }); view.dispatchEvent(new Event('resize')); });
+    await expect(pins(adam.page).getByRole('listitem')).toHaveCount(1); await expect(pins(adam.page)).toContainText('Inspection on Monday at 9'); await expect(composer(adam.page)).toBeInViewport();
+    await adam.page.screenshot({ path: shots ? `${shots}/pins-keyboard.png` : info.outputPath('pins-keyboard.png'), clip: { x: 0, y: 0, width: 390, height: 430 } });
+
+    // Private: the server is told which one, never what it says.
+    await adam.page.goto(home(at)); await openPrivate(adam.page, 'Sara Haddad'); await setUp(adam.page); await notNow(adam.page);
+    await sara.page.goto(home(at)); await openPrivate(sara.page, 'Adam Diaz'); await setUp(sara.page); await notNow(sara.page); await expect(composer(adam.page)).toBeVisible({ timeout: 12_000 });
+    await say(adam.page, 'My new number starts Monday'); await expect(bubble(sara.page, 'My new number')).toBeVisible({ timeout: 12_000 });
+    const asked = sara.page.waitForRequest(request => request.method() === 'PATCH'), answer = sara.page.waitForResponse(response => new URL(response.url()).pathname.startsWith('/api/v1/messages/private/') && response.request().method() === 'GET');
+    await pin(sara.page, 'My new number'); expect((await asked).postDataJSON()).toEqual({ pinned: true }); expect(await (await answer).text()).not.toContain('My new number');
+    await expect(pins(sara.page)).toContainText('My new number starts Monday'); await expect(pins(adam.page)).toContainText('My new number starts Monday', { timeout: 12_000 }); await expect(pins(adam.page)).toContainText('Pinned by Sara Haddad'); await looks(sara.page, 'pins-private');
+    await pin(adam.page, 'My new number', 'Unpin'); await expect(pins(adam.page)).toHaveCount(0); await expect(pins(sara.page)).toHaveCount(0, { timeout: 12_000 });
+  } finally { await close(at, adam.context, sara.context, omar.context); }
+});

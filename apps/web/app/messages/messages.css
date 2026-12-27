@@ -160,6 +160,16 @@ button.msg-quote { cursor: pointer; } @media (hover: hover) { button.msg-quote:h
 .msg-draft-photo { display: flex; align-items: center; gap: 12px; } .msg-draft-photo img { width: 72px; height: 72px; border-radius: 10px; object-fit: cover; }
 .msg-problem--bar { border-radius: 0; }
 
+/* What is pinned, above the messages. Announcements first, in the accent colour. */
+.msg-pins { flex: none; padding: 4px 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.msg-pins ul { display: grid; gap: 4px; max-height: 40dvh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.msg-pin { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; box-sizing: border-box; padding: 4px 10px; border: 0; border-radius: 10px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; line-height: 1.4; text-align: left; text-decoration: none; cursor: pointer; }
+.msg-pin--post { background: var(--accent-soft); } .msg-pin--post strong, .msg-pin__icon { color: var(--accent); }
+.msg-pin__icon { flex: none; } .msg-pin__text { display: grid; flex: 1; min-width: 0; }
+.msg-pin__text > strong, .msg-pin__text > span:not(.visually-hidden) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-pins__more { padding: 0 10px; font-size: 13px; }
+html[data-msg-short] .msg-pins li + li, html[data-msg-short] .msg-pins__more { display: none; }
+
 /* Phone and tablet: an open chat takes the whole screen, as drawn. */
 @media (max-width: 64rem) {
   .msg[data-inner] { gap: 0; }

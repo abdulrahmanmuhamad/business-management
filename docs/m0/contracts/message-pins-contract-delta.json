@@ -1,0 +1,22 @@
+{
+  "parent_blob": "91e6c1b3cce3da51511723aa960949e0ab80b7ba:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "bfd0b963d3cb5e97ca350bba56c4886ab1f399b926f5d587f51b47a4d8094b7c",
+  "new_operations": {
+    "patch /messages/items/{id}": "311861765370f51ab41d6928744c21081d31e88d97c125027be3323c0c565f82"
+  },
+  "new_schemas": {
+    "CodeMsgPinnedPost": "39e82562453455aeeeff3b31e84c1e495109c999ee7d694f4ee7ed6207acc82e",
+    "CodeMsgPrivatePin": "49219ed9e94289c6f6be6e9f506b704ca0e14d89d4cd36c9b401e452a384ecad",
+    "CodeMsgTeamPin": "8f5c29595fb7901aadfecd96ab76b6a8ae4752c518ba01a4061ff137ac848f87"
+  },
+  "changed_schemas": {
+    "CodeMsgPrivatePage": {
+      "before": "14b16cdbe2cb03a0a30918ae0e70756dff6a1596e48be7fa5008221a912e6166",
+      "after": "82dab7208a005096c27a49ea580632d71ec10f7fe413c6ca816b793b4e434811"
+    },
+    "CodeMsgTeamPage": {
+      "before": "c9b75e118c9bc38b51ec36be925b24e64a1b5798f2b998f137c55fca91e59349",
+      "after": "e115d3f9f44c57b69531865bc83f23a2ab344faf2269d5dbe7f27278ff23b2c2"
+    }
+  }
+}

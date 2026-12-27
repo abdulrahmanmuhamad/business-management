@@ -178,6 +178,8 @@ export async function loadDeviceKeys(userId: string): Promise<ReadonlyMap<string
   const record = await readRecord(userId).catch(() => undefined);
   return new Map([...Object.entries(record?.keys ?? {}).filter(([, key]) => usable(key)), ...(memory.get(userId)?.keys ?? [])]);
 }
+/** Is this key held by the tab alone (a shared phone, or a browser that would not store it)? Then unsent words are not stored either. */
+export function onlyInThisTab(userId: string, keyId: string): boolean { return memory.get(userId)?.keys.has(keyId) ?? false; }
 /** For sign-out: drops every key and contact held in this tab's memory, for everyone, at once. Stored keys stay. */
 export function forgetSharedPhoneKeys(): void { memory.clear(); current = null; signOuts += 1; }
 /** Removes everything about private chat for this person from this device, and every key in this tab's memory. */

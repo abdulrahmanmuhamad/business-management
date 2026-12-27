@@ -166,7 +166,9 @@ button.msg-quote { cursor: pointer; } @media (hover: hover) { button.msg-quote:h
   .app-shell:has(.msg[data-inner]) .return-navigation { display: none; }
   .app-shell__main:has(.msg[data-inner]) { padding-top: 6px; }
   .employee-shell:has(.msg[data-room]) .employee-bottom-navigation, .app-shell:has(.msg[data-room]) .top-bar { display: none; }
-  .app-shell .app-shell__main:has(.msg[data-room]), .employee-shell .app-shell__main:has(.msg[data-room]) { display: flex; flex-direction: column; height: 100dvh; box-sizing: border-box; padding: 0; }
+  .app-shell .app-shell__main:has(.msg[data-room]), .employee-shell .app-shell__main:has(.msg[data-room]) { position: fixed; z-index: 20; top: var(--msg-top, 0); right: 0; left: 0; display: flex; flex-direction: column; height: var(--msg-height, 100dvh); box-sizing: border-box; padding: 0; background: var(--surface-3); }
+  html:has(.msg[data-room]), html:has(.msg[data-room]) body { overflow: hidden; overscroll-behavior: none; }
+  .msg-list { overscroll-behavior: contain; }
   .app-shell__main:has(.msg[data-room]) > * + * { margin-top: 0; }
   .app-shell__main:has(.msg[data-room]) > :has(.msg), .msg[data-room], .msg[data-room] .msg-columns, .msg[data-room] .msg-pane { display: flex; flex: 1; flex-direction: column; min-height: 0; gap: 0; }
   .app-shell__main:has(.msg[data-room]) > :not(:has(.msg)) { flex: none; }

@@ -10,6 +10,7 @@ import { API } from './messages-api';
 import { messagesHref, placeFrom, type Place } from './model';
 import { NewPost, PostView } from './posts';
 import { PrivateRoom } from './private';
+import { useRoomFrame } from './room-frame';
 import { onRead } from './seen';
 import { TeamRoom } from './team';
 import { messagesChanged } from './unread';
@@ -31,6 +32,7 @@ export function MessagesApp({ locationId }: { readonly locationId: string }) {
   const go = useCallback((next: Place) => { window.history.pushState(null, '', messagesHref(locationId, next.view, next.id)); window.scrollTo(0, 0); }, [locationId]);
   const changed = useCallback(() => { void refresh(); messagesChanged(); }, [refresh]);
   useEffect(() => onRead(() => void refresh()), [refresh]);
+  useRoomFrame(home !== null && !wide && (place.view === 'team' || place.view === 'private'));
   // Links of this page change what it shows; anything else in the app still loads its own page.
   function follow(event: MouseEvent) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

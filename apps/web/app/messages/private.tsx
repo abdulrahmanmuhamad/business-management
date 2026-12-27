@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { MsgEnvelope, MsgPrivateChat, MsgPrivateMessage, MsgPublicKey } from '@bm/database';
 import { encryptMessage, encryptPhoto, securityNumber, type PrivatePhoto } from '../../lib/message-crypto';
-import { acceptContactKeys, loadDeviceKeys, type DeviceKey } from '../../lib/message-keys';
+import { acceptContactKeys, loadDeviceKeys, onlyInThisTab, type DeviceKey } from '../../lib/message-keys';
 import { ModalDialog } from '../modal-dialog';
 import { useConfirm } from '../confirm-dialog';
 import { API, ApiRequestError, isStatus, send, sendPhoto, sendProblem } from './messages-api';
@@ -49,7 +49,7 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
   const ids = useMemo(() => new Set(thread.items.map(item => item.id)), [thread.items]);
   const name = talk?.chat.other.name ?? '', first = firstName(name);
   const why = talk === null ? null : sendBlock(talk.chat, activeKey(talk.contact.theirs), talk.contact.state), canWrite = talk !== null && why === null && older === null;
-  const keepAs = `${me}:private:${chatId}`, { target, answer, drop } = useReplyTarget(keepAs);
+  const keepAs = `${me}:private:${chatId}`, { target, answer, bring, drop } = useReplyTarget(keepAs);
   const byId = useMemo(() => new Map(thread.items.map(item => [item.id, item])), [thread.items]);
   const { load, opened: openedPhoto } = usePrivatePhotos(chatId, thread.items);
   /** The small photo of a message that is answered. Until the chat has loaded it there is a camera: a quote never asks for it. */
@@ -154,7 +154,7 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
     {problem !== '' && <p role="alert" className="msg-problem msg-problem--bar">{problem}</p>}
     <MessageList names={false} thread={thread} rows={rows} unread={startUnread ?? 0} label={`Messages with ${name}`} empty={why === null ? `No messages yet. Write to ${first}.` : 'No messages yet.'} onOlder={() => void loadOlder()} onRetry={() => void refresh(true)} onFind={find} />
     {older !== null ? <div className="msg-closed" role="region" aria-label="Sending is stopped">{older}</div> : thread.phase === 'ready' && talk !== null && (why === null
-      ? <Composer keepAs={keepAs} reply={target === null ? null : { ...target, ...replyBar(answered === undefined ? null : originalOf(answered, me, name)), photo: small(answered) }} onReplyDone={drop} label={`Message to ${name}`} ids={ids} onSend={post} onProblem={error => keyChanged(error, 'Not sent.')} privately />
+      ? <Composer keepAs={keepAs} reply={target === null ? null : { ...target, ...replyBar(answered === undefined ? null : originalOf(answered, me, name)), photo: small(answered) }} onReplyDone={drop} onReplyKept={bring} label={`Message to ${name}`} ids={ids} onSend={post} onProblem={error => keyChanged(error, 'Not sent.')} onPhone={!onlyInThisTab(me, accountKey.keyId)} />
       : <div className="msg-closed" role="region" aria-label="Sending is stopped">
         {why === 'blocked_by_me' && <><p>You blocked {first}.</p><button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void block(false)}>Unblock</button></>}
         {why === 'closed' && <p>You can&rsquo;t write here now. You two may no longer work at the same store, or this chat was turned off. You can still read it.</p>}

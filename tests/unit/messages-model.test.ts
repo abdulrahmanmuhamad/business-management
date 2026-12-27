@@ -118,7 +118,13 @@ describe('Messages: what the screens never do', () => {
   });
   it('keeps private chat away from the shared draft, saved-command and submission helpers', () => {
     for (const [name, text] of files.filter(([file]) => /^(private|key-setup|account-key|options|reply-target)/u.test(file))) expect(text, name).not.toMatch(/form-session|apiSend|useKept|KeptForm|intent/u);
-    expect(files.find(([name]) => name === 'room.tsx')?.[1]).toContain('ready: !privately');
+    // The box of a chat uses none of them either. Its unsent words stay on the phone, encrypted, and are never sent anywhere.
+    const source = (file: string) => files.find(([name]) => name === file)?.[1] ?? '';
+    for (const name of ['room.tsx', 'saved-draft.ts']) expect(source(name), name).not.toMatch(/form-session|apiSend|useKept|KeptForm|intent/u);
+    expect(source('saved-draft.ts')).not.toMatch(/fetch\(|messages-api|XMLHttpRequest|sendBeacon/u);
+    expect(source('saved-draft.ts')).toContain("generateKey({ name: 'AES-GCM', length: 256 }, false,"); expect(source('saved-draft.ts').match(/objectStore\(DRAFTS\)\.put\(([^)]*)\)/u)?.[1]).toBe('{ id, savedAt: Date.now(');
+    // On a shared phone private words are not stored at all.
+    expect(source('private.tsx')).toContain('onPhone={!onlyInThisTab(me, accountKey.keyId)}');
   });
   it('never asks the server for the original of a private reply', () => {
     // It is looked up among the pages on the screen; an address with its id would tell the server what is answered.

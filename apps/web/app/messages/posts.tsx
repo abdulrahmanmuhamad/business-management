@@ -1,8 +1,8 @@
 'use client';
+import { attemptAgain, useSavedDraft } from './saved-draft';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { MsgPost } from '@bm/database';
 import { useConfirm } from '../confirm-dialog';
-import { KeptNotice, useKeptState } from '../form-session';
 import { useToast } from '../toast';
 import { API, apiGet, isStatus, readProblem, send, sendPhoto, sendProblem } from './messages-api';
 import { attemptFor, receiptText, roleWord, whenText, type Attempt } from './model';
@@ -19,9 +19,9 @@ export function NewPost({ me, locationId, locationName, canPin, canUrgent, onPos
   const [title, setTitle] = useState(''), [body, setBody] = useState(''), [photo, setPhoto] = useState<File | null>(null), [pinned, setPinned] = useState(false), [urgent, setUrgent] = useState(false);
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState('');
   const attempt = useRef<Attempt | null>(null), sending = useRef(false), toast = useToast();
-  const [start] = useState({ title: '', body: '', pinned: false, urgent: false });
-  const kept = useKeptState({ kind: 'messages.announcement', path: `/api/v1/locations/${locationId}`, record: me, label: 'New announcement', value: { title, body, pinned, urgent }, initial: start,
-    restore: value => { setTitle(value.title); setBody(value.body); setPinned(value.pinned); setUrgent(value.urgent); } });
+  const [back, setBack] = useState(false);
+  const kept = useSavedDraft({ id: `${me}:post:${locationId}`, onPhone: true, value: { title, body, pinned, urgent }, photo, empty: title.trim() === '' && body.trim() === '' && photo === null,
+    restore: draft => { const { value } = draft; setTitle(value.title); setBody(value.body); setPinned(value.pinned); setUrgent(value.urgent); setPhoto(draft.photo); attempt.current = attemptAgain(draft.attempt, () => crypto.randomUUID()); setBack(true); } });
   async function post(event: FormEvent) {
     event.preventDefault();
     if (sending.current) return;
@@ -30,17 +30,18 @@ export function NewPost({ me, locationId, locationName, canPin, canUrgent, onPos
     const mine = attemptFor(attempt.current, JSON.stringify([title.trim(), body.trim(), pinned, urgent, photo === null ? null : [photo.name, photo.size, photo.lastModified]]), () => crypto.randomUUID());
     attempt.current = mine;
     try {
+      await kept.sending(mine);
       if (photo !== null && !mine.uploaded) {
         try { await sendPhoto({ location: locationId }, mine.photoId, 'image/jpeg', photo); } catch (error) { if (!isStatus(error, 409)) throw error; }
         mine.uploaded = true;
       }
       await send<MsgPost>(`${API}/posts?location=${locationId}`, 'POST', { id: mine.id, title: title.trim(), body: body.trim(), photo_id: photo === null ? null : mine.photoId, pinned: canPin && pinned, urgent: canUrgent && urgent }, mine.id);
-      kept.cancel(); toast.success(`Posted to everyone at ${locationName}.`); onPosted();
+      kept.drop(); toast.success(`Posted to everyone at ${locationName}.`); onPosted();
     } catch (error) { setProblem(sendProblem(error).replace(/^Not sent/u, 'Not posted').replace("won't be sent twice", "won't be posted twice").replace('press Try again', 'press Post again')); }
     finally { sending.current = false; setBusy(false); }
   }
   return <form className="msg-page" onSubmit={event => void post(event)}>
-    <h1>New announcement</h1><KeptNotice session={kept} />
+    <h1>New announcement</h1>{back && <p role="status" className="msg-note">This was not posted yet. Finish it, or press Cancel to remove it.</p>}
     <section className="msg-card msg-form"><p className="msg-to"><span>Goes to</span><strong>Everyone at {locationName}</strong></p>
       <label className="form-field">Title<input value={title} maxLength={120} onChange={event => setTitle(event.target.value)} readOnly={busy} /></label>
       <label className="form-field">Message<textarea rows={6} value={body} maxLength={4000} onChange={event => setBody(event.target.value)} readOnly={busy} /></label>
@@ -50,7 +51,7 @@ export function NewPost({ me, locationId, locationName, canPin, canUrgent, onPos
       {canUrgent && <Switch label="Urgent" help="Alerts phones even when people are off shift" on={urgent} onChange={setUrgent} disabled={busy} />}</section>}
     {problem !== '' && <p role="alert" className="msg-problem">{problem}</p>}
     <button type="submit" className="module-button msg-wide" disabled={busy}>{busy ? 'Posting…' : 'Post'}</button>
-    <button type="button" className="module-button module-button--secondary msg-wide" disabled={busy} onClick={() => { kept.cancel(); onCancel(); }}>Cancel</button></form>;
+    <button type="button" className="module-button module-button--secondary msg-wide" disabled={busy} onClick={() => { kept.drop(); onCancel(); }}>Cancel</button></form>;
 }
 
 export function PostView({ me, id, onChanged, onGone }: { readonly me: string; readonly id: string; readonly onChanged: () => void; readonly onGone: () => void }) {

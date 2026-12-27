@@ -140,6 +140,8 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   const [status, setStatus] = useState<ApiState>(idleState);
   const [busy, setBusy] = useState(false);
   const [denied, setDenied] = useState(false);
+  // Choosing a shift fills in Start and End, so the forms wait for the shifts: times typed before would be replaced.
+  const [shiftsRead, setShiftsRead] = useState(false);
 
   const endpoints = useMemo(() => ({
     assignments: `/api/v1/locations/${locationId}/assignments`,
@@ -201,7 +203,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     } catch (error) {
       if (g !== listEpoch.current) return;
       deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Workforce records could not be loaded." });
-    }
+    } finally { if (g === listEpoch.current) setShiftsRead(true); }
   }
 
   useEffect(() => {
@@ -408,7 +410,8 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   const managerChoices = shiftChoices(assignments, { membershipId: managerEmployee === undefined ? null : String(managerEmployee.membership_id ?? managerEmployee.subject_membership_id ?? ''), locationId },
     { timezone, showEarlier: showEarlierManager });
 
-  const ownTimeForm = (
+  const waiting = <p role="status" className="field-note">Loading your shifts…</p>;
+  const ownTimeForm = !shiftsRead ? waiting : (
         <KeptForm kind="hours.own-time" locationId={locationId} label="Time entry" className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "own")}>
           <h2>{personal ? 'Enter your time' : 'Own Time Log'}</h2>
           {personal && <p className="field-note">Choose your shift, then enter when you started and finished and any break. If you clocked in and only the start is wrong, use Fix my time on that day.</p>}
@@ -422,7 +425,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <button className="module-button" disabled={busy || personal && ownTimeAssignments.length === 0} type="submit">Send for approval</button>
         </KeptForm>
   );
-  const managerTimeForm = (
+  const managerTimeForm = !shiftsRead ? <p role="status" className="field-note">Loading the shifts…</p> : (
         <KeptForm kind="hours.manager-time" locationId={locationId} label="Manager time entry" id="manager-time-entry" className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "location")}>
           <h2>Manager Time Entry</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />

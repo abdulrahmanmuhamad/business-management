@@ -1,11 +1,10 @@
 'use client';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { useKeptState } from '../form-session';
 import { clock, attemptFor, dayName, draftSignature, firstUnread, type Attempt, type Quote } from './model';
 import { isStatus, sendProblem, uncertain } from './messages-api';
 import { GuestTag } from './readers';
 import { PhotoButton, PhotoDraft } from './photos';
-import { forgetPrivateDraft, usePrivateDraft } from './private-draft';
+import { attemptAgain, useSavedDraft } from './saved-draft';
 import { useSeen, type Seen } from './seen';
 import type { Found, Thread } from './use-thread';
 
@@ -152,10 +151,10 @@ export interface Draft { readonly attempt: Attempt; readonly text: string; reado
 export interface ReplyDraft { readonly id: string; readonly turn: number; readonly title: string; readonly line: string; /** Its small photo, when it has one. */ readonly photo: ReactNode }
 /**
  * The box at the bottom. What was typed stays in it until the message is really sent. The same words, photo and original keep the
- * same message id, so a second press after a lost answer never sends it twice. Typing is kept in this tab's memory only.
+ * same message id, so a second press after a lost answer never sends it twice. Typing is kept on the phone: saved-draft.ts.
  */
-export function Composer({ keepAs, label, ids, onSend, onProblem, reply, onReplyDone, needsText = false, privately = false }: {
-  /** A private chat: what is typed is kept by this page alone, in memory. */ readonly privately?: boolean;
+export function Composer({ keepAs, label, ids, onSend, onProblem, reply, onReplyDone, onReplyKept, needsText = false, onPhone = true }: {
+  /** False: what is typed is kept by this page alone, in memory (private chat on a shared phone). */ readonly onPhone?: boolean; /** Unsent words came back with the message they answer. */ readonly onReplyKept: (id: string) => void;
   readonly reply: ReplyDraft | null; /** The reply was sent, or let go. */ readonly onReplyDone: (id: string) => void;
   /** Team chat: a photo goes with a few words. */ readonly needsText?: boolean;
   readonly keepAs: string; readonly label: string; /** Messages already in the chat: a send whose answer was lost shows up here. */ readonly ids: ReadonlySet<string>;
@@ -165,11 +164,12 @@ export function Composer({ keepAs, label, ids, onSend, onProblem, reply, onReply
   const [pending, setPending] = useState<string | null>(null);
   const attempt = useRef<Attempt | null>(null), sending = useRef(false), field = useRef<HTMLTextAreaElement>(null), problemId = useId();
   const replyTo = reply?.id ?? null, signature = draftSignature(text, photo, replyTo);
-  // Team words use the app's in-tab memory with its "unsent" question. Private words stay out of every shared helper.
-  const kept = useKeptState({ kind: 'messages.composer', path: '', record: keepAs, label, value: text, initial: '', restore: setText, ready: !privately });
-  usePrivateDraft(privately ? keepAs : null, text, setText);
-  const clear = useRef(kept.cancel), done = useRef(onReplyDone);
-  useEffect(() => { clear.current = privately ? () => forgetPrivateDraft(keepAs) : kept.cancel; done.current = onReplyDone; });
+  const kept = useSavedDraft({ id: keepAs, onPhone, value: { text, replyTo }, photo, empty: text.trim() === '' && photo === null, restore: draft => {
+    setText(draft.value.text); setPhoto(draft.photo); if (draft.value.replyTo !== null) onReplyKept(draft.value.replyTo);
+    // Was it on its way when the page went? If it arrived it is in the chat, and the box empties itself.
+    attempt.current = attemptAgain(draft.attempt, () => crypto.randomUUID()); setPending(draft.attempt?.id ?? null); } });
+  const clear = useRef(kept.drop), done = useRef(onReplyDone);
+  useEffect(() => { clear.current = kept.drop; done.current = onReplyDone; });
   const sent = useCallback((answered: string | null) => { attempt.current = null; setPending(null); setProblem(''); setText(''); setPhoto(null); clear.current(); if (answered !== null) done.current(answered); }, []);
   // The answer was lost but the message is there: it was sent.
   useEffect(() => {
@@ -191,7 +191,7 @@ export function Composer({ keepAs, label, ids, onSend, onProblem, reply, onReply
     sending.current = true; setBusy(true); setProblem('');
     const mine = attemptFor(attempt.current, signature, () => crypto.randomUUID());
     attempt.current = mine;
-    try { await onSend({ attempt: mine, text: text.trim(), photo, replyTo }); sent(replyTo); field.current?.focus({ preventScroll: true }); }
+    try { await kept.sending(mine); await onSend({ attempt: mine, text: text.trim(), photo, replyTo }); sent(replyTo); field.current?.focus({ preventScroll: true }); }
     catch (error) { if (uncertain(error) || isStatus(error, 409)) setPending(mine.id); setProblem(onProblem?.(error) ?? sendProblem(error)); }
     finally { sending.current = false; setBusy(false); }
   }

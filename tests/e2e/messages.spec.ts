@@ -68,6 +68,13 @@ async function openPrivate(page: Page, name: string) {
 /** Touch targets under 44 px. */
 const small = (page: Page) => page.locator('.msg').evaluate(root => [...root.querySelectorAll<HTMLElement>('a, button, summary, input:not([type=file]):not([type=radio]), textarea')].filter(item => item.offsetParent !== null)
     .map(item => ({ name: (item.getAttribute('aria-label') ?? item.textContent ?? '').trim().slice(0, 40), box: item.getBoundingClientRect() })).filter(item => item.box.width > 0 && (item.box.height < 43.5 || item.box.width < 43.5)).map(item => `${item.name} ${Math.round(item.box.width)}x${Math.round(item.box.height)}`));
+/** What the phone keeps of unsent messages: how many records, and everything in them that can be read as text. */
+const draftsOnPhone = (page: Page) => page.evaluate(async () => {
+  if (!(await indexedDB.databases()).some(item => item.name === 'bm-message-drafts')) return { rows: 0, readable: '' };
+  const database = await new Promise<IDBDatabase>((resolve, reject) => { const open = indexedDB.open('bm-message-drafts'); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(new Error('storage')); });
+  const rows = await new Promise<{ id: string; data: ArrayBuffer }[]>((resolve, reject) => { const request = database.transaction('drafts').objectStore('drafts').getAll() as IDBRequest<{ id: string; data: ArrayBuffer }[]>; request.onsuccess = () => resolve(request.result); request.onerror = () => reject(new Error('storage')); });
+  database.close(); return { rows: rows.length, readable: rows.map(row => new TextDecoder().decode(row.data).replace(/[^\x20-\x7e]/gu, '')).join(' ') };
+});
 const chatId = (page: Page) => new URL(page.url()).searchParams.get('id') ?? '';
 
 test('Announcements: an employee posts, reading is recorded by itself, and only the poster learns who read it', async ({ browser }) => {
@@ -523,6 +530,7 @@ test('A shared phone: after Ann signs out, Ben finds no key, words or reading of
     const kept = await page.evaluate(async () => { if (!(await indexedDB.databases()).some(item => item.name === 'bm-messages')) return 0; const database = await new Promise<IDBDatabase>((resolve, reject) => { const open = indexedDB.open('bm-messages'); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(new Error('storage')); });
       const count = await new Promise<number>((resolve, reject) => { const request = database.transaction('keys').objectStore('keys').count(); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(new Error('storage')); }); database.close(); return count; });
     expect(kept).toBe(0);
+    expect(await draftsOnPhone(page)).toEqual({ rows: 0, readable: '' });
   } finally { await close(at, sara.context, context); }
 });
 
@@ -743,4 +751,67 @@ test('A reply to a photo shows a small copy of it, in team and private chat, and
     await looks(sara.page, 'photo-private');
     await sara.page.locator('.msg-bubble').filter({ hasText: 'It looks full to me.' }).locator('.msg-quote').click(); await expect(sara.page.getByRole('button', { name: 'Open Photo from you' })).toBeInViewport();
   } finally { await close(at, adam.context, sara.context); }
+});
+
+test('Unsent words stay after the page is reloaded: text, photo and what is answered, encrypted on the phone, and gone once sent', async ({ browser }) => {
+  test.setTimeout(240_000);
+  const at = await world('kept drafts'), adam = await as(browser, at.adam), sara = await as(browser, at.sara), omar = await as(browser, at.omar), { page } = adam, team = `${home(at)}&view=team`;
+  const asked: string[] = []; page.on('dialog', dialog => { asked.push(dialog.type()); void dialog.accept(); });
+  const kept = async (rows: number) => { await expect.poll(async () => (await draftsOnPhone(page)).rows).toBe(rows); };
+  try {
+    await sara.page.goto(team); await say(sara.page, 'Who ordered the drinks?');
+    await page.goto(team); await page.getByRole('button', { name: /^Reply to Sara/u }).click(); await composer(page).pressSequentially('Canada dry order');
+    await page.getByLabel('Choose a photo').setInputFiles({ name: 'order.png', mimeType: 'image/png', buffer: await picture(page) }); await expect(page.getByAltText('Photo to send')).toBeVisible(); await kept(2);
+    expect((await draftsOnPhone(page)).readable).not.toMatch(/Canada|order|JFIF/u); expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).not.toContain('Canada');
+    await page.reload(); await expect(composer(page)).toHaveValue('Canada dry order'); await expect(page.getByAltText('Photo to send')).toBeVisible(); await expect(page.locator('.msg-replying')).toContainText('Who ordered the drinks?');
+    await page.getByRole('button', { name: 'Send', exact: true }).click(); const sent = page.locator('.msg-bubble--mine').filter({ hasText: 'Canada dry order' }); await expect(sent).toHaveCount(1); await expect(sent.locator('.msg-quote')).toContainText('Who ordered'); await expect(sent.getByRole('button', { name: 'Open Photo from you' })).toBeVisible();
+    await kept(0); await page.reload(); await expect(sent).toHaveCount(1); await expect(composer(page)).toHaveValue('');
+    // Taken away by hand is taken away.
+    await composer(page).fill('Never mind'); await kept(1); await composer(page).fill(''); await kept(0); await page.reload(); await expect(sent).toHaveCount(1); await expect(composer(page)).toHaveValue('');
+
+    // The page goes while a message is on its way. It arrived: the box empties itself and there is one message.
+    const send = (url: URL) => url.pathname === '/api/v1/messages/team'; let went = false;
+    await page.route(send, async route => { if (route.request().method() !== 'POST') { await route.continue(); return; } await route.fetch(); went = true; });
+    await composer(page).fill('Sent as the page went'); await page.getByRole('button', { name: 'Send', exact: true }).click(); await expect.poll(() => went).toBe(true); await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.reload(); await expect(page.locator('.msg-bubble').filter({ hasText: 'Sent as the page went' })).toHaveCount(1); await expect(composer(page)).toHaveValue(''); await kept(0);
+    // It did not arrive: the words are there to send, once.
+    await page.route(send, async route => { if (route.request().method() === 'POST') return; await route.continue(); });
+    await composer(page).fill('This one was stuck'); await page.getByRole('button', { name: 'Send', exact: true }).click(); await expect(page.getByRole('button', { name: 'Sending…' })).toBeVisible(); await kept(1);
+    await page.reload(); await page.unrouteAll({ behavior: 'ignoreErrors' }); await expect(composer(page)).toHaveValue('This one was stuck'); await page.getByRole('button', { name: /^(Send|Try again)$/u }).click(); await expect(composer(page)).toHaveValue('');
+    expect((await at.inspect.query<{ body: string; n: number }>("SELECT body, count(*)::int AS n FROM bm.msg_messages WHERE tenant_id=$1 AND author_id=$2 GROUP BY body ORDER BY body", [at.target.tenantId, at.adam.userId])).rows).toEqual([{ body: 'Canada dry order', n: 1 }, { body: 'Sent as the page went', n: 1 }, { body: 'This one was stuck', n: 1 }]);
+
+    // A new announcement, with its switches and photo.
+    await page.goto(`${home(at)}&view=new`); await page.getByLabel('Title').fill('Christmas hours'); await page.getByLabel('Message', { exact: true }).fill('We close at 6.'); await kept(1);
+    await page.reload(); await expect(page.getByLabel('Title')).toHaveValue('Christmas hours'); await expect(page.locator('.msg-form textarea')).toHaveValue('We close at 6.'); await expect(page.getByText('This was not posted yet.')).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel' }).click(); await kept(0); await page.goto(`${home(at)}&view=new`); await expect(page.getByLabel('Title')).toHaveValue('');
+
+    // Private chat: the same on one's own phone, never readable. On a shared phone the words are not kept, and the browser asks first.
+    await sara.page.goto(home(at)); await openPrivate(sara.page, 'Adam Diaz'); await setUp(sara.page); await notNow(sara.page);
+    await page.goto(home(at)); await openPrivate(page, 'Sara Haddad'); await setUp(page); await notNow(page); await composer(page).fill('Private raise question'); await kept(1); expect((await draftsOnPhone(page)).readable).not.toMatch(/raise|question/u);
+    await page.reload(); await expect(composer(page)).toHaveValue('Private raise question'); expect(asked).toEqual([]); await say(page, 'Private raise question'); await kept(0);
+    await omar.page.goto(home(at)); await openPrivate(omar.page, 'Sara Haddad'); await setUp(omar.page, true); await notNow(omar.page); await composer(omar.page).click(); await composer(omar.page).pressSequentially('Shared phone words'); await omar.page.waitForTimeout(500);
+    expect(await draftsOnPhone(omar.page)).toEqual({ rows: 0, readable: '' }); const question = omar.page.waitForEvent('dialog'); void omar.page.reload().catch(() => undefined); const dialog = await question; expect(dialog.type()).toBe('beforeunload'); await dialog.accept();
+  } finally { await close(at, adam.context, sara.context, omar.context); }
+});
+
+test('An open chat fills just what can be seen when the keyboard is open: the header stays, no gap under the box, nothing slides', async ({ browser }, info) => {
+  test.setTimeout(120_000);
+  const at = await world('keyboard'), sara = await as(browser, at.sara), { page } = sara, shots = process.env.MESSAGES_SHOTS;
+  // The browser's keyboard can't be opened here, so what it reports is set by hand: a shorter visible part, slid down.
+  const visible = (height: number, top: number) => page.evaluate(([h, t]) => { const view = window.visualViewport; if (view === null) return; Object.defineProperty(view, 'height', { configurable: true, value: h }); Object.defineProperty(view, 'offsetTop', { configurable: true, value: t }); view.dispatchEvent(new Event('resize')); }, [height, top] as const);
+  const box = async (selector: string) => await page.locator(selector).evaluate(element => { const at = element.getBoundingClientRect(); return { top: Math.round(at.top), bottom: Math.round(at.bottom) }; });
+  try {
+    await page.goto(`${home(at)}&view=team`); for (let n = 1; n <= 12; n += 1) await say(page, `Line ${n}`);
+    for (const [height, top] of [[844, 0], [430, 0], [430, 90], [380, 0], [844, 0]] as const) {
+      await visible(height, top); await page.waitForTimeout(150);
+      expect((await box('.msg-room__head')).top, `header ${height}/${top}`).toBe(top); expect((await box('.msg-composer')).bottom, `box ${height}/${top}`).toBe(top + height);
+      await expect(page.locator('.msg-bubble').last()).toBeInViewport({ ratio: 0.9 });
+      if (height === 430 && top === 0) await page.screenshot({ path: shots ? `${shots}/keyboard-390.png` : info.outputPath('keyboard-390.png'), clip: { x: 0, y: 0, width: 390, height } });
+      // The page behind can't be moved.
+      await page.evaluate(() => { window.scrollTo(0, 400); }); expect(await page.evaluate(() => [window.scrollY, document.documentElement.scrollTop])).toEqual([0, 0]);
+    }
+    // Leaving the chat gives the page back.
+    await page.getByRole('link', { name: 'Back to messages' }).click(); await expect(page.getByRole('heading', { name: 'Messages', level: 1 })).toBeVisible();
+    expect(await page.evaluate(() => [document.documentElement.style.getPropertyValue('--msg-height'), getComputedStyle(document.documentElement).overflowY === 'hidden'])).toEqual(['', false]);
+  } finally { await close(at, sara.context); }
 });

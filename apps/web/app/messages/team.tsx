@@ -23,7 +23,7 @@ export function TeamRoom({ me, guest, locationId, locationName, people, unread, 
   const { thread, refresh, loadOlder, find, put } = useThread<MsgTeamMessage, MsgTeamMessage, TeamPage>(`${API}/team?location=${locationId}`,
     page => { setCount(page.people_count); return Promise.resolve(page.items); });
   const ids = useMemo(() => new Set(thread.items.map(item => item.id)), [thread.items]);
-  const keepAs = `${me}:team:${locationId}`, { target, answer, drop } = useReplyTarget(keepAs);
+  const keepAs = `${me}:team:${locationId}`, { target, answer, bring, drop } = useReplyTarget(keepAs);
   const byId = useMemo(() => new Map(thread.items.map(item => [item.id, item])), [thread.items]);
   const rows = useMemo(() => thread.items.map((item): RoomRow => { const original = item.reply_to === null ? null : quoted(item.reply_to, byId.get(item.reply_to.id)); return {
     id: item.id, seq: item.seq, mine: item.mine, who: nameAndRole(item.author), guest: item.author.guest, at: item.created_at, text: item.body ?? '', note: item.removed ? 'Message removed' : null,
@@ -56,7 +56,7 @@ export function TeamRoom({ me, guest, locationId, locationName, people, unread, 
   return <section className="msg-room" aria-label="Team chat">
     <RoomHead title={`${locationName} team`} sub={`${count} ${count === 1 ? 'person' : 'people'} at this store`} wide={wide} backHref={backHref} />
     <MessageList thread={thread} rows={rows} unread={startUnread} label={`Messages of ${locationName} team`} empty="No messages yet. Say hello to your team." onOlder={() => void loadOlder()} onRetry={() => void refresh(true)} onFind={find} start={guest ? 'You see messages sent since you joined.' : undefined} />
-    {thread.phase === 'ready' && <Composer keepAs={keepAs} reply={target === null ? null : { ...target, ...replyBar(replied), photo: small(replied) }} onReplyDone={drop} label={`Message to ${locationName} team`} ids={ids} onSend={post} needsText />}
+    {thread.phase === 'ready' && <Composer keepAs={keepAs} reply={target === null ? null : { ...target, ...replyBar(replied), photo: small(replied) }} onReplyDone={drop} onReplyKept={bring} label={`Message to ${locationName} team`} ids={ids} onSend={post} needsText />}
     {picked !== undefined && kind === 'read' && <ModalDialog panel title={picked.receipt === undefined ? 'Read by' : receiptText(picked.receipt)} onClose={() => setOpened(null)}><ReaderList id={picked.id} /></ModalDialog>}
     {picked !== undefined && kind === 'options' && <MessageOptions key={picked.id} text={picked.body ?? ''} line={messageLine(picked.body ?? '', picked.photo_id !== null)} removed={picked.removed} removedFor="Everyone"
       onClose={() => setOpened(null)} onReply={() => { setOpened(null); answer(picked.id); }} onReaders={() => setOpened(`read:${picked.id}`)}

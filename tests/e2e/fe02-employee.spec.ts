@@ -391,6 +391,8 @@ test('FE02 5d hours form shows the problem beside the field', async ({ browser }
   const context = await actorContext(browser, employee, 'UTC'), page = await context.newPage();
   try {
     await page.goto(`/workforce?location=${loc}`); await page.getByRole('button', { name: 'I forgot to clock in or out' }).click(); const time = form(page, 'Enter your time');
+    // The chosen shift fills in Start and End when the list arrives; typing before that is overwritten.
+    await expect(time.getByRole('combobox', { name: 'Shift', exact: true })).not.toHaveValue('');
     await time.getByLabel('Start', { exact: true }).fill('2026-11-07T09:00'); await time.getByLabel('End', { exact: true }).fill('2026-11-07T08:00');
     await time.getByRole('button', { name: 'Send for approval' }).click();
     const end = time.getByLabel('End', { exact: true });

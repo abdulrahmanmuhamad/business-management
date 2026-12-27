@@ -52,9 +52,9 @@ button, input, select { font: inherit; }
 .skip-link {
   position: fixed; z-index: 100; top: .75rem; left: .75rem; padding: var(--space-3) var(--space-4);
   border-radius: .55rem; background: var(--surface); color: var(--text); font-weight: 750;
-  box-shadow: 0 .5rem 1.5rem rgb(8 31 61 / 20%); transform: translateY(-150%);
+  transform: translateY(-150%);
 }
-.skip-link:focus { transform: translateY(0); }
+.skip-link:focus { box-shadow: 0 .5rem 1.5rem rgb(8 31 61 / 20%); transform: translateY(0); }
 
 .app-shell { display: grid; grid-template-columns: 17.5rem minmax(0, 1fr); min-height: 100vh; }
 .app-shell__workspace { min-width: 0; }

@@ -37,7 +37,7 @@ export function SecurityControls({initialName}:{readonly initialName:string}) {
     if (result.error !== null) { setMessage("You are still signed in. Check your connection, then try again."); return; }
     // Everything this tab holds for this person goes: Messages keys and words in memory, and typing that was never saved.
     // Then a full page load, so nothing in memory reaches the next person on the same phone.
-    forgetMessages();
+    await forgetMessages();
     window.location.assign(new URL("/sign-in", window.location.href).href);
   }
   async function updateProfile(event:FormEvent<HTMLFormElement>){

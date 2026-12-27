@@ -390,9 +390,12 @@ test('FE02 5d hours form shows the problem beside the field', async ({ browser }
   const employee = await createTenantActor(pool, target, 'employee', target.locations.slice(0, 2), 'fe02-field-errors-worker'); await published(pool, target, employee);
   const context = await actorContext(browser, employee, 'UTC'), page = await context.newPage();
   try {
+    let letShiftsIn = (): void => undefined; const held = new Promise<void>(resolve => { letShiftsIn = resolve; });
+    await page.route('**/api/v1/me/schedule?**', async route => { await held; await route.continue(); });
     await page.goto(`/workforce?location=${loc}`); await page.getByRole('button', { name: 'I forgot to clock in or out' }).click(); const time = form(page, 'Enter your time');
-    // The chosen shift fills in Start and End when the list arrives; typing before that is overwritten.
-    await expect(time.getByRole('combobox', { name: 'Shift', exact: true })).not.toHaveValue('');
+    // The form comes with its shifts, so the shift's times never replace what was typed.
+    await expect(time).toHaveCount(0); await expect(page.getByText('Loading your shifts…')).toBeVisible(); letShiftsIn();
+    expect(await time.getByRole('combobox', { name: 'Shift', exact: true }).inputValue()).not.toBe('');
     await time.getByLabel('Start', { exact: true }).fill('2026-11-07T09:00'); await time.getByLabel('End', { exact: true }).fill('2026-11-07T08:00');
     await time.getByRole('button', { name: 'Send for approval' }).click();
     const end = time.getByLabel('End', { exact: true });

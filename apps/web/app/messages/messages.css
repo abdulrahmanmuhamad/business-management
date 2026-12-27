@@ -133,6 +133,11 @@ button.msg-quote { cursor: pointer; } @media (hover: hover) { button.msg-quote:h
 .msg-bubble--mine button.msg-quote:focus-visible { outline-color: var(--on-accent); }
 .msg-quote__line, .msg-sheet__line { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .msg-quote__note { font-style: italic; font-synthesis: style; }
+.msg-quote--photo { grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 60px; padding-left: 8px; }
+.msg-quote__words { display: grid; gap: 1px; min-width: 0; }
+.msg-quote__photo { display: grid; place-items: center; flex: none; width: 44px; height: 44px; overflow: hidden; border-radius: 7px; background: var(--surface-2); color: var(--muted-text); }
+.msg-quote__photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.msg-replying--photo { padding-left: 8px; }
 .msg-bubble:focus { outline: none; }
 .msg-bubble--found .msg-bubble__box, .msg-bubble:focus-visible .msg-bubble__box { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
 .msg-replying { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 4px 8px 12px; border-radius: 12px; background: var(--accent-soft); font-size: 13px; line-height: 1.4; }

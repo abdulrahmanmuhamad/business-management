@@ -92,6 +92,13 @@ export function MessagePhoto({ src, load, alt }: { readonly src?: string; readon
     {open && shown !== null && <PhotoFull src={shown} alt={alt} onClose={() => setOpen(false)} />}
   </>;
 }
+/** The small photo of the message a reply answers. The words beside it say "Photo", so it is only a picture here. */
+export function QuotePhoto({ src, blob = null }: { readonly src?: string; readonly blob?: Blob | null }) {
+  const made = useObjectUrl(blob), shown = src ?? made, [failed, setFailed] = useState<string | null>(null);
+  return <span className="msg-quote__photo" aria-hidden="true">
+    {/* eslint-disable-next-line @next/next/no-img-element -- as above */}
+    {shown !== null && failed !== shown ? <img src={shown} alt="" loading="lazy" decoding="async" onError={() => setFailed(shown)} /> : <CameraIcon />}</span>;
+}
 function PhotoFull({ src, alt, onClose }: { readonly src: string; readonly alt: string; readonly onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null), [zoomed, setZoomed] = useState(false);
   useEffect(() => { const from = document.activeElement; dialog.current?.showModal(); return () => { if (from instanceof HTMLElement && from.isConnected) from.focus({ preventScroll: true }); }; }, []);

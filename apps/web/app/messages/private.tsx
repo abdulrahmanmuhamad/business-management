@@ -9,8 +9,9 @@ import { API, ApiRequestError, isStatus, send, sendPhoto, sendProblem } from './
 import { activeKey, firstName, messageLine, quoteOf, replyBar, sendBlock, type Original } from './model';
 import { MessageOptions } from './options';
 import { Limits } from './key-setup';
-import { MessagePhoto } from './photos';
-import { contactFrom, noteFor, openMessage, openPhoto, type Contact, type Opened, type OpenedMessage } from './private-open';
+import { MessagePhoto, QuotePhoto } from './photos';
+import { contactFrom, noteFor, openMessage, type Contact, type Opened, type OpenedMessage } from './private-open';
+import { usePrivatePhotos } from './private-photos';
 import { Composer, MessageList, RoomHead, type Draft, type RoomRow } from './room';
 import { useReplyTarget } from './reply-target';
 import { useThread, type Page } from './use-thread';
@@ -50,6 +51,9 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
   const why = talk === null ? null : sendBlock(talk.chat, activeKey(talk.contact.theirs), talk.contact.state), canWrite = talk !== null && why === null && older === null;
   const keepAs = `${me}:private:${chatId}`, { target, answer, drop } = useReplyTarget(keepAs);
   const byId = useMemo(() => new Map(thread.items.map(item => [item.id, item])), [thread.items]);
+  const { load, opened: openedPhoto } = usePrivatePhotos(chatId, thread.items);
+  /** The small photo of a message that is answered. Until the chat has loaded it there is a camera: a quote never asks for it. */
+  const small = useCallback((item: OpenedMessage | undefined) => item?.opened.state !== 'open' || item.opened.content.photo === null ? null : <QuotePhoto blob={openedPhoto(item.opened.content)} />, [openedPhoto]);
   const rows = useMemo(() => thread.items.map((item): RoomRow => {
     // Who sent it is decided here, not by a flag from the server.
     const mine = item.sender_user_id === me, content = item.opened.state === 'open' ? item.opened.content : null;
@@ -59,14 +63,15 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
       // From the version sealed into the message, not from a flag of the server.
       edited: content !== null && item.version > 1,
       quote: answers === undefined ? null : quoteOf(answers, original === undefined ? thread.older ? 'earlier' : 'gone' : original.seq < item.seq ? originalOf(original, me, name) : 'gone'),
+      quotePhoto: original !== undefined && original.seq < item.seq ? small(original) : null,
       onReply: mine || content === null || !canWrite ? null : () => answer(item.id),
       note: noteFor(item.opened.state),
-      photo: content === null || content.photo === null ? null : <MessagePhoto key={content.photo.id} alt={`Photo from ${mine ? 'you' : name}`} load={() => openPhoto(content, chatId)} />,
+      photo: content === null || content.photo === null ? null : <MessagePhoto key={content.photo.id} alt={`Photo from ${mine ? 'you' : name}`} load={() => load(content)} />,
       receipt: mine && !item.removed ? <span>{item.read === true ? 'Read' : 'Sent'}</span> : null,
       onOptions: mine && !item.removed ? () => setPicked(item.id) : null,
       // A message that could not be opened was not read.
       seen: mine || content === null ? null : { me, id: item.id, version: item.version } };
-  }), [thread.items, thread.older, byId, me, name, chatId, canWrite, answer]);
+  }), [thread.items, thread.older, byId, me, name, canWrite, answer, load, small]);
 
   const sealed = useRef(new Map<string, { envelope?: MsgEnvelope; photo?: { readonly bytes: Blob; readonly ref: PrivatePhoto } }>());
   /** The other person's key in use now, or a refusal. */
@@ -149,7 +154,7 @@ export function PrivateRoom({ chatId, me, accountKey, older, wide, backHref, onC
     {problem !== '' && <p role="alert" className="msg-problem msg-problem--bar">{problem}</p>}
     <MessageList names={false} thread={thread} rows={rows} unread={startUnread ?? 0} label={`Messages with ${name}`} empty={why === null ? `No messages yet. Write to ${first}.` : 'No messages yet.'} onOlder={() => void loadOlder()} onRetry={() => void refresh(true)} onFind={find} />
     {older !== null ? <div className="msg-closed" role="region" aria-label="Sending is stopped">{older}</div> : thread.phase === 'ready' && talk !== null && (why === null
-      ? <Composer keepAs={keepAs} reply={target === null ? null : { ...target, ...replyBar(answered === undefined ? null : originalOf(answered, me, name)) }} onReplyDone={drop} label={`Message to ${name}`} ids={ids} onSend={post} onProblem={error => keyChanged(error, 'Not sent.')} privately />
+      ? <Composer keepAs={keepAs} reply={target === null ? null : { ...target, ...replyBar(answered === undefined ? null : originalOf(answered, me, name)), photo: small(answered) }} onReplyDone={drop} label={`Message to ${name}`} ids={ids} onSend={post} onProblem={error => keyChanged(error, 'Not sent.')} privately />
       : <div className="msg-closed" role="region" aria-label="Sending is stopped">
         {why === 'blocked_by_me' && <><p>You blocked {first}.</p><button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void block(false)}>Unblock</button></>}
         {why === 'closed' && <p>You can&rsquo;t write here now. You two may no longer work at the same store, or this chat was turned off. You can still read it.</p>}

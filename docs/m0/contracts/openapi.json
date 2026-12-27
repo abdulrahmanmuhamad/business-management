@@ -118816,6 +118816,12 @@
           "photo": {
             "type": "boolean"
           },
+          "photo_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "removed": {
             "type": "boolean"
           },
@@ -118828,6 +118834,7 @@
           "mine",
           "body",
           "photo",
+          "photo_id",
           "removed",
           "version"
         ],

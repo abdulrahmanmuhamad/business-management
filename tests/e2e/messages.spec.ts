@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { encryptMessage, generateAccountKey } from '../../apps/web/lib/message-crypto';
 import { actorContext, createHttpTenant, createSupportActor, createTenantActor, inspectionPool, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
 import { openPersonAccess } from './owner-access-helpers';
@@ -700,4 +700,47 @@ test('A guest sees Messages from the day they got access, and everyone sees who 
       await page.goto(home(at)); await expect(page.getByRole('link', { name: 'Freezer is fixed' })).toBeVisible(); await shot(page, `guests-home-${who}-${width}-${theme}`);
     }
   } finally { await close(at, ...open); }
+});
+
+test('A reply to a photo shows a small copy of it, in team and private chat, and never tells the server which private photo it answers', async ({ browser }, info) => {
+  test.setTimeout(240_000);
+  const at = await world('photo replies'), adam = await as(browser, at.adam), sara = await as(browser, at.sara), shots = process.env.MESSAGES_SHOTS, team = `${home(at)}&view=team`;
+  const bubble = (page: Page, text: string) => page.locator('.msg-bubble').filter({ has: page.locator('.msg-bubble__box > p', { hasText: text }) }), thumb = (page: Page, text: string) => bubble(page, text).locator('.msg-quote__photo img');
+  const loaded = async (image: Locator) => { await expect(image).toBeVisible(); await expect.poll(() => image.evaluate(element => element instanceof HTMLImageElement ? element.naturalWidth : 0)).toBeGreaterThan(0); };
+  const add = async (page: Page, words: string) => { await page.getByLabel('Choose a photo').setInputFiles({ name: 'cooler.png', mimeType: 'image/png', buffer: await picture(page) }); await expect(page.getByAltText('Photo to send')).toBeVisible();
+    if (words !== '') { await say(page, words); return; } await page.getByRole('button', { name: 'Send', exact: true }).click(); await expect(page.getByAltText('Photo to send')).toHaveCount(0, { timeout: 15_000 }); };
+  const looks = async (page: Page, name: string) => { for (const [width, height] of [[390, 844], [320, 640], [1280, 820]] as const) for (const theme of ['light', 'dark'] as const) {
+    await page.setViewportSize({ width, height }); await page.emulateMedia({ colorScheme: theme }); await page.waitForTimeout(300);
+    await page.screenshot({ path: shots ? `${shots}/${name}-${width}-${theme}.png` : info.outputPath(`${name}-${width}-${theme}.png`) }); expect(await fits(page), name).toBe(true); expect(await small(page), name).toEqual([]); }
+    await page.setViewportSize({ width: 390, height: 844 }); await page.emulateMedia({ colorScheme: 'light' }); };
+  try {
+    // Team chat: in the bar, in the quote, also far from the original, and gone with it.
+    await sara.page.goto(team); await add(sara.page, 'Cooler 2 this morning.'); await adam.page.goto(team);
+    await bubble(adam.page, 'Cooler 2').getByRole('button', { name: /^Reply/u }).click(); const bar = adam.page.locator('.msg-replying');
+    await expect(bar).toContainText('Cooler 2 this morning.'); await loaded(bar.locator('.msg-quote__photo img')); await looks(adam.page, 'photo-replying');
+    await say(adam.page, 'That is too warm.'); await expect(bar).toHaveCount(0); await loaded(thumb(adam.page, 'That is too warm.'));
+    await bubble(adam.page, 'Cooler 2').getByRole('button', { name: /^Reply/u }).click(); await add(adam.page, 'It is cold again now.');
+    await refresh(sara.page); await loaded(thumb(sara.page, 'That is too warm.')); await loaded(thumb(sara.page, 'It is cold again now.')); await expect(bubble(sara.page, 'It is cold again now.').getByRole('button', { name: 'Open Photo from Adam Diaz' }).locator('img')).toBeVisible();
+    await looks(sara.page, 'photo-team');
+    await bubble(sara.page, 'That is too warm.').locator('.msg-quote').click(); await expect(bubble(sara.page, 'Cooler 2')).toBeFocused();
+    const cooler = (await at.inspect.query<{ id: string }>("SELECT id FROM bm.msg_messages WHERE tenant_id=$1 AND body='Cooler 2 this morning.'", [at.target.tenantId])).rows[0]?.id ?? '';
+    expect((await sara.page.request.delete(`/api/v1/messages/items/${cooler}`, { headers: { origin: new URL(sara.page.url()).origin } })).ok()).toBe(true);
+    await adam.page.reload(); await expect(bubble(adam.page, 'That is too warm.').locator('.msg-quote')).toContainText('Message removed'); await expect(thumb(adam.page, 'That is too warm.')).toHaveCount(0);
+
+    // Private chat: the same look, from what the phone has already opened.
+    await sara.page.goto(home(at)); await openPrivate(sara.page, 'Adam Diaz'); await setUp(sara.page); await notNow(sara.page); await adam.page.goto(home(at)); await openPrivate(adam.page, 'Sara Haddad'); await setUp(adam.page); await notNow(adam.page);
+    const chat = adam.page.url(); await sara.page.goto(chat); await say(sara.page, 'Can you check the shelf?'); await add(sara.page, '');
+    // The photo is far above when the answer arrives.
+    for (let n = 1; n <= 9; n += 1) await say(sara.page, `Line ${n}`);
+    await adam.page.goto(chat); await expect(bubble(adam.page, 'Line 9')).toBeVisible();
+    await adam.page.locator('.msg-bubble').filter({ has: adam.page.locator('.msg-photo') }).getByRole('button', { name: /^Reply/u }).click(); await expect(bar).toContainText('Photo'); await loaded(bar.locator('.msg-quote__photo img'));
+    // Sara's fresh page asks for the photo as soon as the chat opens, before anything answers it...
+    const asked: string[] = []; sara.page.on('request', request => { if (request.url().includes('/messages/photos/')) asked.push(request.url()); });
+    await sara.page.reload(); await expect(bubble(sara.page, 'Line 9')).toBeVisible(); await expect.poll(() => asked.length).toBe(1);
+    await say(adam.page, 'It looks full to me.'); await loaded(thumb(adam.page, 'It looks full to me.'));
+    // ...and nothing more when the answer comes, though its small copy shows.
+    await refresh(sara.page); await loaded(thumb(sara.page, 'It looks full to me.')); await sara.page.waitForTimeout(500); expect(asked).toHaveLength(1);
+    await looks(sara.page, 'photo-private');
+    await sara.page.locator('.msg-bubble').filter({ hasText: 'It looks full to me.' }).locator('.msg-quote').click(); await expect(sara.page.getByRole('button', { name: 'Open Photo from you' })).toBeInViewport();
+  } finally { await close(at, adam.context, sara.context); }
 });

@@ -16,16 +16,19 @@ export interface RoomRow {
   /** Only on one's own messages. */
   readonly receipt: ReactNode; readonly onOptions: (() => void) | null;
   /** What this message answers, or null. */
-  readonly quote: Quote | null;
+  readonly quote: Quote | null; /** The small photo of that message, when it has one to show. */ readonly quotePhoto: ReactNode;
   /** Only on other people's messages that can be answered now. */
   readonly onReply: (() => void) | null;
   /** Null for one's own and for anything not really shown. */
   readonly seen: Seen | null;
 }
 
-function QuoteBox({ quote, onOpen }: { readonly quote: Quote; readonly onOpen: () => void }) {
-  const inside = <><span className="visually-hidden">In reply to: </span>{quote.who !== null && <strong>{quote.who}</strong>}<span className={quote.who === null ? 'msg-quote__note' : 'msg-quote__line'}>{quote.line}</span></>;
-  return quote.there ? <button type="button" className="msg-quote" onClick={onOpen}>{inside}</button> : <div className="msg-quote">{inside}</div>;
+/** For a screen reader, which does not get the small photo. */
+function PhotoWord({ photo, line }: { readonly photo: ReactNode; readonly line: string }) { return photo !== null && line !== 'Photo' ? <span className="visually-hidden">Photo: </span> : null; }
+function QuoteBox({ quote, photo, onOpen }: { readonly quote: Quote; readonly photo: ReactNode; readonly onOpen: () => void }) {
+  const words = <><span className="visually-hidden">In reply to: </span>{quote.who !== null && <strong>{quote.who}</strong>}<span className={quote.who === null ? 'msg-quote__note' : 'msg-quote__line'}><PhotoWord photo={photo} line={quote.line} />{quote.line}</span></>;
+  const look = photo === null ? 'msg-quote' : 'msg-quote msg-quote--photo', inside = photo === null ? words : <>{photo}<span className="msg-quote__words">{words}</span></>;
+  return quote.there ? <button type="button" className={look} onClick={onOpen}>{inside}</button> : <div className={look}>{inside}</div>;
 }
 function Bubble({ row, showWho, found, onQuote }: { readonly row: RoomRow; readonly showWho: boolean; readonly found: boolean; readonly onQuote: (id: string) => void }) {
   const seen = useSeen(row.seen);
@@ -33,7 +36,7 @@ function Bubble({ row, showWho, found, onQuote }: { readonly row: RoomRow; reado
     {showWho && <span className="msg-bubble__who">{row.who}<GuestTag person={row} /></span>}
     <div className={`msg-bubble__box${row.note === null ? '' : ' msg-bubble__box--note'}`}>
       {row.mine && <span className="visually-hidden">You: </span>}
-      {row.note ?? <>{row.quote !== null && <QuoteBox quote={row.quote} onOpen={() => { if (row.quote !== null) onQuote(row.quote.id); }} />}{row.photo}{row.text !== '' && <p>{row.text}</p>}</>}</div>
+      {row.note ?? <>{row.quote !== null && <QuoteBox quote={row.quote} photo={row.quotePhoto} onOpen={() => { if (row.quote !== null) onQuote(row.quote.id); }} />}{row.photo}{row.text !== '' && <p>{row.text}</p>}</>}</div>
     <span className={`msg-bubble__meta${row.onReply === null ? '' : ' msg-bubble__meta--reply'}`}><time dateTime={row.at}>{clock(row.at)}</time>{row.edited && row.note === null && <span>Edited</span>}{row.receipt}
       {row.onReply !== null && <button type="button" className="msg-reply" aria-label={`Reply to ${row.who}, ${clock(row.at)}`} onClick={row.onReply}>Reply</button>}
       {row.onOptions !== null && <button type="button" className="msg-options" aria-label={`Options for your message of ${clock(row.at)}`} onClick={row.onOptions}><span aria-hidden="true">•••</span></button>}</span>
@@ -146,7 +149,7 @@ export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, on
 
 export interface Draft { readonly attempt: Attempt; readonly text: string; readonly photo: File | null; /** The message it answers. */ readonly replyTo: string | null }
 /** The message being answered, as shown above the box. `turn`: see reply-target.ts. */
-export interface ReplyDraft { readonly id: string; readonly turn: number; readonly title: string; readonly line: string }
+export interface ReplyDraft { readonly id: string; readonly turn: number; readonly title: string; readonly line: string; /** Its small photo, when it has one. */ readonly photo: ReactNode }
 /**
  * The box at the bottom. What was typed stays in it until the message is really sent. The same words, photo and original keep the
  * same message id, so a second press after a lost answer never sends it twice. Typing is kept in this tab's memory only.
@@ -194,7 +197,7 @@ export function Composer({ keepAs, label, ids, onSend, onProblem, reply, onReply
   }
   return <form className="msg-composer" aria-label={label} onSubmit={event => { event.preventDefault(); void submit(); }}>
     {problem !== '' && <p id={problemId} role="alert" className="msg-problem">{problem}</p>}
-    {reply !== null && <div className="msg-replying"><div role="status"><strong>{reply.title}</strong>{reply.line !== '' && <span>{reply.line}</span>}</div>
+    {reply !== null && <div className={`msg-replying${reply.photo === null ? '' : ' msg-replying--photo'}`}>{reply.photo}<div role="status"><strong>{reply.title}</strong>{reply.line !== '' && <span><PhotoWord photo={reply.photo} line={reply.line} />{reply.line}</span>}</div>
       <button type="button" aria-label="Cancel reply" disabled={busy} onClick={() => { onReplyDone(reply.id); setProblem(''); field.current?.focus({ preventScroll: true }); }}>
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M5 5l14 14M19 5L5 19" /></svg></button></div>}
     {photo !== null && <PhotoDraft file={photo} disabled={busy} onRemove={() => setPhoto(null)} />}

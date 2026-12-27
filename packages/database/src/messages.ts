@@ -47,11 +47,17 @@ export interface MsgHome {
   readonly private: readonly MsgPrivateChat[]; readonly key: { readonly ready: boolean; readonly key_id: string | null }; readonly me: MsgPerson;
 }
 export interface MsgPostPage { readonly items: readonly MsgPost[]; readonly next: string | null }
-export interface MsgTeamPage { readonly items: readonly MsgTeamMessage[]; readonly has_more: boolean; readonly people_count: number }
+/** Newest pin first, at most 3 for a chat. */
+export interface MsgTeamPin { readonly message: MsgTeamMessage; readonly by: MsgPerson }
+export interface MsgPrivatePin { readonly message: MsgPrivateMessage; readonly by_user_id: string }
+export interface MsgPinnedPost { readonly id: string; readonly title: string; readonly urgent: boolean }
+export interface MsgTeamPage { readonly items: readonly MsgTeamMessage[]; readonly has_more: boolean; readonly people_count: number;
+  /** The store's pinned announcements, newest first (at most 5): they come before the pins of the chat. */ readonly pinned_posts: readonly MsgPinnedPost[]; readonly pins: readonly MsgTeamPin[] }
 export interface MsgPrivatePage {
   readonly chat: MsgPrivateChat; readonly items: readonly MsgPrivateMessage[]; readonly has_more: boolean;
   /** On every page: the active keys and every key used by any message still kept in this chat. */
   readonly keys: { readonly mine: readonly MsgPublicKey[]; readonly theirs: readonly MsgPublicKey[] };
+  readonly pins: readonly MsgPrivatePin[];
 }
 export interface MsgReaders { readonly read: readonly { readonly person: MsgPerson; readonly at: string }[]; readonly not_yet: readonly MsgPerson[] }
 export interface MsgPersonRow extends MsgPerson { readonly has_key: boolean; readonly chat_id: string | null }
@@ -116,6 +122,9 @@ export const msgRead = (pool: DatabasePool, input: Session & { readonly ids: rea
   call<MsgOk>(pool, "SELECT bm.msg_read($1,$2::uuid[],$3::integer[]) AS result", [input.sessionId, [...input.ids], input.versions === undefined ? null : [...input.versions]]);
 export const msgRemove = (pool: DatabasePool, input: Session & { readonly id: string }) =>
   call<MsgOk>(pool, "SELECT bm.msg_remove($1,$2) AS result", [input.sessionId, input.id]);
+/** A team or private message, by anyone in that chat. BM409 msg_chat_pin_limit: 3 are pinned already; msg_changed: it was removed. */
+export const msgChatPin = (pool: DatabasePool, input: Session & { readonly id: string; readonly pinned: boolean }) =>
+  call<MsgOk>(pool, "SELECT bm.msg_chat_pin($1,$2,$3) AS result", [input.sessionId, input.id, input.pinned]);
 /** The author only; BM404 for anyone else. */
 export const msgReaders = (pool: DatabasePool, input: Session & { readonly id: string }) =>
   call<MsgReaders>(pool, "SELECT bm.msg_readers($1,$2) AS result", [input.sessionId, input.id]);

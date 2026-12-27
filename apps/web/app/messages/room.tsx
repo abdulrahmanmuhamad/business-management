@@ -1,5 +1,6 @@
 'use client';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { PinnedBar, type PinnedThings } from './pins';
 import { clock, attemptFor, dayName, draftSignature, firstUnread, type Attempt, type Quote } from './model';
 import { isStatus, sendProblem, uncertain } from './messages-api';
 import { GuestTag } from './readers';
@@ -12,8 +13,8 @@ export interface RoomRow {
   readonly id: string; readonly seq: number; readonly mine: boolean; readonly who: string; /** Their name carries the Guest mark. */ readonly guest: boolean; readonly at: string; readonly text: string;
   /** Shown instead of the text: removed, or a message that cannot be opened. */
   readonly note: string | null; readonly photo: ReactNode; readonly edited: boolean;
-  /** Only on one's own messages. */
-  readonly receipt: ReactNode; readonly onOptions: (() => void) | null;
+  /** Only on one's own messages. */ readonly receipt: ReactNode;
+  readonly onOptions: (() => void) | null; readonly pinned: boolean;
   /** What this message answers, or null. */
   readonly quote: Quote | null; /** The small photo of that message, when it has one to show. */ readonly quotePhoto: ReactNode;
   /** Only on other people's messages that can be answered now. */
@@ -36,9 +37,9 @@ function Bubble({ row, showWho, found, onQuote }: { readonly row: RoomRow; reado
     <div className={`msg-bubble__box${row.note === null ? '' : ' msg-bubble__box--note'}`}>
       {row.mine && <span className="visually-hidden">You: </span>}
       {row.note ?? <>{row.quote !== null && <QuoteBox quote={row.quote} photo={row.quotePhoto} onOpen={() => { if (row.quote !== null) onQuote(row.quote.id); }} />}{row.photo}{row.text !== '' && <p>{row.text}</p>}</>}</div>
-    <span className={`msg-bubble__meta${row.onReply === null ? '' : ' msg-bubble__meta--reply'}`}><time dateTime={row.at}>{clock(row.at)}</time>{row.edited && row.note === null && <span>Edited</span>}{row.receipt}
+    <span className={`msg-bubble__meta${row.onReply === null || row.onOptions !== null ? '' : ' msg-bubble__meta--reply'}`}><time dateTime={row.at}>{clock(row.at)}</time>{row.edited && row.note === null && <span>Edited</span>}{row.pinned && row.note === null && <span>Pinned</span>}{row.receipt}
       {row.onReply !== null && <button type="button" className="msg-reply" aria-label={`Reply to ${row.who}, ${clock(row.at)}`} onClick={row.onReply}>Reply</button>}
-      {row.onOptions !== null && <button type="button" className="msg-options" aria-label={`Options for your message of ${clock(row.at)}`} onClick={row.onOptions}><span aria-hidden="true">•••</span></button>}</span>
+      {row.onOptions !== null && <button type="button" className="msg-options" aria-label={row.mine ? `Options for your message of ${clock(row.at)}` : `Options for the message from ${row.who}, ${clock(row.at)}`} onClick={row.onOptions}><span aria-hidden="true">•••</span></button>}</span>
   </li>;
 }
 
@@ -49,7 +50,8 @@ const NOT_FOUND: Record<Exclude<Found, 'here'>, string> = {
   failed: 'The original message could not be loaded. Check your connection, then tap it again.'
 };
 /** The messages of one chat: keeps the place where the person is reading, and follows new ones only at the bottom. */
-export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, onRetry, onFind, names = true, start }: {
+export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, onRetry, onFind, names = true, start, pinned }: {
+  /** What is pinned, above the messages; tapping a message goes to it. */ readonly pinned: PinnedThings;
   readonly thread: Thread<T>; readonly rows: readonly RoomRow[]; readonly unread: number; readonly label: string; readonly empty: string; readonly onOlder: () => void; readonly onRetry: () => void;
   /** Brings a message onto the screen, for a tap on what a reply answers. */ readonly onFind: (id: string) => Promise<Found>;
   /** Off in a private chat: there is only one other person. */ readonly names?: boolean;
@@ -124,6 +126,7 @@ export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, on
   if (thread.phase === 'denied') return <div className="msg-list"><p role="alert" className="module-message module-message--error">This chat is not available to you.</p></div>;
   if (thread.phase === 'failed') return <div className="msg-list"><p role="alert" className="module-message module-message--error">The messages could not be loaded. Check your connection. <button type="button" className="msg-link" onClick={onRetry}>Try again</button></p></div>;
   return <>
+    <PinnedBar {...pinned} onGo={id => void goTo(id)} />
     <div ref={box} className="msg-list" tabIndex={0} role="region" aria-label={label} onScroll={event => {
       const element = event.currentTarget; bottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 60;
       if (bottom.current && away) setAway(false);

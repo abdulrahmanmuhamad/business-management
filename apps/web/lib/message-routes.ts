@@ -1,5 +1,5 @@
 import {
-  databaseErrorCode, databaseErrorConstraint, isPasskeyStepUp, msgBlock, msgHome, msgKeyCreate, msgKeyState, msgPeople, msgPhoto, msgPhotoAdd,
+  databaseErrorCode, databaseErrorConstraint, isPasskeyStepUp, msgBlock, msgChatPin, msgHome, msgKeyCreate, msgKeyState, msgPeople, msgPhoto, msgPhotoAdd,
   msgPinAccess, msgPinAccessSet, msgPost, msgPostCreate, msgPostEdit, msgPostPin, msgPosts, msgPrivateEdit, msgPrivateMessages, msgPrivateOpen, msgPrivateSend, msgRead,
   msgReaders, msgRemove, msgTeam, msgTeamEdit, msgTeamSend, msgUnread, msgWrapSet, PASSKEY_STEP_UP_MESSAGE, type MsgEnvelope, type MsgWrapInput
 } from "@bm/database";
@@ -30,6 +30,7 @@ const REFUSALS: Readonly<Record<string, readonly [number, string, string]>> = {
   msg_key_exists: [409, "STATE_CONFLICT", "Private chat is already set up on another device. Reload to continue."],
   msg_id_used: [409, "ID_USED", "This was already sent. Reload to see it."],
   msg_changed: [409, "STATE_CONFLICT", "This message was changed or removed. Reload and try again."],
+  msg_chat_pin_limit: [409, "PIN_LIMIT", "3 messages are already pinned here. Unpin one first."],
   msg_reply: [409, "REPLY_GONE", "The message you are replying to was removed. Cancel the reply to send your words without it."],
   msg_cannot_send: [403, "CANNOT_SEND", "You can't send messages in this chat now."],
   msg_pin: [403, "FORBIDDEN", "You don't have access to pin announcements here."],
@@ -218,6 +219,13 @@ export async function messageItemDELETE(request: Request, { params }: IdParams) 
   const ctx = await session(request, { write: "messages.write" }); if (ctx instanceof Response) return ctx;
   const id = uuidString((await params).id); if (id === null) return invalid();
   try { return success(await msgRemove(policyPool(), { ...ctx, id })); } catch (e) { return refused(e); }
+}
+/** PATCH /api/v1/messages/items/{id} {pinned} : pin a team or private message in its chat, or take the pin away. Anyone in the chat. */
+export async function messageItemPATCH(request: Request, { params }: IdParams) {
+  const ctx = await session(request, { write: "messages.write" }); if (ctx instanceof Response) return ctx;
+  const id = uuidString((await params).id), input = strictObjectBody(await body(request), ["pinned"]);
+  if (id === null || input === null || typeof input.pinned !== "boolean") return invalid();
+  try { return success(await msgChatPin(policyPool(), { ...ctx, id, pinned: input.pinned })); } catch (e) { return refused(e); }
 }
 /** GET /api/v1/messages/items/{id}/readers : who read it. Only its sender or poster; everyone else gets 404. */
 export async function messageReadersGET(request: Request, { params }: IdParams) {

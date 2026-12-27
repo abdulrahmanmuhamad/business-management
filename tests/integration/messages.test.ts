@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { activateMyGuestAccess, addTenantMembership, assignLocation, createDatabasePool, createGuest, endGuest, redeemEnrollmentInvitation, createScheduleVersion, databaseErrorCode, databaseErrorConstraint, listNotificationPage, personalNotification, provisionIdentity,
   publishScheduleVersion, purgeExpiredMessages,
-  msgBlock, msgHome, msgKeyCreate, msgKeyState, msgPeople, msgPhoto, msgPhotoAdd, msgPinAccess, msgPinAccessSet, msgPost, msgPostCreate, msgPostEdit, msgPostPin, msgPosts, msgPrivateEdit, msgPrivateMessages,
+  msgBlock, msgChatPin, msgHome, msgKeyCreate, msgKeyState, msgPeople, msgPhoto, msgPhotoAdd, msgPinAccess, msgPinAccessSet, msgPost, msgPostCreate, msgPostEdit, msgPostPin, msgPosts, msgPrivateEdit, msgPrivateMessages,
   msgPrivateOpen, msgPrivateSend, msgRead, msgReaders, msgRemove, msgTeam, msgTeamEdit, msgTeamSend, msgUnread, msgWrapSet, type MsgEnvelope, type MsgWrap, type MsgWrapInput } from "@bm/database";
 import { createPosMigrationTenant } from "../support/pos-migration-fixture.js";
 
@@ -262,6 +262,59 @@ describe("replies in the team chat", () => {
     const id = randomUUID(), client = await pool.connect();
     try { await client.query("BEGIN"); await client.query("SET LOCAL ROLE bm_app"); expect((await client.query<{ r: object }>("SELECT bm.msg_team_send($1,$2,$3,$4,$5) AS r", [ann.sid, id, a, "from before", null])).rows[0]?.r).toMatchObject({ id, body: "from before", reply_to: null }); await client.query("COMMIT"); }
     finally { client.release(); }
+  });
+});
+
+describe("pinned messages in a chat", () => {
+  const pin = (who: Person, id: string, pinned = true) => msgChatPin(pool, { sessionId: who.sid, id, pinned });
+  const team = async (who: Person, locationId = b) => { const page = await msgTeam(pool, { sessionId: who.sid, locationId }); return { posts: page.pinned_posts.map((item) => item.title), pins: page.pins.map((item) => [item.message.body, item.by.user_id]) }; };
+  let cat: Person;
+  beforeAll(async () => { cat = await person("employee", [b], "Cat Employee"); });
+
+  it("anyone in the team chat pins and unpins, also someone else's message; three at most; nobody is told", async () => {
+    const lines = [];
+    for (const words of ["one", "two", "three", "four"]) lines.push(await say(ben, words, { locationId: b }));
+    const [one, two, three, four] = lines.map((line) => line.id) as [string, string, string, string], before = (await inbox(ben)).length;
+    expect(await pin(cat, one)).toEqual({ ok: true }); await pin(cat, one); await pin(ben, two); await pin(owner, three);
+    expect(await team(ben)).toEqual({ posts: [], pins: [["three", owner.userId], ["two", ben.userId], ["one", cat.userId]] });
+    expect(await refused(pin(ben, four))).toBe("BM409 msg_chat_pin_limit");
+    await pin(ben, one, false); await pin(ben, one, false); await pin(ben, four);
+    expect((await team(cat)).pins.map(([words]) => words)).toEqual(["four", "three", "two"]);
+    // An edit keeps the pin with the new words; a removed message loses it and cannot be pinned again.
+    await msgTeamEdit(pool, { sessionId: ben.sid, id: four, body: "four again", expectedVersion: 1 }); await msgRemove(pool, { sessionId: ben.sid, id: two });
+    expect((await team(cat)).pins.map(([words]) => words)).toEqual(["four again", "three"]);
+    expect(await refused(pin(cat, two))).toBe("BM409 msg_changed");
+    expect((await inbox(ben)).length).toBe(before);
+  });
+
+  it("two people pinning at once never make a fourth", async () => {
+    const room = await person("employee", [c], "Racing Employee"), ids = [];
+    for (let at = 0; at < 6; at++) ids.push((await say(far, `race ${at}`, { locationId: c })).id);
+    const results = await Promise.all(ids.map((id, at) => refused(pin(at % 2 === 0 ? far : room, id))));
+    expect(results.filter((result) => result === "allowed")).toHaveLength(3); expect(results.filter((result) => result === "BM409 msg_chat_pin_limit")).toHaveLength(3);
+    expect((await team(far, c)).pins).toHaveLength(3);
+  });
+
+  it("belongs to the store; an announcement keeps its own pin, and comes with the page", async () => {
+    const line = await say(ben, "only here", { locationId: b }), news = await post(manager, { title: "Pinned news", pinned: true }), plain = await post(ann, { title: "Plain news" });
+    for (const id of [line.id, randomUUID()]) expect(await refused(pin(ann, id))).toBe("BM404 msg_missing");
+    for (const id of [news.id, plain.id]) expect(await refused(pin(ann, id))).toBe("BM404 msg_missing");
+    const seen = await team(ann, a);
+    expect(seen.posts[0]).toBe("Pinned news"); expect(seen.posts).not.toContain("Plain news");
+    expect((await team(ben)).posts).toEqual([]);
+    expect(await refused(inspect.query("UPDATE bm.msg_messages SET chat_pinned_at=now(), chat_pinned_by=$2 WHERE id=$1", [plain.id, ann.userId]))).toBe("23514 msg_messages_chat_pin");
+    await msgRemove(pool, { sessionId: manager.sid, id: news.id });
+  });
+
+  it("in a private chat is for the two only, says nothing about the words, and needs a chat one can write in", async () => {
+    const who = await person("employee", [a], "Pinning Employee"), first = await whisper(ann, who), second = await whisper(who, ann), chatId = await chatOf(ann, who);
+    for (const by of [owner, manager, ben]) expect(await refused(pin(by, first.id))).toBe("BM404 msg_missing");
+    await pin(who, first.id);
+    for (const by of [ann, who]) expect((await msgPrivateMessages(pool, { sessionId: by.sid, chatId })).pins).toMatchObject([{ by_user_id: who.userId, message: { id: first.id, version: 1, envelope: first.envelope } }]);
+    await msgBlock(pool, { sessionId: ann.sid, userId: who.userId, blocked: true });
+    for (const by of [ann, who]) expect(await refused(pin(by, second.id))).toBe("BM403 msg_cannot_send");
+    expect(await refused(pin(who, first.id, false))).toBe("allowed");
+    expect((await msgPrivateMessages(pool, { sessionId: ann.sid, chatId })).pins).toEqual([]);
   });
 });
 
@@ -743,6 +796,16 @@ describe("guests", () => {
     const rules = (await post(manager, { title: "Pinned for a moment", pinned: true })).id;
     await inspect.query("DELETE FROM bm.msg_reads WHERE user_id=$1 AND message_id=$2", [guest.userId, rules]);
     expect(await posts(guest)).toContain(rules); await msgPostPin(pool, { sessionId: manager.sid, id: rules, pinned: false }); expect(await posts(guest)).not.toContain(rules);
+  });
+
+  it("don't get a pinned message from before, and can pin what they do see", async () => {
+    const pins = async (who: Person) => (await msgTeam(pool, { sessionId: who.sid, locationId: a })).pins.map((item) => item.message.id);
+    await msgChatPin(pool, { sessionId: ann.sid, id: oldLine, pinned: true });
+    expect(await pins(ann)).toEqual([oldLine]); expect(await pins(guest)).toEqual([]);
+    expect(await refused(msgChatPin(pool, { sessionId: guest.sid, id: oldLine, pinned: false }))).toBe("BM404 msg_missing");
+    await msgChatPin(pool, { sessionId: guest.sid, id: during, pinned: true });
+    expect(await pins(guest)).toEqual([during]); expect(await pins(ben)).toEqual([during, oldLine]);
+    for (const id of [during, oldLine]) await msgChatPin(pool, { sessionId: ann.sid, id, pinned: false });
   });
 
   it("write like everyone else, and carry the mark, also after their access ended", async () => {

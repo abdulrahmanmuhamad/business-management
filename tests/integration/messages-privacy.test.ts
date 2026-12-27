@@ -51,7 +51,7 @@ describe("messages stay where they belong", () => {
     expect(functions.filter((fn) => fn.worker).map((fn) => fn.name)).toEqual(["msg_purge"]);
     const open = functions.filter((fn) => fn.app);
     expect(open.filter((fn) => fn.first !== "session_id")).toEqual([]);
-    expect(open.map((fn) => fn.name).sort()).toEqual(["msg_block", "msg_home", "msg_key_create", "msg_key_state", "msg_people", "msg_photo", "msg_photo_add", "msg_pin_access_read", "msg_pin_access_set", "msg_post", "msg_post_create",
+    expect(open.map((fn) => fn.name).sort()).toEqual(["msg_block", "msg_chat_pin", "msg_home", "msg_key_create", "msg_key_state", "msg_people", "msg_photo", "msg_photo_add", "msg_pin_access_read", "msg_pin_access_set", "msg_post", "msg_post_create",
       "msg_post_edit", "msg_post_pin", "msg_posts", "msg_private_edit", "msg_private_messages", "msg_private_open", "msg_private_send", "msg_read", "msg_readers", "msg_remove", "msg_team", "msg_team_edit", "msg_team_send", "msg_unread", "msg_wrap_set"]);
   });
 

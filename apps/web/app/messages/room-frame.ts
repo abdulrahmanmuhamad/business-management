@@ -14,9 +14,10 @@ export function useRoomFrame(open: boolean): void {
       if (view.scale > 1.01) return; // zoomed in with two fingers: leave the page as it is
       root.style.setProperty('--msg-top', `${Math.max(0, Math.round(view.offsetTop))}px`);
       root.style.setProperty('--msg-height', `${Math.round(view.height)}px`);
+      root.toggleAttribute('data-msg-short', view.height < 520); // the keyboard is open: one pinned line is enough
     };
     window.scrollTo(0, 0); fit();
     view.addEventListener('resize', fit); view.addEventListener('scroll', fit);
-    return () => { view.removeEventListener('resize', fit); view.removeEventListener('scroll', fit); root.style.removeProperty('--msg-top'); root.style.removeProperty('--msg-height'); };
+    return () => { view.removeEventListener('resize', fit); view.removeEventListener('scroll', fit); root.style.removeProperty('--msg-top'); root.style.removeProperty('--msg-height'); root.removeAttribute('data-msg-short'); };
   }, [open]);
 }

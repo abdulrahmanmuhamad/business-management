@@ -144,7 +144,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("bfd0b963d3cb5e97ca350bba56c4886ab1f399b926f5d587f51b47a4d8094b7c");
+      .toBe("e7cf45c2b106e697f2360a56ab0a1cc1f6371bfbfb7e369ca7797f02981f05a2");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -439,6 +439,29 @@ describe("controlled enrollment OpenAPI contract", () => {
         current.components.schemas[name]=structuredClone(replyPhotoParent.components.schemas[name]);
       }
       expect(current).toEqual(replyPhotoParent);
+    }
+    // Pinned messages in a chat (27 Dec 2026, migration 289) layer on that: one operation, and each page of a chat names its pins.
+    const pinsDeltaBytes=readFileSync('docs/m0/contracts/message-pins-contract-delta.json');
+    expect(createHash('sha256').update(pinsDeltaBytes).digest('hex')).toBe('d32eefd30cf8d66b1d48141782184af34c1783723ff669dc8613fd75b3d146a3');
+    const pinsDelta=JSON.parse(pinsDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;new_schemas:Record<string,string>;changed_schemas:Record<string,{before:string;after:string}>};
+    const pinsParentBytes=execFileSync('git',['show',pinsDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(pinsParentBytes).digest('hex')).toBe('bfd0b963d3cb5e97ca350bba56c4886ab1f399b926f5d587f51b47a4d8094b7c');
+    expect(pinsDelta.parent_file_sha256).toBe('bfd0b963d3cb5e97ca350bba56c4886ab1f399b926f5d587f51b47a4d8094b7c');
+    const pinsParent=JSON.parse(pinsParentBytes.toString('utf8')) as CommercialDocument;
+    function restorePinsBaseline(current:CommercialDocument):void{
+      expect(Object.keys(pinsDelta.new_operations)).toEqual(["patch /messages/items/{id}"]);
+      const item=current.paths['/messages/items/{id}'];if(item===undefined)throw new Error('Missing messages operation');
+      expect(operationHash(item.patch)).toBe(pinsDelta.new_operations['patch /messages/items/{id}']);Reflect.deleteProperty(item,'patch');
+      expect(Object.keys(pinsDelta.new_schemas).sort()).toEqual(["CodeMsgPinnedPost", "CodeMsgPrivatePin", "CodeMsgTeamPin"]);
+      for(const[name,hash]of Object.entries(pinsDelta.new_schemas)){
+        expect(pinsParent.components.schemas[name],name).toBeUndefined();expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(Object.keys(pinsDelta.changed_schemas).sort()).toEqual(["CodeMsgPrivatePage", "CodeMsgTeamPage"]);
+      for(const[name,patch]of Object.entries(pinsDelta.changed_schemas)){
+        expect(operationHash(pinsParent.components.schemas[name]),name).toBe(patch.before);expect(operationHash(current.components.schemas[name]),name).toBe(patch.after);
+        current.components.schemas[name]=structuredClone(pinsParent.components.schemas[name]);
+      }
+      expect(current).toEqual(pinsParent);
     }
     function restoreMessagesBaseline(current:CommercialDocument):void{
       expect(Object.keys(messagesDelta.new_operations)).toHaveLength(24);
@@ -774,6 +797,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restorePinsBaseline(current);
       restoreReplyPhotoBaseline(current);
       restoreGuestsBaseline(current);
       restoreRepliesBaseline(current);

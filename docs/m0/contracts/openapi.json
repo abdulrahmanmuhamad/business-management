@@ -118850,12 +118850,16 @@
               "owner",
               "partner"
             ]
+          },
+          "guest": {
+            "type": "boolean"
           }
         },
         "required": [
           "user_id",
           "name",
-          "role"
+          "role",
+          "guest"
         ],
         "x-bm-from-code": "packages/database/src/messages.ts#MsgPerson"
       },
@@ -118885,6 +118889,9 @@
               "owner",
               "partner"
             ]
+          },
+          "guest": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -118892,7 +118899,8 @@
           "chat_id",
           "user_id",
           "name",
-          "role"
+          "role",
+          "guest"
         ],
         "x-bm-from-code": "packages/database/src/messages.ts#MsgPersonRow"
       },
@@ -119286,11 +119294,15 @@
                     "$ref": "#/components/schemas/CodeMsgOriginal"
                   }
                 ]
+              },
+              "hidden": {
+                "type": "boolean"
               }
             },
             "required": [
               "id",
-              "original"
+              "original",
+              "hidden"
             ],
             "description": "`original` is null when it is no longer kept."
           },

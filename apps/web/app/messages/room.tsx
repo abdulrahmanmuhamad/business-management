@@ -3,13 +3,14 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useSt
 import { useKeptState } from '../form-session';
 import { clock, attemptFor, dayName, draftSignature, firstUnread, type Attempt, type Quote } from './model';
 import { isStatus, sendProblem, uncertain } from './messages-api';
+import { GuestTag } from './readers';
 import { PhotoButton, PhotoDraft } from './photos';
 import { forgetPrivateDraft, usePrivateDraft } from './private-draft';
 import { useSeen, type Seen } from './seen';
 import type { Found, Thread } from './use-thread';
 
 export interface RoomRow {
-  readonly id: string; readonly seq: number; readonly mine: boolean; readonly who: string; readonly at: string; readonly text: string;
+  readonly id: string; readonly seq: number; readonly mine: boolean; readonly who: string; /** Their name carries the Guest mark. */ readonly guest: boolean; readonly at: string; readonly text: string;
   /** Shown instead of the text: removed, or a message that cannot be opened. */
   readonly note: string | null; readonly photo: ReactNode; readonly edited: boolean;
   /** Only on one's own messages. */
@@ -29,7 +30,7 @@ function QuoteBox({ quote, onOpen }: { readonly quote: Quote; readonly onOpen: (
 function Bubble({ row, showWho, found, onQuote }: { readonly row: RoomRow; readonly showWho: boolean; readonly found: boolean; readonly onQuote: (id: string) => void }) {
   const seen = useSeen(row.seen);
   return <li ref={seen} tabIndex={-1} className={`msg-bubble${row.mine ? ' msg-bubble--mine' : ''}${found ? ' msg-bubble--found' : ''}`} data-message={row.id}>
-    {showWho && <span className="msg-bubble__who">{row.who}</span>}
+    {showWho && <span className="msg-bubble__who">{row.who}<GuestTag person={row} /></span>}
     <div className={`msg-bubble__box${row.note === null ? '' : ' msg-bubble__box--note'}`}>
       {row.mine && <span className="visually-hidden">You: </span>}
       {row.note ?? <>{row.quote !== null && <QuoteBox quote={row.quote} onOpen={() => { if (row.quote !== null) onQuote(row.quote.id); }} />}{row.photo}{row.text !== '' && <p>{row.text}</p>}</>}</div>
@@ -46,10 +47,11 @@ const NOT_FOUND: Record<Exclude<Found, 'here'>, string> = {
   failed: 'The original message could not be loaded. Check your connection, then tap it again.'
 };
 /** The messages of one chat: keeps the place where the person is reading, and follows new ones only at the bottom. */
-export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, onRetry, onFind, names = true }: {
+export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, onRetry, onFind, names = true, start }: {
   readonly thread: Thread<T>; readonly rows: readonly RoomRow[]; readonly unread: number; readonly label: string; readonly empty: string; readonly onOlder: () => void; readonly onRetry: () => void;
   /** Brings a message onto the screen, for a tap on what a reply answers. */ readonly onFind: (id: string) => Promise<Found>;
   /** Off in a private chat: there is only one other person. */ readonly names?: boolean;
+  /** A line above the very first message this person can see. */ readonly start?: string | undefined;
 }) {
   const box = useRef<HTMLDivElement>(null), bottom = useRef(true), shown = useRef<{ first: string; last: string; height: number } | null>(null);
   const [away, setAway] = useState(false), [spoken, setSpoken] = useState('');
@@ -126,6 +128,7 @@ export function MessageList<T>({ thread, rows, unread, label, empty, onOlder, on
     }}>
       {thread.older && <button type="button" className="module-button module-button--secondary msg-older" disabled={thread.loadingOlder} onClick={onOlder}>{thread.loadingOlder ? 'Loading…' : 'Show older messages'}</button>}
       {rows.length === 0 && <p className="msg-note msg-empty">{empty}</p>}
+      {start !== undefined && !thread.older && <p className="msg-note msg-start">{start}</p>}
       <ol className="msg-rows">{rows.map((row, at) => {
         const previous = rows[at - 1], day = dayName(row.at, now), newDay = previous === undefined || dayName(previous.at, now) !== day;
         return <Fragment key={row.id}>
@@ -207,8 +210,8 @@ export function Composer({ keepAs, label, ids, onSend, onProblem, reply, onReply
   </form>;
 }
 
-export function RoomHead({ title, sub, wide, backHref, children }: { readonly title: string; readonly sub: string; readonly wide: boolean; readonly backHref: string; readonly children?: ReactNode }) {
+export function RoomHead({ title, guest = false, sub, wide, backHref, children }: { readonly title: string; readonly guest?: boolean; readonly sub: string; readonly wide: boolean; readonly backHref: string; readonly children?: ReactNode }) {
   return <header className="msg-room__head">
     {!wide && <a className="msg-back" href={backHref}>Back to messages</a>}
-    <div className="msg-room__title"><div>{wide ? <h2>{title}</h2> : <h1>{title}</h1>}<p>{sub}</p></div>{children}</div></header>;
+    <div className="msg-room__title"><div>{wide ? <h2>{title}<GuestTag person={{ guest }} /></h2> : <h1>{title}<GuestTag person={{ guest }} /></h1>}<p>{sub}</p></div>{children}</div></header>;
 }

@@ -93,7 +93,8 @@ export interface Original { readonly who: string; readonly mine: boolean; readon
 export interface Quote { readonly id: string; /** Null: only a line that says what became of it. */ readonly who: string | null; readonly line: string; /** False: there is nothing to go to. */ readonly there: boolean }
 export const messageLine = (text: string, photo: boolean) => text.trim() === '' && photo ? 'Photo' : text.trim();
 /** `earlier`: not among the messages on this screen, and there are older ones still to load. */
-export function quoteOf(id: string, original: Original | 'earlier' | 'gone'): Quote {
+export function quoteOf(id: string, original: Original | 'earlier' | 'gone' | 'before'): Quote {
+  if (original === 'before') return { id, who: null, line: 'A message from before you joined', there: false };
   if (original === 'gone') return { id, who: null, line: 'Original message no longer available', there: false };
   if (original === 'earlier') return { id, who: null, line: 'An earlier message. Tap to show it.', there: true };
   if (original.removed) return { id, who: null, line: 'Message removed', there: true };

@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { addTenantMembership, assignLocation, createDatabasePool, createScheduleVersion, databaseErrorCode, databaseErrorConstraint, listNotificationPage, personalNotification, provisionIdentity,
+import { activateMyGuestAccess, addTenantMembership, assignLocation, createDatabasePool, createGuest, endGuest, redeemEnrollmentInvitation, createScheduleVersion, databaseErrorCode, databaseErrorConstraint, listNotificationPage, personalNotification, provisionIdentity,
   publishScheduleVersion, purgeExpiredMessages,
   msgBlock, msgHome, msgKeyCreate, msgKeyState, msgPeople, msgPhoto, msgPhotoAdd, msgPinAccess, msgPinAccessSet, msgPost, msgPostCreate, msgPostEdit, msgPostPin, msgPosts, msgPrivateEdit, msgPrivateMessages,
   msgPrivateOpen, msgPrivateSend, msgRead, msgReaders, msgRemove, msgTeam, msgTeamEdit, msgTeamSend, msgUnread, msgWrapSet, type MsgEnvelope, type MsgWrap, type MsgWrapInput } from "@bm/database";
@@ -135,7 +135,7 @@ describe("who read it", () => {
     for (const id of [made.id, line.id]) {
       for (const by of [owner, manager, ben]) expect(await refused(msgReaders(pool, { sessionId: by.sid, id }))).toBe("BM404 msg_missing");
       const readers = await msgReaders(pool, { sessionId: ann.sid, id });
-      expect(readers.read).toEqual([{ person: { user_id: ben.userId, name: "Ben Employee", role: "employee" }, at: expect.any(String) }]);
+      expect(readers.read).toEqual([{ person: { user_id: ben.userId, name: "Ben Employee", role: "employee", guest: false }, at: expect.any(String) }]);
       expect(readers.not_yet.map((item) => item.user_id).sort()).toEqual([manager.userId, owner.userId].sort());
     }
     expect((await msgPost(pool, { sessionId: ann.sid, id: made.id })).receipt).toEqual({ read_count: 1, audience_count: 3 });
@@ -219,7 +219,7 @@ describe("replies in the team chat", () => {
   it("quote the original as it is now: edited, removed, and no longer kept", async () => {
     const original = await say(ann, `Cooler 2 ${"x".repeat(400)}`), reply = await say(ben, "I will look", { replyTo: original.id });
     expect(original.reply_to).toBeNull();
-    expect(reply.reply_to).toEqual({ id: original.id, original: { author: { user_id: ann.userId, name: "Ann Employee", role: "employee" }, mine: false, body: `Cooler 2 ${"x".repeat(291)}`, photo: false, removed: false, version: 1 } });
+    expect(reply.reply_to).toEqual({ id: original.id, hidden: false, original: { author: { user_id: ann.userId, name: "Ann Employee", role: "employee", guest: false }, mine: false, body: `Cooler 2 ${"x".repeat(291)}`, photo: false, removed: false, version: 1 } });
     expect((await list(ann, reply.id))?.reply_to?.original).toMatchObject({ mine: true });
     // One can answer oneself, and answer an answer.
     expect((await say(ben, "Done", { replyTo: reply.id })).reply_to?.original).toMatchObject({ mine: true, body: "I will look" });
@@ -228,7 +228,7 @@ describe("replies in the team chat", () => {
     // The reply itself can be edited and still answers the same message.
     expect(await msgTeamEdit(pool, { sessionId: ben.sid, id: reply.id, body: "I looked", expectedVersion: 1 })).toMatchObject({ body: "I looked", reply_to: { id: original.id } });
     await msgRemove(pool, { sessionId: ann.sid, id: original.id });
-    expect((await list(ben, reply.id))?.reply_to).toEqual({ id: original.id, original: expect.objectContaining({ removed: true, body: null, photo: false }) as object });
+    expect((await list(ben, reply.id))?.reply_to).toEqual({ id: original.id, hidden: false, original: expect.objectContaining({ removed: true, body: null, photo: false }) as object });
     // A year later the original is cleared. The reply stays.
     await inspect.query("UPDATE bm.msg_messages SET created_at = clock_timestamp() - interval '366 days' WHERE id=$1", [original.id]);
     await purgeExpiredMessages(worker);
@@ -685,5 +685,81 @@ describe("sessions and purge", () => {
     expect(await left("msg_photos", "id", [attached, waiting])).toBe(0);
     expect([await left("msg_messages", "id", [kept.id, keptPost.id]), await left("msg_photos", "id", [fresh])]).toEqual([2, 1]);
     expect(await refused(purgeExpiredMessages(pool))).not.toBe("allowed");
+  });
+});
+
+describe("guests", () => {
+  const today = (offset = 0) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const email = `msg-guest-${randomUUID()}@example.invalid`;
+  const add = () => createGuest(pool, { sessionId: owner.sid, locationId: a, firstName: "Gina", lastName: "Guest", email, periodFrom: today(), periodTo: today(2), days: [{ date: today(1), start: null, end: null }], hourlyRate: null });
+  const lines = async (who: Person) => (await msgTeam(pool, { sessionId: who.sid, locationId: a })).items;
+  const posts = async (who: Person) => (await msgPosts(pool, { sessionId: who.sid, locationId: a })).items.map(item => item.id);
+  let guest: Person, pass = "", oldLine = "", oldPost = "", oldPinned = "", oldPhoto = "", during = "", between = "";
+
+  it("see what was sent since they got access, and pinned announcements, and nothing from before", async () => {
+    await inspect.query("UPDATE bm.locations SET timezone='UTC' WHERE tenant_id=$1 AND id=$2", [t.tenantId, a]);
+    oldPhoto = randomUUID();
+    await msgPhotoAdd(pool, { sessionId: ann.sid, id: oldPhoto, locationId: a, mediaType: "image/jpeg", bytes: Buffer.from("old") });
+    oldLine = (await say(ann, "Said before the guest came", { photoId: oldPhoto })).id; oldPost = (await post(ann, { title: "Old news" })).id; oldPinned = (await post(manager, { title: "House rules", pinned: true })).id;
+    const made = await add();
+    pass = made.id;
+    const userId = (await inspect.query<{ id: string }>("UPDATE bm_auth.users SET email_verified=true WHERE email=$1 RETURNING id", [email])).rows[0]?.id ?? "", sid = await session(userId, "email_otp");
+    await redeemEnrollmentInvitation(pool, sid, made.secret ?? "", randomUUID()); await activateMyGuestAccess(pool, sid);
+    const id = (await inspect.query<{ id: string }>("SELECT id FROM bm.tenant_memberships WHERE tenant_id=$1 AND user_id=$2", [t.tenantId, userId])).rows[0]?.id ?? "";
+    guest = { userId, id, sid: await session(userId) };
+    expect(await lines(guest)).toEqual([]);
+    expect(await posts(guest)).not.toContain(oldPost); expect(await posts(guest)).toContain(oldPinned);
+    const home = await msgHome(pool, { sessionId: guest.sid, locationId: a });
+    expect(home).toMatchObject({ me: { guest: true, role: "employee" }, team: { last: null, unread: 0 } });
+    expect(home.announcements.map(item => item.id)).toContain(oldPinned); expect(home.announcements.every(item => item.pinned)).toBe(true);
+    during = (await say(ben, "Welcome")).id;
+    expect((await lines(guest)).map(item => item.id)).toEqual([during]);
+    expect((await msgHome(pool, { sessionId: guest.sid, locationId: a })).team).toMatchObject({ unread: 1, last: { id: during } });
+    // Everyone else still sees all of it.
+    expect((await lines(ann)).map(item => item.id)).toEqual(expect.arrayContaining([oldLine, during])); expect(await posts(ann)).toContain(oldPost);
+  });
+
+  it("can't get at an older one by its id, its photo, a quote, or by saying they read it", async () => {
+    expect(await refused(msgPost(pool, { sessionId: guest.sid, id: oldPost }))).toBe("BM404 msg_missing");
+    expect((await msgPost(pool, { sessionId: guest.sid, id: oldPinned })).title).toBe("House rules");
+    expect(await refused(msgPhoto(pool, { sessionId: guest.sid, id: oldPhoto }))).toBe("BM404 msg_photo");
+    expect(await refused(say(guest, "what was that?", { replyTo: oldLine }))).toBe("BM409 msg_reply");
+    await msgRead(pool, { sessionId: guest.sid, ids: [oldLine, oldPost, during], versions: [1, 1, 1] });
+    expect((await inspect.query("SELECT message_id FROM bm.msg_reads WHERE user_id=$1 AND message_id = ANY ($2)", [guest.userId, [oldLine, oldPost]])).rowCount).toBe(0);
+    expect((await lines(guest)).map(item => item.id)).toEqual([during]); expect(await posts(guest)).not.toContain(oldPost);
+    // A reply sent now to something from before: the reply shows, not what it answers or who wrote that.
+    const reply = await say(ben, "Fixed now", { replyTo: oldLine });
+    const seen = (await lines(guest)).find(item => item.id === reply.id);
+    expect(seen?.reply_to).toEqual({ id: oldLine, hidden: true, original: null });
+    expect((await lines(ann)).find(item => item.id === reply.id)?.reply_to).toMatchObject({ hidden: false, original: { body: "Said before the guest came" } });
+    // Unpinned later: gone from their list again.
+    const rules = (await post(manager, { title: "Pinned for a moment", pinned: true })).id;
+    await inspect.query("DELETE FROM bm.msg_reads WHERE user_id=$1 AND message_id=$2", [guest.userId, rules]);
+    expect(await posts(guest)).toContain(rules); await msgPostPin(pool, { sessionId: manager.sid, id: rules, pinned: false }); expect(await posts(guest)).not.toContain(rules);
+  });
+
+  it("write like everyone else, and carry the mark, also after their access ended", async () => {
+    const said = await say(guest, "Hello all");
+    expect(said).toMatchObject({ mine: true, author: { guest: true, name: "Gina Guest" } });
+    const row = async () => (await lines(ann)).find(item => item.id === said.id)?.author;
+    expect(await row()).toMatchObject({ guest: true, role: "employee" });
+    const people = (await msgPeople(pool, { sessionId: ann.sid, locationId: a })).items;
+    expect(people.find(item => item.user_id === guest.userId)?.guest).toBe(true); expect(people.filter(item => item.guest)).toHaveLength(1);
+    expect((await msgPrivateOpen(pool, { sessionId: ann.sid, userId: guest.userId })).other).toMatchObject({ guest: true });
+    await whisper(ann, guest); expect((await msgPrivateMessages(pool, { sessionId: guest.sid, chatId: await chatOf(guest, ann) })).items).toHaveLength(1);
+    await endGuest(pool, { sessionId: owner.sid, locationId: a, guestId: pass });
+    expect(await row()).toMatchObject({ guest: true });
+    expect(await refused(lines(guest))).toMatch(/^BM404/u);
+    between = (await say(ann, "Said while the guest was away")).id;
+  });
+
+  it("who come back see both stays, not the time between", async () => {
+    expect(await add()).toMatchObject({ status: "active", secret: null });
+    guest = { ...guest, sid: await session(guest.userId) };
+    const now = (await say(ben, "Welcome back")).id, seen = (await lines(guest)).map(item => item.id);
+    expect(seen).toEqual(expect.arrayContaining([during, now])); expect(seen).not.toContain(between); expect(seen).not.toContain(oldLine);
+    // Older pages count only what they can see.
+    const page = await msgTeam(pool, { sessionId: guest.sid, locationId: a, beforeSeq: (await lines(guest))[0]?.seq ?? 0 });
+    expect(page).toMatchObject({ items: [], has_more: false });
   });
 });

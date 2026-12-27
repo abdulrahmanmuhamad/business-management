@@ -7,7 +7,7 @@ import { firstName, messagesHref, nameAndRole, receiptText, roleWord, teamLine, 
 import { loadDeviceKeys } from '../../lib/message-keys';
 import type { AccountKey } from './account-key';
 import { contactFrom, openMessage } from './private-open';
-import { Avatar } from './readers';
+import { Avatar, GuestTag } from './readers';
 
 export interface HomeData {
   readonly location: { readonly id: string; readonly name: string }; readonly people_count: number; readonly can_urgent: boolean; readonly can_pin: boolean;
@@ -16,7 +16,9 @@ export interface HomeData {
 }
 type Person = MsgPerson & { readonly has_key: boolean; readonly chat_id: string | null };
 const Count = ({ unread }: { readonly unread: number }) => unread === 0 ? null : <span className="msg-count" aria-label={`${unread} unread`}>{unread}</span>;
-const by = (post: MsgPost, receipt: MsgReceipt | undefined, now: Date) => [post.pinned ? 'Pinned' : '', post.mine ? 'You' : nameAndRole(post.author), post.pinned ? '' : whenText(post.created_at, now), receipt === undefined ? '' : receiptText(receipt)].filter(Boolean).join(' · ');
+function By({ post, receipt, now }: { readonly post: MsgPost; readonly receipt: MsgReceipt | undefined; readonly now: Date }) {
+  return <span>{post.pinned && 'Pinned · '}{post.mine ? 'You' : <>{nameAndRole(post.author)}<GuestTag person={post.author} /></>}{!post.pinned && ` · ${whenText(post.created_at, now)}`}{receipt !== undefined && ` · ${receiptText(receipt)}`}</span>;
+}
 
 export function Home({ home, place, wide, account, onOpen }: { readonly home: HomeData; readonly place: Place; readonly wide: boolean; readonly account: AccountKey; readonly onOpen: (place: Place) => void }) {
   const here = home.location.id, now = new Date();
@@ -36,7 +38,7 @@ export function Home({ home, place, wide, account, onOpen }: { readonly home: Ho
     <section aria-labelledby="msg-announcements"><div className="msg-section"><h2 id="msg-announcements">Announcements</h2>{!wide && <a className="msg-new" href={messagesHref(here, 'new')}>New announcement</a>}</div>
       {shown.length === 0 && <p className="msg-card msg-note">No announcements yet.</p>}
       <ul className="msg-posts">{shown.map(post => <li key={post.id}><a className="msg-card msg-post" {...link('post', post.id)}>
-        <Avatar name={post.author.name} /><span className="msg-post__text"><span className="msg-post__by"><span>{by(post, post.mine && !post.removed ? post.receipt : undefined, now)}</span>{post.unread && !post.mine && !post.removed && <strong className="msg-is-new">New</strong>}</span>
+        <Avatar name={post.author.name} /><span className="msg-post__text"><span className="msg-post__by"><By post={post} receipt={post.mine && !post.removed ? post.receipt : undefined} now={now} />{post.unread && !post.mine && !post.removed && <strong className="msg-is-new">New</strong>}</span>
           {post.removed ? <span className="msg-note">Message removed</span> : <><strong>{post.urgent && <span className="msg-urgent">Urgent</span>}{post.title}</strong><span className="msg-post__body">{post.body}</span></>}</span></a></li>)}</ul>
       {home.announcements.length >= 20 && more !== null && <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void loadOlder()}>{busy ? 'Loading…' : 'Older announcements'}</button>}</section>
     <section aria-labelledby="msg-team"><h2 id="msg-team">Team</h2>
@@ -45,7 +47,7 @@ export function Home({ home, place, wide, account, onOpen }: { readonly home: Ho
       {picking ? <People locationId={here} onPick={id => { setPicking(false); onOpen({ view: 'private', id }); }} />
         : home.private.length === 0 ? <p className="msg-card msg-note">No private chats yet. Only you and the other person can read a private chat.</p>
           : <ul className="msg-card msg-list-card">{home.private.map((chat, place) => <li key={chat.id}><a className="msg-row" {...link('private', chat.id)}><Avatar name={chat.other.name} />
-            <span className="msg-row__text"><strong>{chat.other.name}</strong><PrivateLine chat={chat} me={home.me.user_id} account={account} open={place < LINES} /></span><Count unread={chat.unread} /></a></li>)}</ul>}
+            <span className="msg-row__text"><strong>{chat.other.name}<GuestTag person={chat.other} /></strong><PrivateLine chat={chat} me={home.me.user_id} account={account} open={place < LINES} /></span><Count unread={chat.unread} /></a></li>)}</ul>}
       {account.status !== 'loading' && account.status !== 'setup' && <a className="msg-new" href={messagesHref(here, 'keys')}>{account.status === 'locked' ? 'Open my old messages' : account.status === 'older' ? 'Open private chat here' : 'Private chat settings'}</a>}</section></div>;
 }
 
@@ -61,7 +63,7 @@ function People({ locationId, onPick }: { readonly locationId: string; readonly 
     {people === null ? problem === '' && <p role="status" className="msg-note">Loading people…</p> : people.length === 0 ? <p className="msg-note">No one else works at this store yet.</p> : <>
       {people.length > 8 && <label className="form-field msg-find">Find a person<input type="search" value={find} onChange={event => setFind(event.target.value)} /></label>}
       <ul aria-label="People at this store">{shown.map(person => <li key={person.user_id}><button type="button" className="msg-row" disabled={busy !== ''} onClick={() => void pick(person)}><Avatar name={person.name} />
-        <span className="msg-row__text"><strong>{person.name}</strong><span>{busy === person.user_id ? 'Opening…' : `${roleWord(person.role)}${person.has_key ? '' : ' · Has not set up private chat yet'}`}</span></span></button></li>)}</ul>
+        <span className="msg-row__text"><strong>{person.name}<GuestTag person={person} /></strong><span>{busy === person.user_id ? 'Opening…' : `${roleWord(person.role)}${person.has_key ? '' : ' · Has not set up private chat yet'}`}</span></span></button></li>)}</ul>
       {shown.length === 0 && <p className="msg-note">No one matches.</p>}</>}</div>;
 }
 

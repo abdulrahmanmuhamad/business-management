@@ -7,7 +7,7 @@ import { withApplicationTransaction, withWorkerTransaction, type DatabasePool } 
  * (pin access keeps the People & access ones: person_access, person_access_fixed, passkey_step_up).
  */
 export type MsgRole = "owner" | "partner" | "manager" | "employee";
-export interface MsgPerson { readonly user_id: string; readonly name: string; readonly role: MsgRole }
+export interface MsgPerson { readonly user_id: string; readonly name: string; readonly role: MsgRole; /** At the store for a set time (their mark stays on what they wrote). */ readonly guest: boolean }
 /** Only on the caller's own messages; the key is absent on everyone else's. */
 export interface MsgReceipt { readonly read_count: number; readonly audience_count: number }
 export interface MsgPost {
@@ -22,7 +22,7 @@ export interface MsgOriginal { readonly author: MsgPerson; readonly mine: boolea
 export interface MsgTeamMessage {
   readonly id: string; readonly seq: number; readonly author: MsgPerson; readonly mine: boolean; readonly body: string | null; readonly photo_id: string | null;
   /** `original` is null when it is no longer kept. */
-  readonly reply_to: { readonly id: string; readonly original: MsgOriginal | null } | null;
+  readonly reply_to: { readonly id: string; readonly original: MsgOriginal | null; /** The original is from before this guest had access. */ readonly hidden: boolean } | null;
   readonly created_at: string; readonly edited_at: string | null; readonly removed: boolean; readonly version: number; readonly receipt?: MsgReceipt;
 }
 /** Binary values are base64url without padding. */

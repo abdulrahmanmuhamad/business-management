@@ -76,6 +76,7 @@ describe('Messages: replies', () => {
     expect(quoteOf(id, { ...lina, removed: true })).toEqual({ id, who: null, line: 'Message removed', there: true });
     expect(quoteOf(id, { ...lina, text: '', closed: true }).line).toBe("This message can't be opened here");
     expect(quoteOf(id, 'gone')).toEqual({ id, who: null, line: 'Original message no longer available', there: false });
+    expect(quoteOf(id, 'before')).toEqual({ id, who: null, line: 'A message from before you joined', there: false });
     expect(quoteOf(id, 'earlier')).toMatchObject({ who: null, there: true });
   });
   it('says who is being answered', () => {

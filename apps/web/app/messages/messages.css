@@ -35,6 +35,10 @@ button.msg-row .msg-row__text > span { white-space: normal; }
 .msg-find { padding: 12px 0 6px; }
 .msg-avatar { display: flex; align-items: center; justify-content: center; flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700; }
 .msg-avatar--square { width: 44px; height: 44px; border-radius: 12px; background: var(--accent); color: var(--on-accent); }
+.msg-guest { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #efeaf9; color: #4b3a99; font-size: 12px; font-weight: 700; line-height: 1.5; vertical-align: middle; white-space: nowrap; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .msg-guest { background: #2c2550; color: #d3c9ff; } }
+:root[data-theme="dark"] .msg-guest { background: #2c2550; color: #d3c9ff; }
+.msg-start { padding-bottom: 10px; text-align: center; }
 .msg-count { display: grid; place-items: center; flex: none; min-width: 24px; height: 24px; box-sizing: border-box; padding: 0 7px; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 700; }
 .msg a:focus-visible, .msg button:focus-visible { outline-offset: 2px; }
 

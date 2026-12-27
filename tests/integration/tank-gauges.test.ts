@@ -34,13 +34,16 @@ async function refused(work: Promise<unknown>): Promise<string | undefined> {
   try { await work; } catch (caught) { return databaseErrorConstraint(caught) ?? (caught as { code?: string }).code; }
   return undefined;
 }
-const clock = () => new Date(2026, 11, 12, 21, 5);
+// Yesterday at the store: the Fuel page shows the gauge's deliveries of the last 14 days, so a fixed date would age out.
+const gaugeDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(Date.now() - 86_400_000);
+const at = (hour: number, minute: number) => { const [year = 0, month = 1, day = 1] = gaugeDay.split("-").map(Number); return new Date(year, month - 1, day, hour, minute); };
+const clock = () => at(21, 5);
 type SimState = { clock: () => Date; tanks: Record<string, unknown>[]; deliveries: Record<string, unknown>[]; alarms: { tank: number; code: number }[] };
 const state: SimState = {
   clock, tanks: [
     { tank: 1, product: "1", volume: 6234.5, tcVolume: 6210.25, ullage: 5765.5, height: 52.31, water: 0.42, temperature: 58.7, waterVolume: 3.1 },
     { tank: 2, product: "3", volume: 3120.25, tcVolume: 3109.9, ullage: 6879.75, height: 34.8, water: 0, temperature: 59.1, waterVolume: 0 }],
-  deliveries: [{ tank: 1, product: "1", start: new Date(2026, 11, 12, 6, 10), end: new Date(2026, 11, 12, 6, 42), startVolume: 1200, endVolume: 7190.5, startHeight: 14.2, endHeight: 58.9 }],
+  deliveries: [{ tank: 1, product: "1", start: at(6, 10), end: at(6, 42), startVolume: 1200, endVolume: 7190.5, startHeight: 14.2, endHeight: 58.9 }],
   alarms: [{ tank: 2, code: 5 }, { tank: 2, code: 11 }]
 };
 /** What the app saves from the simulated console's answers (the same steps the web route takes). */
@@ -144,7 +147,7 @@ describe("tank gauge connection", () => {
     await saveTankGaugeTanks(pool, owner, station, connection, [{ tank: 1, product: "regular", label: "Front 87" }, { tank: 2, product: "premium", label: null }]);
     const live = await readTankGaugeLive(pool, employee, station);
     expect(live.tanks?.map((t) => [t.tank, t.product, t.label])).toEqual([[1, "regular", "Front 87"], [2, "premium", null]]);
-    expect(live.deliveries).toEqual([expect.objectContaining({ tank: 1, product: "regular", business_date: "2026-12-12", entered: null })]);
+    expect(live.deliveries).toEqual([expect.objectContaining({ tank: 1, product: "regular", business_date: gaugeDay, entered: null })]);
     expect(Number(live.deliveries?.[0]?.gallons)).toBe(5990.5);
   });
 

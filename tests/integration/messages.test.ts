@@ -219,7 +219,7 @@ describe("replies in the team chat", () => {
   it("quote the original as it is now: edited, removed, and no longer kept", async () => {
     const original = await say(ann, `Cooler 2 ${"x".repeat(400)}`), reply = await say(ben, "I will look", { replyTo: original.id });
     expect(original.reply_to).toBeNull();
-    expect(reply.reply_to).toEqual({ id: original.id, hidden: false, original: { author: { user_id: ann.userId, name: "Ann Employee", role: "employee", guest: false }, mine: false, body: `Cooler 2 ${"x".repeat(291)}`, photo: false, removed: false, version: 1 } });
+    expect(reply.reply_to).toEqual({ id: original.id, hidden: false, original: { author: { user_id: ann.userId, name: "Ann Employee", role: "employee", guest: false }, mine: false, body: `Cooler 2 ${"x".repeat(291)}`, photo: false, photo_id: null, removed: false, version: 1 } });
     expect((await list(ann, reply.id))?.reply_to?.original).toMatchObject({ mine: true });
     // One can answer oneself, and answer an answer.
     expect((await say(ben, "Done", { replyTo: reply.id })).reply_to?.original).toMatchObject({ mine: true, body: "I will look" });
@@ -228,7 +228,7 @@ describe("replies in the team chat", () => {
     // The reply itself can be edited and still answers the same message.
     expect(await msgTeamEdit(pool, { sessionId: ben.sid, id: reply.id, body: "I looked", expectedVersion: 1 })).toMatchObject({ body: "I looked", reply_to: { id: original.id } });
     await msgRemove(pool, { sessionId: ann.sid, id: original.id });
-    expect((await list(ben, reply.id))?.reply_to).toEqual({ id: original.id, hidden: false, original: expect.objectContaining({ removed: true, body: null, photo: false }) as object });
+    expect((await list(ben, reply.id))?.reply_to).toEqual({ id: original.id, hidden: false, original: expect.objectContaining({ removed: true, body: null, photo: false, photo_id: null }) as object });
     // A year later the original is cleared. The reply stays.
     await inspect.query("UPDATE bm.msg_messages SET created_at = clock_timestamp() - interval '366 days' WHERE id=$1", [original.id]);
     await purgeExpiredMessages(worker);
@@ -732,6 +732,13 @@ describe("guests", () => {
     const seen = (await lines(guest)).find(item => item.id === reply.id);
     expect(seen?.reply_to).toEqual({ id: oldLine, hidden: true, original: null });
     expect((await lines(ann)).find(item => item.id === reply.id)?.reply_to).toMatchObject({ hidden: false, original: { body: "Said before the guest came" } });
+    // Nor its photo: Ann gets it with the quote, the guest gets no trace of it. Once removed nobody does.
+    const picture = randomUUID(); await msgPhotoAdd(pool, { sessionId: ann.sid, id: picture, locationId: a, mediaType: "image/jpeg", bytes: Buffer.from("now") });
+    const shown = await say(ann, "Seen by the guest", { photoId: picture }), answer = await say(ben, "Nice", { replyTo: shown.id });
+    const quoted = async (who: Person, id: string) => (await lines(who)).find(item => item.id === id)?.reply_to?.original;
+    expect(await quoted(guest, answer.id)).toMatchObject({ photo: true, photo_id: picture }); expect(await quoted(ann, reply.id)).toMatchObject({ photo: true, photo_id: oldPhoto });
+    expect(JSON.stringify(await lines(guest))).not.toContain(oldPhoto);
+    await msgRemove(pool, { sessionId: ann.sid, id: shown.id }); expect(await quoted(guest, answer.id)).toMatchObject({ removed: true, photo: false, photo_id: null });
     // Unpinned later: gone from their list again.
     const rules = (await post(manager, { title: "Pinned for a moment", pinned: true })).id;
     await inspect.query("DELETE FROM bm.msg_reads WHERE user_id=$1 AND message_id=$2", [guest.userId, rules]);

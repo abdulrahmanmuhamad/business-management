@@ -18,7 +18,7 @@ export interface MsgPost {
   readonly unread: boolean; readonly removed: boolean; readonly version: number; readonly can_pin: boolean; readonly receipt?: MsgReceipt;
 }
 /** The message a team reply answers, as it is now. `body`: its first 300 characters, null when removed. */
-export interface MsgOriginal { readonly author: MsgPerson; readonly mine: boolean; readonly body: string | null; readonly photo: boolean; readonly removed: boolean; readonly version: number }
+export interface MsgOriginal { readonly author: MsgPerson; readonly mine: boolean; readonly body: string | null; readonly photo: boolean; readonly photo_id: string | null; readonly removed: boolean; readonly version: number }
 export interface MsgTeamMessage {
   readonly id: string; readonly seq: number; readonly author: MsgPerson; readonly mine: boolean; readonly body: string | null; readonly photo_id: string | null;
   /** `original` is null when it is no longer kept. */

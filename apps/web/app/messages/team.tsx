@@ -5,7 +5,7 @@ import { ModalDialog } from '../modal-dialog';
 import { API, isStatus, send, sendPhoto } from './messages-api';
 import { messageLine, nameAndRole, quoteOf, receiptText, replyBar, type Original } from './model';
 import { MessageOptions } from './options';
-import { MessagePhoto } from './photos';
+import { MessagePhoto, QuotePhoto } from './photos';
 import { ReaderList } from './readers';
 import { Composer, MessageList, RoomHead, type Draft, type RoomRow } from './room';
 import { useReplyTarget } from './reply-target';
@@ -13,7 +13,8 @@ import { useThread, type Page } from './use-thread';
 
 type TeamPage = Page<MsgTeamMessage> & { readonly people_count: number };
 
-const originalOf = (item: MsgTeamMessage): Original => ({ who: item.author.name, mine: item.mine, text: item.body ?? '', photo: item.photo_id !== null, removed: item.removed });
+const originalOf = (item: MsgTeamMessage): Original => ({ who: item.author.name, mine: item.mine, text: item.body ?? '', photo: item.photo_id !== null, photoId: item.photo_id, removed: item.removed });
+const small = (original: Original | 'gone' | 'before' | null) => original === null || typeof original === 'string' || original.removed || (original.photoId ?? null) === null ? null : <QuotePhoto src={`${API}/photos/${original.photoId}`} />;
 
 export function TeamRoom({ me, guest, locationId, locationName, people, unread, wide, backHref, onChanged }: {
   readonly me: string; /** The person looking is a guest: they see the chat from the day they got access. */ readonly guest: boolean; readonly locationId: string; readonly locationName: string; readonly people: number; readonly unread: number; readonly wide: boolean; readonly backHref: string; readonly onChanged: () => void;
@@ -24,15 +25,15 @@ export function TeamRoom({ me, guest, locationId, locationName, people, unread, 
   const ids = useMemo(() => new Set(thread.items.map(item => item.id)), [thread.items]);
   const keepAs = `${me}:team:${locationId}`, { target, answer, drop } = useReplyTarget(keepAs);
   const byId = useMemo(() => new Map(thread.items.map(item => [item.id, item])), [thread.items]);
-  const rows = useMemo(() => thread.items.map((item): RoomRow => ({
+  const rows = useMemo(() => thread.items.map((item): RoomRow => { const original = item.reply_to === null ? null : quoted(item.reply_to, byId.get(item.reply_to.id)); return {
     id: item.id, seq: item.seq, mine: item.mine, who: nameAndRole(item.author), guest: item.author.guest, at: item.created_at, text: item.body ?? '', note: item.removed ? 'Message removed' : null,
     photo: item.photo_id === null ? null : <MessagePhoto src={`${API}/photos/${item.photo_id}`} alt={`Photo from ${item.mine ? 'you' : item.author.name}`} />,
     edited: item.edited_at !== null, seen: item.mine || item.removed ? null : { me, id: item.id, version: item.version },
     receipt: item.mine && !item.removed && item.receipt !== undefined ? <button type="button" className="msg-receipt" onClick={() => setOpened(`read:${item.id}`)}>{receiptText(item.receipt)}</button> : null,
     onOptions: item.mine && !item.removed ? () => setOpened(item.id) : null,
-    quote: item.reply_to === null ? null : quoteOf(item.reply_to.id, quoted(item.reply_to, byId.get(item.reply_to.id))),
+    quote: item.reply_to === null || original === null ? null : quoteOf(item.reply_to.id, original), quotePhoto: small(original),
     onReply: item.mine || item.removed ? null : () => answer(item.id)
-  })), [thread.items, byId, me, answer]);
+  }; }), [thread.items, byId, me, answer]);
   async function post(draft: Draft) { try { await sendIt(draft); } catch (error) { if (isStatus(error, 409)) void refresh(true); throw error; } }
   async function sendIt({ attempt, text, photo, replyTo }: Draft) {
     if (photo !== null && !attempt.uploaded) {
@@ -51,11 +52,11 @@ export function TeamRoom({ me, guest, locationId, locationName, people, unread, 
     put([{ ...item, body: null, photo_id: null, reply_to: null, removed: true, version: item.version + 1 }]); onChanged();
   }
   const [kind, id] = opened === null ? ['', ''] : opened.startsWith('read:') ? ['read', opened.slice(5)] : ['options', opened];
-  const picked = thread.items.find(item => item.id === id && item.mine), answered = target === null ? undefined : byId.get(target.id);
+  const picked = thread.items.find(item => item.id === id && item.mine), answered = target === null ? undefined : byId.get(target.id), replied = answered === undefined ? null : originalOf(answered);
   return <section className="msg-room" aria-label="Team chat">
     <RoomHead title={`${locationName} team`} sub={`${count} ${count === 1 ? 'person' : 'people'} at this store`} wide={wide} backHref={backHref} />
     <MessageList thread={thread} rows={rows} unread={startUnread} label={`Messages of ${locationName} team`} empty="No messages yet. Say hello to your team." onOlder={() => void loadOlder()} onRetry={() => void refresh(true)} onFind={find} start={guest ? 'You see messages sent since you joined.' : undefined} />
-    {thread.phase === 'ready' && <Composer keepAs={keepAs} reply={target === null ? null : { ...target, ...replyBar(answered === undefined ? null : originalOf(answered)) }} onReplyDone={drop} label={`Message to ${locationName} team`} ids={ids} onSend={post} needsText />}
+    {thread.phase === 'ready' && <Composer keepAs={keepAs} reply={target === null ? null : { ...target, ...replyBar(replied), photo: small(replied) }} onReplyDone={drop} label={`Message to ${locationName} team`} ids={ids} onSend={post} needsText />}
     {picked !== undefined && kind === 'read' && <ModalDialog panel title={picked.receipt === undefined ? 'Read by' : receiptText(picked.receipt)} onClose={() => setOpened(null)}><ReaderList id={picked.id} /></ModalDialog>}
     {picked !== undefined && kind === 'options' && <MessageOptions key={picked.id} text={picked.body ?? ''} line={messageLine(picked.body ?? '', picked.photo_id !== null)} removed={picked.removed} removedFor="Everyone"
       onClose={() => setOpened(null)} onReply={() => { setOpened(null); answer(picked.id); }} onReaders={() => setOpened(`read:${picked.id}`)}
@@ -67,5 +68,5 @@ function quoted(reply: NonNullable<MsgTeamMessage['reply_to']>, here: MsgTeamMes
   if (reply.hidden) return 'before';
   const sent = reply.original;
   if (here !== undefined && (sent === null || here.version >= sent.version)) return originalOf(here);
-  return sent === null ? 'gone' : { who: sent.author.name, mine: sent.mine, text: sent.body ?? '', photo: sent.photo, removed: sent.removed };
+  return sent === null ? 'gone' : { who: sent.author.name, mine: sent.mine, text: sent.body ?? '', photo: sent.photo, photoId: sent.photo_id, removed: sent.removed };
 }

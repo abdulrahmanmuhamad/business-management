@@ -68,6 +68,8 @@ A team reply is sent with `reply_to`. The server checks that the original is in 
 A quote follows its original: new words after an edit, "Message removed", and "Original message no longer available" once the original is cleared after a year. There is no foreign key, so removing or clearing an original never touches its replies. A removed team reply also forgets what it answered.
 The unsent reply target is one id for each chat in the tab's memory. It is part of the draft's signature, so the same words to another message are another message.
 
+**The small photo in a quote** (owner, 27 Dec 2026, migration 288). A quote and the "Replying to" bar show a small copy of the original's photo. In team chat the reply names it (`original.photo_id`) and `/photos/{id}` still decides who gets it. In private chat a quote never asks for a photo: the request, right after a reply arrives, would tell the server which message is answered. So the chat always loads its newest 20 photos, newest first, whether or not anything answers them (`private-photos.ts`), and the quote uses what is already open on the phone. For an older photo it shows a camera until that part of the chat was on the screen.
+
 **Edits of private messages.** An edit is a whole new envelope, with a new salt and IV, for the keys in use now. The photo and `reply_to` go along inside. Its revision is `msg_messages.version`: the author seals `expected_version + 1` into the AAD. The database checks the author, the chat, that it is not removed, the version, that writing is allowed now, and both active keys. It overwrites the old ciphertext and starts "read" again. The same envelope sent again after a lost answer is one edit.
 "Edited" in a private chat comes from the sealed revision, not from a flag of the server. The server cannot show an older envelope as the current revision. It can still hold an edit back and go on giving the older revision with its own number, as it can hold back a new message; a screen that already has the newer one keeps it.
 
@@ -109,7 +111,7 @@ export interface MsgPost {                                                      
   removed: boolean; version: number; can_pin: boolean; receipt?: MsgReceipt }
 export interface MsgTeamMessage { id: string; seq: number; author: MsgPerson; mine: boolean; body: string | null; photo_id: string | null;
   reply_to: { id: string; original: MsgOriginal | null /* no longer kept */ } | null; created_at: string; edited_at: string | null; removed: boolean; version: number; receipt?: MsgReceipt }
-export interface MsgOriginal { author: MsgPerson; mine: boolean; body: string | null /* 300 characters */; photo: boolean; removed: boolean; version: number }
+export interface MsgOriginal { author: MsgPerson; mine: boolean; body: string | null /* 300 characters */; photo: boolean; photo_id: string | null; removed: boolean; version: number }
 export interface MsgEnvelope { v: 1; sender_key_id: string; recipient_key_id: string; salt: string; iv: string; ciphertext: string }
 export interface MsgPrivateMessage { id: string; seq: number; sender_user_id: string; mine: boolean; envelope: MsgEnvelope | null;
   photo_id: string | null; created_at: string; edited_at: string | null; removed: boolean; version: number; read?: boolean }        // read ONLY on the caller's own messages

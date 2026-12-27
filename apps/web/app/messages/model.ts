@@ -89,7 +89,7 @@ export function inView(ratio: number, visibleHeight: number, windowHeight: numbe
 
 // ---------- replies ----------
 /** What a reply shows of the message it answers, taken from the message itself as it is now. */
-export interface Original { readonly who: string; readonly mine: boolean; readonly text: string; readonly photo: boolean; readonly removed: boolean; /** Can't be opened on this phone. */ readonly closed?: boolean }
+export interface Original { readonly who: string; readonly mine: boolean; readonly text: string; readonly photo: boolean; /** Team chat: where its photo is. */ readonly photoId?: string | null; readonly removed: boolean; /** Can't be opened on this phone. */ readonly closed?: boolean }
 export interface Quote { readonly id: string; /** Null: only a line that says what became of it. */ readonly who: string | null; readonly line: string; /** False: there is nothing to go to. */ readonly there: boolean }
 export const messageLine = (text: string, photo: boolean) => text.trim() === '' && photo ? 'Photo' : text.trim();
 /** `earlier`: not among the messages on this screen, and there are older ones still to load. */

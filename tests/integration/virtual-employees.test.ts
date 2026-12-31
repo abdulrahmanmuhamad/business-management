@@ -171,7 +171,8 @@ describe("automatic clock in and out", () => {
   const onNow = async () => Object.fromEntries((await readAutoClock(pool, { sessionId: owner, locationId: A })).people.map((p) => [p.name, p.on]));
   it("switches one person or the whole store; virtual employees stay on", async () => {
     expect(await onNow()).toEqual({ Omar: false, "Geo Miller": true, "Paul Reyes": true });
-    await setAutoClock(pool, { sessionId: owner, locationId: A, employeeLocationId: omarRel, on: true });
+    // The answer to a switch already shows it (the screen draws from it).
+    expect((await setAutoClock(pool, { sessionId: owner, locationId: A, employeeLocationId: omarRel, on: true })).people.find((p) => p.employee_location_id === omarRel)?.on).toBe(true);
     expect((await onNow())["Omar"]).toBe(true);
     await setAutoClock(pool, { sessionId: partner, locationId: A, employeeLocationId: null, on: false });
     expect(await onNow()).toEqual({ Omar: false, "Geo Miller": true, "Paul Reyes": true });

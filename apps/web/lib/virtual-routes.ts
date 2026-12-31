@@ -10,7 +10,8 @@ import { posJsonRequest, readPosJson } from "./pos-api";
 import { authenticatedContext, policyPool } from "./server-context";
 
 /** Virtual employees and automatic clock in and out (owner, 31 Dec 2026, migration 291). */
-type Params = { params: Promise<{ employeeId?: string; locationId?: string; membershipId?: string; shiftId?: string; askId?: string }> };
+/** Next gives a route without a dynamic part no params at all. */
+type Params = { params: Promise<{ employeeId?: string; locationId?: string; membershipId?: string; shiftId?: string; askId?: string } | undefined> };
 const headers = { "cache-control": "no-store, private", pragma: "no-cache" };
 const success = (value: unknown, status = 200) => Response.json(value, { status, headers });
 const error = (code: string, status: number, message = "This isn’t available right now. Try again.") => success({ code, request_id: randomUUID(), message }, status);
@@ -75,7 +76,7 @@ async function context(request: Request, params: Params["params"], write: boolea
   if (value === undefined) return error("UNAVAILABLE", 503);
   if (value === null) return error("UNAUTHENTICATED", 401);
   if (value.policy.tenantId === undefined || value.policy.supportGrantId !== undefined) return error("NOT_FOUND", 404);
-  const raw = await params, ids = { employeeId: "", locationId: "", membershipId: "", shiftId: "", askId: "" };
+  const raw = (await params) ?? {}, ids = { employeeId: "", locationId: "", membershipId: "", shiftId: "", askId: "" };
   for (const name of Object.keys(ids) as (keyof typeof ids)[]) {
     const given = raw[name]; if (given === undefined) continue;
     const id = uuidString(given); if (id === null) return error("NOT_FOUND", 404);

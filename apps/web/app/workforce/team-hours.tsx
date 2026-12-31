@@ -144,6 +144,8 @@ function DayPanel({ person, date, cell, onClose, onChanged, onFix }: { readonly 
   const span = (a: string | null, b: string | null): Span[] => a && b && Date.parse(b) > Date.parse(a) ? [[Date.parse(a), Date.parse(b)]] : [];
   const plan = cell.views.flatMap((view) => span(view.day.planned_start, view.day.planned_end));
   const clocked = [...cell.views.flatMap((view) => view.clock ? [view.clock] : []), ...cell.views.flatMap((view) => view.approved.map((item) => item.span))];
+  // A day counted from the schedule was never clocked.
+  const counted = cell.views.length > 0 && cell.views.every((view) => view.day.auto), clockedLabel = counted ? "Counted" : "Clocked";
   const asked = cell.waiting.map((ask) => [Date.parse(ask.starts_at), Date.parse(ask.ends_at)] as Span);
   const paid = cell.views.reduce((sum, view) => sum + (view.day.recorded_start || view.approved.length > 0 ? view.totalSeconds ?? 0 : 0), 0);
   const done = (text: string) => { toast.success(text); onChanged(); };
@@ -156,11 +158,11 @@ function DayPanel({ person, date, cell, onClose, onChanged, onFix }: { readonly 
   }, [date, person.location_id]);
   const records = cell.views.flatMap((view) => view.day.records.map((record) => ({ record, day: view.day })));
   return <ModalDialog panel title={`${person.name} · ${dayLabel(`${date}T12:00:00Z`, "UTC")}`} sub={person.location_name} onClose={onClose}>
-    <Timeline timeZone={tz} rows={[{ label: "Scheduled", kind: "plan", spans: plan }, { label: "Clocked", kind: "clock", spans: clocked }, { label: "Asked to add", kind: "ask", spans: asked }]} />
+    <Timeline timeZone={tz} rows={[{ label: "Scheduled", kind: "plan", spans: plan }, { label: clockedLabel, kind: "clock", spans: clocked }, { label: "Asked to add", kind: "ask", spans: asked }]} />
     <div className="hp-facts">
       {cell.views.map((view) => <div key={view.index} className="hp-fact"><span>{view.day.kind === "extra" ? "Extra time" : "Scheduled"}<br /><small>{view.day.planned_start ? rangeText(view.day.planned_start, view.day.planned_end ?? view.day.planned_start, tz) : "No shift"}</small></span>
         <DayBadges day={view.day} onTime={person.on_time_minutes} /></div>)}
-      <div className="hp-fact"><span>Clocked</span><strong>{clocked.length === 0 ? "No time" : clocked.map(([s, e]) => rangeText(s, e, tz)).join(", ")}</strong></div>
+      <div className="hp-fact"><span>{clockedLabel}</span><strong>{clocked.length === 0 ? "No time" : clocked.map(([s, e]) => rangeText(s, e, tz)).join(", ")}</strong></div>
       {asked.length > 0 && <div className="hp-fact"><span>Asked to add</span><strong>{asked.map(([s, e]) => rangeText(s, e, tz)).join(", ")}</strong></div>}
       <div className="hp-fact"><span>Paid now</span><strong>{duration(paid)}</strong></div>
     </div>

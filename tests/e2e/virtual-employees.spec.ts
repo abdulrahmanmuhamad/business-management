@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { countAutomaticShifts, createDatabasePool, createScheduleVersion, publishScheduleVersion } from '../../packages/database/dist/index.js';
-import { actorContext, createHttpTenant, createTenantActor, inspectionPool, runtimePool } from './bm013-http-helpers';
+import { actorContext, createHttpTenant, createTenantActor, grantOperations, inspectionPool, runtimePool } from './bm013-http-helpers';
 import { openPersonAccess } from './owner-access-helpers';
 
 // Owner, 31 Dec 2026 (migration 291): people who work without the app, and hours counted from the schedule.
@@ -14,10 +14,12 @@ for (const width of [1280, 390]) {
     const pool = runtimePool(), inspect = inspectionPool(), worker = createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? '');
     const target = await createHttpTenant(pool, 'Virtual [full managers]'), location = target.locations[0];
     const manager = await createTenantActor(pool, target, 'manager', [location], 'Dana');
+    await grantOperations(pool, target, manager, location);
     const omar = await createTenantActor(pool, target, 'employee', [location], 'Omar');
     const shot = async (page: Page, name: string) => { await page.screenshot({ path: info.outputPath(`${name}-${width}.png`), fullPage: true }); expect(await fits(page), name).toBe(true); };
     try {
       const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
+      page.setDefaultTimeout(10_000);
       await page.setViewportSize({ width, height: 900 });
 
       // Add: a name, a store and a rate. No email.
@@ -89,6 +91,7 @@ for (const width of [1280, 390]) {
 
       // Omar has no clock to press, and asks to change the day.
       const his = await actorContext(browser, omar, 'UTC'), second = await his.newPage();
+      second.setDefaultTimeout(10_000);
       await second.setViewportSize({ width, height: 844 });
       await second.goto(`/workforce?location=${location}`);
       await expect(second.locator('.my-week')).toBeVisible();
@@ -110,8 +113,16 @@ for (const width of [1280, 390]) {
 
       // The manager enters a safe drop for George: both names stay on it.
       const hers = await actorContext(browser, manager, 'UTC'), third = await hers.newPage();
+      third.setDefaultTimeout(10_000);
       await third.setViewportSize({ width, height: 844 });
       await third.goto(`/operations?location=${location}`);
+      await third.getByRole('button', { name: 'Safe drop', exact: true }).click();
+      const drop = third.getByRole('dialog');
+      await drop.getByLabel('Whose shift is this for?').selectOption({ label: 'George Miller (Virtual)' });
+      await drop.getByLabel('Amount').fill('120.00');
+      await shot(third, 'drop');
+      await drop.getByRole('button', { name: 'Save Safe Drop' }).click();
+      await expect(third.getByText('For George Miller · entered by Dana manager').filter({ visible: true }).first()).toBeVisible();
       await shot(third, 'operations');
 
       // Deleting is the owner's: hours stay, the person leaves the list.

@@ -605,7 +605,7 @@ CREATE TRIGGER tenant_memberships_virtual_rights AFTER UPDATE OF role, status ON
 -- The switches -----------------------------------------------------------------------------------------------------------
 CREATE FUNCTION bm.auto_clock_read(session_id uuid, loc uuid) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE c record; store_on boolean; now_ timestamptz := statement_timestamp();
+DECLARE c record; store_on boolean; now_ timestamptz := clock_timestamp();
 BEGIN
   SELECT * INTO c FROM bm.virtual_session(session_id);
   IF NOT bm.virtual_owner_side(c.tenant_id, c.membership_id, loc) OR NOT bm.location_active_at(c.tenant_id, loc, now_) THEN
@@ -837,6 +837,10 @@ END $$;
 
 -- Entries for a virtual employee --------------------------------------------------------------------------------------
 -- Called in the same transaction, just before the entry is saved. The entry's own trigger writes both names.
+-- A save made for a virtual employee keeps its exact address ("?for=<their id>") in the recovery record (migration 237).
+ALTER TABLE bm.submission_intents DROP CONSTRAINT submission_intents_path_check;
+ALTER TABLE bm.submission_intents ADD CONSTRAINT submission_intents_path_check
+  CHECK (length(path) <= 300 AND path ~ '^/api/v1/[A-Za-z0-9/_.-]+([?]for=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$');
 CREATE FUNCTION bm.entry_for_person(session_id uuid, loc uuid, rel uuid) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE c record;

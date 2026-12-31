@@ -102,7 +102,7 @@ export function VirtualPerson({ person, stores, onSaved, onDeleted }: { readonly
       {problem !== '' && <p role="alert" className="module-message module-message--error">{problem}</p>}
       <div><button className="module-button" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button></div>
     </form> : <p className="field-note">Only the owner, a partner, or a manager they allow can change this person.</p>}
-    <div className="ve-block"><div className="ve-row"><span><strong>{AUTO_NAME}</strong><small>No sign-in, so the hours always come from the schedule.</small></span><span className="hp-chip hp-chip--teal">Always on</span></div></div>
+    <div className="ve-block"><div className="ve-row"><span><strong>{AUTO_NAME}</strong><small>No sign-in, so the hours always come from the schedule.</small></span><span className="ve-tag">Always on</span></div></div>
     {summary?.stores.map((store) => <div key={store.location_id} className="ve-block"><h3>This week{summary.stores.length > 1 ? ` at ${store.name}` : ''}</h3>
       <dl className="ve-facts"><div><dt>Hours counted</dt><dd>{hours(store.counted_seconds)}</dd></div>{store.earned_minor !== null && <div><dt>Earned</dt><dd>${minorUnitsToDollars(store.earned_minor)}</dd></div>}
         <div><dt>Next shift</dt><dd>{store.next_shift === null ? 'None published' : when(store.next_shift, store.timezone)}</dd></div></dl>

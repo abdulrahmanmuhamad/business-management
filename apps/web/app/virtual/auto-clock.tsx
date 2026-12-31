@@ -34,7 +34,7 @@ export function StoreAutoClock({ locationId, locationName }: { readonly location
     <div><div className="ve-row"><span><strong>For everyone at {locationName}</strong><small>{data.store ? 'On' : 'Off'}</small></span><AutoSwitch on={data.store} label={`${AUTO_NAME} for everyone at ${locationName}`} disabled={busy} onChange={(on) => setAsking(on)} /></div></div>
     <h3>Or choose person by person</h3>
     <div>{data.people.map((person) => <div key={person.employee_location_id} className="ve-row"><span><strong>{person.name}</strong><small>{person.virtual ? 'Virtual employee' : person.on ? 'From the schedule' : 'Clocks in and out'}</small></span>
-      {person.virtual ? <span className="hp-chip hp-chip--teal">Always on</span> : <AutoSwitch on={person.on} label={`${AUTO_NAME} for ${person.name}`} disabled={busy} onChange={(on) => void change(person.employee_location_id, on)} />}</div>)}</div>
+      {person.virtual ? <span className="ve-tag">Always on</span> : <AutoSwitch on={person.on} label={`${AUTO_NAME} for ${person.name}`} disabled={busy} onChange={(on) => void change(person.employee_location_id, on)} />}</div>)}</div>
     <p className="hp-muted">A change starts with each person’s next shift. A shift already running is not touched.</p>
     {problem !== '' && asking === null && <p role="alert" className="module-message module-message--error">{problem}</p>}{note !== '' && <p role="status" className="field-note">{note}</p>}
     {asking !== null && <ModalDialog title={asking ? `Turn it on for everyone at ${locationName}?` : `Turn it off for everyone at ${locationName}?`} onClose={() => setAsking(null)}><div className="ve-form">

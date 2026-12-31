@@ -112,7 +112,7 @@ export function DayList({ person, onFix, onLonger, onAsk, asked = [], showPaid =
           {(view.approved.length > 0 || view.waiting.length > 0) && <DayBar view={view} />}
           <dl className="hours-day__rows">
             {day.planned_start && !day.recorded_start && <div><dt>Planned</dt><dd>{clockTime(day.planned_start, tz)} – {clockTime(day.planned_end, tz)}</dd></div>}
-            {day.recorded_start && view.clock && <div><dt>{day.kind === "extra" ? "Approved" : "Clock"}</dt><dd>{range(view.clock, tz)} · {length(view.clock)}</dd></div>}
+            {day.recorded_start && view.clock && <div><dt>{day.kind === "extra" ? "Approved" : day.auto ? "Counted" : "Clock"}</dt><dd>{range(view.clock, tz)} · {length(view.clock)}</dd></div>}
             {!day.recorded_start && day.clock_started_at && <div><dt>Clock</dt><dd>Clocked in {clockTime(day.clock_started_at, tz)}</dd></div>}
             {Number(day.break_seconds) > 0 && <div><dt>Break</dt><dd>{duration(day.break_seconds)}</dd></div>}
             {showPaid && paidDiffers && <div><dt>Paid</dt><dd>{Number(day.paid_seconds) > Number(day.worked_seconds) ? `as scheduled, within ${person.on_time_minutes} min` : "as recorded"}</dd></div>}

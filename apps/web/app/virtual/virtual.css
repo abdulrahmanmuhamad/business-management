@@ -1,5 +1,5 @@
 /* Virtual employees and automatic clock in and out (owner, 31 Dec 2026): the approved canvas "Virtual employees". */
-.ve-tag { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: #e3ecfa; color: #1f4a86; font-size: 12px; font-weight: 700; line-height: 1.4; white-space: nowrap; }
+.ve-tag { display: inline-flex; justify-self: start; width: fit-content; box-sizing: border-box; align-items: center; padding: 2px 8px; border-radius: 999px; background: #e3ecfa; color: #1f4a86; font-size: 12px; font-weight: 700; line-height: 1.4; white-space: nowrap; }
 .ve-avatar.owner-avatar, .ve-avatar.hp-avatar { background: #e3ecfa; color: #1f4a86; }
 .ve-info { margin: 0; padding: 12px 14px; border-radius: 10px; background: #e3ecfa; color: #1f4a86; font-size: 13px; line-height: 1.5; }
 :root[data-theme="dark"] :is(.ve-tag, .ve-info, .ve-avatar.owner-avatar, .ve-avatar.hp-avatar) { background: #1c3a5e; color: #c3dcff; }
@@ -10,7 +10,7 @@
 .ve-block h3, .ve-form h3 { margin: 0; font-size: 16px; }
 .ve-stores { margin: 0; padding: 0; border: 0; min-width: 0; }
 .ve-stores legend { padding: 0; font-size: 13px; font-weight: 600; }
-.ve-store { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 56px; border-bottom: 1px solid var(--border); }
+.ve-store { display: flex; padding: 6px 0; align-items: center; justify-content: space-between; gap: 10px; min-height: 56px; border-bottom: 1px solid var(--border); }
 .ve-store > label:first-child { display: flex; flex: 1; align-items: center; gap: 10px; min-height: 44px; min-width: 0; font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
 .ve-store input[type="checkbox"] { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; accent-color: var(--accent); }
 .ve-store__rate { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted-text); }
@@ -34,3 +34,5 @@
 .ve-choices input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: var(--accent); }
 .people__add { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 @media (max-width: 24rem) { .ve-two { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .ve-store { flex-wrap: wrap; row-gap: 0; } .ve-store > label:first-child { flex-basis: 100%; } .ve-store__rate { padding-left: 34px; } }
+.hp-person .ve-tag { align-self: flex-start; margin: 2px 0; }

@@ -53,7 +53,9 @@ for (const width of [1280, 390]) {
       // An employee: the default, no cancelling, and back to the default.
       await openPersonAccess(page, 'Marcus Cashier');
       await expect(access.locator('.access-row__level').getByText('Employee default')).toBeVisible(); // Daily operations, and Pin announcements (Messages, 25 Dec 2026).
-      await expect(access.getByRole('switch')).toHaveCount(2);
+      // Two areas, and automatic clock in and out (owner, 31 Dec 2026).
+      await expect(access.getByRole('switch', { name: /^Automatic clock in and out/u })).toBeVisible();
+      await expect(access.getByRole('switch')).toHaveCount(3);
       await expect(access.getByText('Managers only')).toHaveCount(6);
       await access.getByRole('button', { name: 'Choose what they can do in Daily operations' }).click();
       await expect(access.getByRole('checkbox')).toHaveCount(4);

@@ -10,6 +10,7 @@ import { AddVirtual, PersonAutoClock, useVirtualEmployees, VirtualGroup, Virtual
 import { ManagerInvitesClient } from './manager-invites-client';
 import { PartnerStores } from './partner-stores';
 import { PersonAccessEditor } from './person-access';
+import { useToast } from '../toast';
 import { groupPeoplePermissions, peoplePermissionLabels } from './people-permission-groups';
 
 const labels: Record<string, string> = { ...peoplePermissionLabels, view: 'View', create: 'Create', edit: 'Edit', cancel: 'Cancel', export: 'Export', approve: 'Approve', manage_settings: 'Configure settings', manage_assignments: 'Manage assignments', 'operations.*': 'Operational fields', 'payroll.*': 'Private payroll fields', 'reports.*': 'Report fields', 'locations.settings': 'Location settings fields', schedule: 'Schedule fields', '*': 'All fields (including sensitive fields where supported)' };
@@ -22,7 +23,7 @@ export function OwnerPeople({ locationId, locations, canInvite, canManageMembers
   const [query, setQuery] = useState(''), [store, setStore] = useState<string | null>(null), [everyone, setEveryone] = useState(false);
   const [person, setPerson] = useState(''), [place, setPlace] = useState(''), [panel, setPanel] = useState(false), [dirty, setDirty] = useState(false), [hold, setHold] = useState(false), [edits, setEdits] = useState(0), [choosing, setChoosing] = useState(false), [note, setNote] = useState('');
   // Virtual employees (owner, 31 Dec 2026) have their own list and page: they have no access to choose.
-  const virtual = useVirtualEmployees(), [virtualId, setVirtualId] = useState(''), [adding, setAdding] = useState(false);
+  const toast = useToast(), virtual = useVirtualEmployees(), [virtualId, setVirtualId] = useState(''), [adding, setAdding] = useState(false);
   const generation = useRef(0), returnFocus = useRef<HTMLButtonElement | null>(null);
   const refresh = useCallback(async () => {
     const epoch = ++generation.current; setBusy(true); setError('');
@@ -82,7 +83,7 @@ export function OwnerPeople({ locationId, locations, canInvite, canManageMembers
       <section className="module-card people__person" aria-label="Access">
         {virtualPerson && virtual.data ? <><button type="button" className="module-button module-button--secondary people__back" onClick={() => { setVirtualId(''); returnFocus.current?.focus(); }}>Back to people</button>
           {note !== '' && <p role="status" className="module-message module-message--success">{note}</p>}
-          <VirtualPerson key={virtualPerson.id} person={virtualPerson} stores={virtual.data.stores} onSaved={async text => { await virtual.reload(); setNote(text); }} onDeleted={async text => { setVirtualId(''); await virtual.reload(); setNote(text); }} /></>
+          <VirtualPerson key={virtualPerson.id} person={virtualPerson} stores={virtual.data.stores} onSaved={async text => { await virtual.reload(); setNote(text); }} onDeleted={async text => { setVirtualId(''); toast.success(text); await virtual.reload(); }} /></>
         : !selected ? <p className="people__empty">{note !== '' ? `${note} ` : ''}Pick a person to see what they can use.</p> : <>
           <button type="button" className="module-button module-button--secondary people__back" onClick={() => leave(() => { setPerson(''); returnFocus.current?.focus(); })}>Back to people</button>
           <div className="people__head"><span className="owner-avatar" aria-hidden="true">{String(selected.label).split(/\s+/u).slice(0, 2).map(part => part[0]).join('')}</span>

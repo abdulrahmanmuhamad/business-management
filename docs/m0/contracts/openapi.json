@@ -43431,6 +43431,10 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "dropped": {
+                          "type": "number",
+                          "description": "Old drafts \"Publish all\" cleared away because they can never be published: the shift passed, or the person left (migration 290)."
                         }
                       },
                       "required": [
@@ -43440,7 +43444,8 @@
                         "assigned",
                         "cleared",
                         "carried",
-                        "assignment_ids"
+                        "assignment_ids",
+                        "dropped"
                       ]
                     }
                   ]

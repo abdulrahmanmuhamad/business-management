@@ -192,6 +192,8 @@ export type PublishCalendarResult =
   | {
       readonly status: "published"; readonly schedule_version_id: string; readonly version: number;
       readonly assigned: number; readonly cleared: number; readonly carried: number; readonly assignment_ids: readonly string[];
+      /** Old drafts "Publish all" cleared away because they can never be published: the shift passed, or the person left (migration 290). */
+      readonly dropped: number;
     };
 
 /** Every day's shifts with each spot's published person and pending draft (at most 93 days). */

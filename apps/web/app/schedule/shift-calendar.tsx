@@ -142,7 +142,8 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
       const result = await apiSend<PublishCalendarResult>(`${endpoint}/calendar-publish`, 'POST', body, idempotencyKey('calendar-publish'));
       if (result.status === 'review_required') { setReview({ conflicts: result.conflicts, items }); return; }
       setReview(null);
-      setNotice({ tone: 'success', message: `Published: ${result.assigned} placed, ${result.cleared} removed, ${result.carried} unchanged.` });
+      setNotice({ tone: 'success', message: `Published: ${result.assigned} placed, ${result.cleared} removed, ${result.carried} unchanged.${result.dropped > 0
+        ? ` ${result.dropped} old draft${result.dropped === 1 ? '' : 's'} cleared: the shift has passed or the person is no longer active here.` : ''}` });
       await load();
     } catch (error) {
       setNotice({ tone: 'error', message: error instanceof Error ? error.message : 'Publishing failed.' });

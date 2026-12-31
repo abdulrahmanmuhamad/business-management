@@ -1,0 +1,10 @@
+{
+  "parent_blob": "ae7086f3e9fcff4a44c5c64fc20400db7718f34b:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "e7cf45c2b106e697f2360a56ab0a1cc1f6371bfbfb7e369ca7797f02981f05a2",
+  "changed_operations": {
+    "post /locations/{locationId}/calendar-publish": {
+      "before": "641c03ef6a955a2e18b3ff4e67996d7b7684965e96c9fb353474c612e628e807",
+      "after": "9512d5580a705839b97011b00cf88d0189f8ee5aea05c62cc6136503c8209973"
+    }
+  }
+}

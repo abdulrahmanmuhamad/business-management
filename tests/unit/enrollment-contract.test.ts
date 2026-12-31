@@ -144,7 +144,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("e7cf45c2b106e697f2360a56ab0a1cc1f6371bfbfb7e369ca7797f02981f05a2");
+      .toBe("90dfdf7540f7629fc892e59e29b2b826dc07b54cf761f0be70eb8d74e6b34cec");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -462,6 +462,23 @@ describe("controlled enrollment OpenAPI contract", () => {
         current.components.schemas[name]=structuredClone(pinsParent.components.schemas[name]);
       }
       expect(current).toEqual(pinsParent);
+    }
+    // Drafts that can never be published (30 Dec 2026, migration 290) layer on that: the publish reply says how many were dropped.
+    const stuckDeltaBytes=readFileSync('docs/m0/contracts/stuck-drafts-contract-delta.json');
+    expect(createHash('sha256').update(stuckDeltaBytes).digest('hex')).toBe('246cfa4a2808bf0f9718824ec3ec9b4117f4ef67585dcacd4931e3f8f23a6013');
+    const stuckDelta=JSON.parse(stuckDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;changed_operations:Record<string,{before:string;after:string}>};
+    const stuckParentBytes=execFileSync('git',['show',stuckDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(stuckParentBytes).digest('hex')).toBe('e7cf45c2b106e697f2360a56ab0a1cc1f6371bfbfb7e369ca7797f02981f05a2');
+    expect(stuckDelta.parent_file_sha256).toBe('e7cf45c2b106e697f2360a56ab0a1cc1f6371bfbfb7e369ca7797f02981f05a2');
+    const stuckParent=JSON.parse(stuckParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreStuckDraftsBaseline(current:CommercialDocument):void{
+      const path='/locations/{locationId}/calendar-publish';
+      expect(Object.keys(stuckDelta.changed_operations)).toEqual([`post ${path}`]);
+      const patch=stuckDelta.changed_operations[`post ${path}`],before=stuckParent.paths[path]?.post,item=current.paths[path];
+      if(patch===undefined||before===undefined||item===undefined)throw new Error('Missing calendar publish operation');
+      expect(operationHash(before)).toBe(patch.before);expect(operationHash(item.post)).toBe(patch.after);
+      item.post=structuredClone(before);
+      expect(current).toEqual(stuckParent);
     }
     function restoreMessagesBaseline(current:CommercialDocument):void{
       expect(Object.keys(messagesDelta.new_operations)).toHaveLength(24);
@@ -797,6 +814,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restoreStuckDraftsBaseline(current);
       restorePinsBaseline(current);
       restoreReplyPhotoBaseline(current);
       restoreGuestsBaseline(current);

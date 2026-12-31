@@ -5,6 +5,7 @@ import {
   savePosSetup, submitPosDoc, type PosGrade, type PosRegister, type PosValues
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
+import { entryFor, entryForRefused } from "./entry-for";
 import { idempotencyKey, requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from "./business-rate-limit";
 import { posJsonRequest, readPosJson } from "./pos-api";
@@ -128,11 +129,13 @@ export async function posDocsPOST(request: Request, { params }: Params) {
     || (input.kind !== "day" && input.kind !== "till") || !isDate(input.business_date) || typeof input.not_used !== "boolean"
     || !Array.isArray(input.photos) || input.photos.length > 8 || !input.photos.every((item) => uuidString(item) !== null)
     || !(input.shift_position === null || Number.isSafeInteger(input.shift_position)) || !(input.register_no === null || Number.isSafeInteger(input.register_no))) return invalid();
+  const forEmployee = entryFor(request);
+  if (forEmployee === null) return invalid();
   try {
-    return success(await submitPosDoc(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, key, command: {
+    return success(await submitPosDoc(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, key, forEmployee, command: {
       kind: input.kind, business_date: input.business_date, shift_position: input.shift_position as number | null,
       register_no: input.register_no as number | null, photos: input.photos as string[], not_used: input.not_used } }), 201);
-  } catch (e) { return refused(e); }
+  } catch (e) { return entryForRefused(e) ? error("FORBIDDEN", 403, "You can’t enter work for this person. Ask the owner.") : refused(e); }
 }
 
 /** GET: one report (its sender, the day report's sender, managers and owners). */

@@ -1,5 +1,6 @@
 "use client";
 
+import { ForPerson, forQuery, useShiftPeople } from "../virtual/auto-clock";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { apiGet, apiSend, intentFor, idempotencyKey } from "../module-client-utils";
 import { KeptNotice, useKeptForm } from "../form-session";
@@ -154,7 +155,7 @@ function DayTab({ page, base, locationId, reload }: { readonly page: Page; reado
     {doc !== null && pending !== null && <PendingCard pending={pending} inUse={doc} title="Day report" base={base} manage={page.manage} opsPaymentOut={page.ops_payment_out} reload={reload} />}
     {doc !== null && canSend && !again && <button type="button" className="module-button module-button--secondary pos-again" onClick={() => setAgain(true)}>{accepted(doc) ? "Send a new scan" : "Send new photos instead"}</button>}
     {doc !== null && canSend && again && accepted(doc) && <p className="field-note">The saved report stays in use until a manager or the owner reviews the new scan.</p>}
-    {canSend && (doc === null || again) && <section className="module-card pos-card"><SendForm key={doc?.id ?? "new"} base={base} locationId={locationId} label="Day report"
+    {canSend && (doc === null || again) && <section className="module-card pos-card"><SendForm key={doc?.id ?? "new"} manage={page.manage} base={base} locationId={locationId} label="Day report"
       command={{ kind: "day", business_date: page.date, shift_position: null, register_no: null }} onSent={async () => { setAgain(false); await reload(); }} /></section>}
   </div>;
 }
@@ -182,7 +183,7 @@ function TillsTab({ page, base, locationId, locationName, reload }: {
       register={register} manage={page.manage} reload={reload} />;
     return <section key={register.register_no} className="module-card pos-card" aria-label={title}>
       <CardHead name={name} meta={meta}><span className="pos-badge pos-badge--wait">Waiting</span></CardHead>
-      <SendForm base={base} locationId={locationId} label={`${name} till report`} command={command} optional={!register.required} onSent={reload} till />
+      <SendForm manage={page.manage} base={base} locationId={locationId} label={`${name} till report`} command={command} optional={!register.required} onSent={reload} till />
     </section>;
   });
   return <div className="module-stack">
@@ -245,7 +246,7 @@ function TillSlot({ doc, pending, name, meta, title, base, locationId, command, 
     <DocCard doc={doc} title={title} name={name} meta={meta} base={base} manage={manage} opsPaymentOut={null} reload={reload} />
     {pending !== null && <PendingCard pending={pending} inUse={doc} title={title} base={base} manage={manage} opsPaymentOut={null} reload={reload} />}
     {canSend && !again && <button type="button" className="module-button module-button--secondary pos-again" onClick={() => setAgain(true)}>{accepted(doc) ? `Send a new scan for register ${register.register_no}` : `Send new photos for register ${register.register_no}`}</button>}
-    {canSend && again && <section className="module-card pos-card"><SendForm base={base} locationId={locationId} label={`Register ${register.register_no} till report`} command={command}
+    {canSend && again && <section className="module-card pos-card"><SendForm manage={manage} base={base} locationId={locationId} label={`Register ${register.register_no} till report`} command={command}
       optional={!register.required} onSent={async () => { setAgain(false); await reload(); }} till /></section>}
   </>;
 }
@@ -295,11 +296,12 @@ function PhotoRow({ name, photos, onAdd, onRemove }: {
 }
 
 /** Photos are uploaded as soon as they are picked; "Read the report" sends them. Optional registers can be "Not used today". */
-function SendForm({ base, locationId, label, command, optional = false, onSent, till = false }: {
-  readonly base: string; readonly locationId: string; readonly label: string; readonly optional?: boolean; readonly till?: boolean;
+function SendForm({ manage, base, locationId, label, command, optional = false, onSent, till = false }: {
+  readonly manage: boolean; readonly base: string; readonly locationId: string; readonly label: string; readonly optional?: boolean; readonly till?: boolean;
   readonly command: { readonly kind: "day" | "till"; readonly business_date: string; readonly shift_position: number | null; readonly register_no: number | null };
   readonly onSent: () => Promise<void>;
 }) {
+  const people = useShiftPeople(locationId, manage), [forWho, setForWho] = useState("");
   const photos = useInvoicePhotos(locationId);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
   const key = useRef(idempotencyKey("pos-doc"));
@@ -307,7 +309,7 @@ function SendForm({ base, locationId, label, command, optional = false, onSent, 
   async function send(notUsed: boolean) {
     setBusy(true); setMessage(null);
     try {
-      await apiSend(`${base}/docs`, "POST", { ...command, photos: notUsed ? [] : photos.evidenceIds, not_used: notUsed }, key.current, undefined, undefined, intentFor("pos.report", base));
+      await apiSend(`${base}/docs${forQuery(forWho)}`, "POST", { ...command, photos: notUsed ? [] : photos.evidenceIds, not_used: notUsed }, key.current, undefined, undefined, intentFor("pos.report", base));
       key.current = idempotencyKey("pos-doc"); photos.clear(); await onSent();
     } catch (error) { setMessage(errorText(error)); key.current = idempotencyKey("pos-doc"); }
     finally { setBusy(false); }
@@ -326,6 +328,7 @@ function SendForm({ base, locationId, label, command, optional = false, onSent, 
     {message !== null && <p className="module-message module-message--error" role="alert">{message}</p>}
   </div>;
   return <div className="pos-send" role="group" aria-label={`${label} photos`}>
+    <ForPerson people={people} value={forWho} onChange={setForWho} disabled={busy} />
     <p className="pos-send__title">Photos of the report · top to bottom</p>
     <PhotoRow name={label} photos={photos.photos} onAdd={photos.add} onRemove={photos.remove} />
     {photos.photos.length === 0 ? <p className="field-note">Add at least one photo. Tap + again for the next part of a long receipt (up to 8).</p>

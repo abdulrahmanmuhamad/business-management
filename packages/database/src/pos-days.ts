@@ -1,4 +1,5 @@
-import { withApplicationTransaction, withWorkerTransaction, type DatabasePool } from "./pool.js";
+import { withApplicationTransaction, withWorkerTransaction, type DatabasePool, type TenantClient } from "./pool.js";
+import { entryForPerson } from "./virtual-employees.js";
 
 /**
  * POS day reports and tills (owner, 18 Nov 2026, migration 160). Amounts are whole cents; gallons are text
@@ -58,8 +59,9 @@ export interface PosSetup {
   readonly fuel_names: readonly { readonly printed: string; readonly grade: PosGrade }[];
 }
 
-async function call<T>(pool: DatabasePool, sql: string, values: readonly unknown[]): Promise<T> {
+async function call<T>(pool: DatabasePool, sql: string, values: readonly unknown[], before?: (client: TenantClient) => Promise<void>): Promise<T> {
   return withApplicationTransaction(pool, async (client) => {
+    await before?.(client);
     const result = await client.query<{ result: T | null }>(sql, [...values]);
     const row = result.rows[0]?.result;
     if (row === undefined || row === null) throw new Error("POS unavailable.");
@@ -72,11 +74,11 @@ export const readPosPage = (pool: DatabasePool, input: Place & { readonly date: 
   call<PosPage>(pool, "SELECT bm.pos_page($1,$2,$3::date) AS result", [input.sessionId, input.locationId, input.date]);
 export const readPosDoc = (pool: DatabasePool, input: Place & { readonly docId: string }) =>
   call<PosDoc>(pool, "SELECT bm.pos_doc_read($1,$2,$3) AS result", [input.sessionId, input.locationId, input.docId]);
-export const submitPosDoc = (pool: DatabasePool, input: Place & { readonly key: string; readonly command: {
+export const submitPosDoc = (pool: DatabasePool, input: Place & { readonly key: string; /** The virtual employee it is for (migration 291). */ readonly forEmployee?: string | undefined; readonly command: {
   readonly kind: "day" | "till"; readonly business_date: string; readonly shift_position?: number | null; readonly register_no?: number | null;
   readonly photos: readonly string[]; readonly not_used?: boolean;
 } }) => call<PosDoc>(pool, "SELECT bm.pos_doc_submit($1,$2,$3::jsonb,$4) AS result",
-  [input.sessionId, input.locationId, JSON.stringify(input.command), input.key]);
+  [input.sessionId, input.locationId, JSON.stringify(input.command), input.key], (client) => entryForPerson(client, input));
 export const reviewPosDoc = (pool: DatabasePool, input: Place & { readonly docId: string; readonly action: "save" | "flag"; readonly note: string | null; readonly expectedVersion: number }) =>
   call<PosDoc>(pool, "SELECT bm.pos_doc_review($1,$2,$3,$4,$5,$6) AS result",
     [input.sessionId, input.locationId, input.docId, input.action, input.note, input.expectedVersion]);

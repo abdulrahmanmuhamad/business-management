@@ -17,6 +17,9 @@ export function earlyLeaveMinutes(day: HoursDay): number { return day.early_leav
 export function DayBadges({ day, onTime }: { readonly day: HoursDay; readonly onTime: number }) {
   const late = lateMinutes(day), early = earlyLeaveMinutes(day);
   const badges: { text: string; tone: string }[] = [];
+  if (day.status === "absent") badges.push({ text: "Didn't come", tone: "danger" });
+  if (day.auto && (day.status === "recorded" || day.status === "absent")) badges.push(day.auto_changed_by ? { text: `Changed by ${day.auto_changed_by}`, tone: "warn" } : { text: "Counted from schedule", tone: "info" });
+  if (day.auto && day.auto_changed_by) return <span className="hours-badges">{badges.map((badge) => <span key={badge.text} className={`hours-badge hours-badge--${badge.tone}`}>{badge.text}</span>)}</span>;
   if (day.status === "missing") badges.push({ text: "No time recorded", tone: "danger" });
   if (day.status === "not_clocked_in") badges.push({ text: "Not clocked in", tone: "warn" });
   if (day.status === "still_clocked_in") badges.push({ text: "Still clocked in", tone: "warn" });
@@ -27,7 +30,7 @@ export function DayBadges({ day, onTime }: { readonly day: HoursDay; readonly on
   if (day.auto_stop === "forced") badges.push({ text: "Clocked out by a manager", tone: "info" });
   if (late >= 1) badges.push({ text: `Late ${late}m`, tone: "warn" });
   if (early > onTime) badges.push({ text: `Left ${early}m early`, tone: "warn" });
-  if (day.status === "recorded" && day.recorded_start !== null && late < 1 && early <= onTime) badges.push({ text: "On time", tone: "ok" });
+  if (day.status === "recorded" && !day.auto && day.recorded_start !== null && late < 1 && early <= onTime) badges.push({ text: "On time", tone: "ok" });
   return <span className="hours-badges">{badges.map((badge) => <span key={badge.text} className={`hours-badge hours-badge--${badge.tone}`}>{badge.text}</span>)}</span>;
 }
 
@@ -92,7 +95,7 @@ const range = (span: Span, tz: string) => `${clockTime(new Date(span[0]).toISOSt
 const length = (span: Span) => duration(String((span[1] - span[0]) / 1000));
 
 /** One card per shift day: the clock, extra time added or waiting on it, one total (canvas "The day after, counted once"). */
-export function DayList({ person, onFix, onLonger, showPaid = true }: { readonly person: HoursPerson; readonly onFix?: (day: HoursDay) => void; readonly onLonger?: (day: HoursDay) => void; readonly showPaid?: boolean }) {
+export function DayList({ person, onFix, onLonger, onAsk, asked = [], showPaid = true }: { /** A day counted from the schedule: ask to change it. */ readonly onAsk?: (day: HoursDay) => void; readonly asked?: readonly string[]; readonly person: HoursPerson; readonly onFix?: (day: HoursDay) => void; readonly onLonger?: (day: HoursDay) => void; readonly showPaid?: boolean }) {
   const tz = person.timezone;
   if (person.days.length === 0) return <p className="field-note">No shifts this week.</p>;
   const views = dayViews(person, showPaid);
@@ -119,7 +122,8 @@ export function DayList({ person, onFix, onLonger, showPaid = true }: { readonly
           <div className="hours-day__foot"><span className="hours-badges"><DayBadges day={day} onTime={person.on_time_minutes} />
             {view.approved.length > 0 && <span className="hours-badge hours-badge--approved">Time fixed · approved</span>}
             {view.waiting.length > 0 && <span className="hours-badge hours-badge--asked">Time fix waiting · {duration(String(view.ifApprovedSeconds))} if approved</span>}</span>
-            {onLonger && day.kind === "shift" && started(day) && view.waiting.length === 0 && <button type="button" className="text-link pnc-days__csv" onClick={() => onLonger(day)}>Fix my time</button>}
+            {onAsk && day.auto && day.kind === "shift" && day.shift_id !== null && started(day) && (asked.includes(day.shift_id) ? <span className="hours-badge hours-badge--asked">Change asked, waiting</span> : <button type="button" className="text-link pnc-days__csv" onClick={() => onAsk(day)}>Ask to change this day</button>)}
+            {onLonger && !day.auto && day.kind === "shift" && started(day) && view.waiting.length === 0 && <button type="button" className="text-link pnc-days__csv" onClick={() => onLonger(day)}>Fix my time</button>}
             {onFix && day.records.length > 0 && <button type="button" className="text-link pnc-days__csv" onClick={() => onFix(day)}>Fix this time</button>}</div>
         </li>;
       })}

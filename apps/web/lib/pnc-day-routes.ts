@@ -3,6 +3,7 @@ import {
   sendPncReceipt, submitPncReceipt, typePncReceipt, undoPncDayNotUsed
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
+import { entryFor, entryForRefused } from "./entry-for";
 import { idempotencyKey, requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from "./business-rate-limit";
 import { monthClosedResponse } from "./month-closed";
@@ -121,9 +122,11 @@ export async function pncReceiptsPOST(request: Request, { params }: Params) {
   if (key === null || input === null || !keys(input, dated ? "evidence_id,evidence_version,receipt_date" : "evidence_id,evidence_version")
     || uuidString(input.evidence_id) === null || !Number.isSafeInteger(input.evidence_version) || Number(input.evidence_version) < 1
     || dated && !isDate(input.receipt_date)) return invalid();
+  const forEmployee = entryFor(request);
+  if (forEmployee === null) return invalid();
   try { return success(await submitPncReceipt(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, evidenceId: String(input.evidence_id),
-    evidenceVersion: Number(input.evidence_version), key, receiptDate: dated ? String(input.receipt_date) : null }), 201); }
-  catch (e) { return refused(e); }
+    evidenceVersion: Number(input.evidence_version), key, receiptDate: dated ? String(input.receipt_date) : null, forEmployee }), 201); }
+  catch (e) { return entryForRefused(e) ? error("FORBIDDEN", 403, "You can’t enter work for this person. Ask the owner.") : refused(e); }
 }
 
 /** POST {}: the PNC machine was not used that day. Saves a $0.00 receipt without a photo and compares it as usual. */

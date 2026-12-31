@@ -1,5 +1,6 @@
 "use client";
 
+import { ForPerson, forQuery, useShiftPeople } from "../virtual/auto-clock";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Field, focusFirstInvalid } from "../form-field";
 import { KeptForm, KeptNotice, useFormSession, useKeptForm } from "../form-session";
@@ -218,15 +219,17 @@ function useNewEntry(tx: TxContext, confirmed: () => void, onSaved: (text: strin
 
 export function NewSafeDrop({ tx, onSaved, onClose }: { readonly tx: TxContext; readonly onSaved: (text: string) => void; readonly onClose: () => void }) {
   const form = useRef<HTMLFormElement>(null);
+  const people = useShiftPeople(tx.locationId, !tx.isEmployee), [forWho, setForWho] = useState("");
   // FX-06: unsent typing is kept per location and day while the app session lives, and as an online draft.
   const session = useFormSession(form, { kind: "operations.safe-drop", scope: { locationId: tx.locationId, date: tx.date }, label: "New Safe Drop", fields: ["category", "amount", "occurred_at", "notes"], persist: true });
   const entry = useNewEntry(tx, () => session.confirmSaved(), onSaved);
   return <ModalDialog panel="screen" title="New safe drop" onClose={onClose}>
     <form id="cash-entry" ref={form} className="tx-form" onSubmit={(event) => void entry.submit(event, () => ({}), (values, occurred, minor, evidence) => {
-      return apiSend(`${tx.endpoint}/safe-drops`, "POST", { occurred_at: occurred, shift_assignment_id: null, category: String(values.get("category")), amount: { currency: "USD", minor_units: minor }, pnc_machine_id: null,
+      return apiSend(`${tx.endpoint}/safe-drops${forQuery(forWho)}`, "POST", { occurred_at: occurred, shift_assignment_id: null, category: String(values.get("category")), amount: { currency: "USD", minor_units: minor }, pnc_machine_id: null,
         notes: String(values.get("notes") ?? ""), evidence_ids: evidence }, idempotencyKey("safe-drop"), undefined, undefined, { intent: { kind: "operations.safe-drop", locationId: tx.locationId } });
     }, "Safe Drop saved.", "The safe drop was not saved. What you typed is still here.")}>
       <KeptNotice session={session} />
+      <ForPerson people={people} value={forWho} onChange={setForWho} />
       <DropFields tx={tx} errors={entry.errors} />
       {entry.field("Photo of the drop slip", tx.isEmployee && tx.photoRule)}
       <NoteField />
@@ -238,6 +241,7 @@ export function NewSafeDrop({ tx, onSaved, onClose }: { readonly tx: TxContext; 
 
 export function NewPayout({ tx, onSaved, onClose }: { readonly tx: TxContext; readonly onSaved: (text: string) => void; readonly onClose: () => void }) {
   const form = useRef<HTMLFormElement>(null);
+  const people = useShiftPeople(tx.locationId, !tx.isEmployee), [forWho, setForWho] = useState("");
   const session = useFormSession(form, { kind: "operations.payout", scope: { locationId: tx.locationId, date: tx.date }, label: "New Payout", persist: true,
     fields: ["purpose", "method", "amount", "occurred_at", "notes", "vendor_id", "other_name", "invoice_number", "check_number", "pay_subject_id", "pay_period_date"] });
   const entry = useNewEntry(tx, () => session.confirmSaved(), onSaved);
@@ -250,9 +254,10 @@ export function NewPayout({ tx, onSaved, onClose }: { readonly tx: TxContext; re
         return body.purpose === "Payroll"
           ? apiSend(`${tx.endpoint}/pay-employee`, "POST", { employee_location_id: body.pay_subject_id, period_date: String(values.get("pay_period_date")), amount_minor: minor, method: body.method,
               check_number: body.check_number ?? null, evidence_ids: evidence, occurred_at: occurred, notes: String(body.notes ?? "") || null }, idempotencyKey("pay-employee"), undefined, undefined, intent)
-          : apiSend(`${tx.endpoint}/payouts`, "POST", { ...body, shift_assignment_id: null }, idempotencyKey("payout"), undefined, undefined, intent);
+          : apiSend(`${tx.endpoint}/payouts${forQuery(forWho)}`, "POST", { ...body, shift_assignment_id: null }, idempotencyKey("payout"), undefined, undefined, intent);
       }, "Payout saved.", "The payout was not saved. What you typed is still here.")}>
       <KeptNotice session={session} />
+      <ForPerson people={people} value={forWho} onChange={setForWho} />
       <PayoutFields tx={tx} errors={entry.errors} />
       {entry.field("Photo of the receipt", tx.isEmployee && tx.photoRule)}
       <NoteField />

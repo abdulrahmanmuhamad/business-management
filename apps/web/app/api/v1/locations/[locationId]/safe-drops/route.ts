@@ -1,3 +1,4 @@
+import { entryFor, entryForRefused } from "../../../../../../lib/entry-for";
 import { isSafeDropBusinessDate, parseSafeDropCreate, safeDropFieldProblems } from "@bm/domain";
 import { requireSameOrigin, uuidString } from "../../../../../../lib/api-security";
 import { consumeBusinessMutationRateLimit } from "../../../../../../lib/business-rate-limit";
@@ -55,12 +56,15 @@ export async function POST(request: Request, context: { params: Promise<{ locati
   const raw = await readOperationsJson(request).catch(() => null);
   const body = parseSafeDropCreate(raw);
   if (body === null) return operationsFieldsError("INVALID_REQUEST", 400, "Safe Drop input is invalid.", safeDropFieldProblems(raw));
+  const forEmployee = entryFor(request);
+  if (forEmployee === null) return operationsError("INVALID_REQUEST", 400, "Choose who this is for again.");
   try {
     const result = await createSafeDropApplication(policyPool(), {
-      ...operationsSession(current), ...largeAmountFlag(request, current), locationId, body, idempotencyKey: key
+      ...operationsSession(current), ...largeAmountFlag(request, current), locationId, body, ...(forEmployee === undefined ? {} : { forEmployee }), idempotencyKey: key
     });
     return Response.json(result, { status: 201, headers: PRIVATE_HEADERS });
   } catch (error) {
+    if (entryForRefused(error)) return operationsError("FORBIDDEN", 403, "You can’t enter work for this person. Ask the owner.");
     return operationsDatabaseError(error, "create");
   }
 }

@@ -6,6 +6,7 @@ import { authorityLost } from '../use-authorized-read';
 import { loadAllCursorPages } from '../../lib/schedule-builder';
 import { EnrollmentInvitationsClient } from './enrollment-invitations-client';
 import { ExistingAccount } from './existing-account';
+import { AddVirtual, PersonAutoClock, useVirtualEmployees, VirtualGroup, VirtualPerson, VirtualRights } from '../virtual/virtual-people';
 import { ManagerInvitesClient } from './manager-invites-client';
 import { PartnerStores } from './partner-stores';
 import { PersonAccessEditor } from './person-access';
@@ -20,6 +21,8 @@ export function OwnerPeople({ locationId, locations, canInvite, canManageMembers
   const [data, setData] = useState<PeopleData | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const [query, setQuery] = useState(''), [store, setStore] = useState<string | null>(null), [everyone, setEveryone] = useState(false);
   const [person, setPerson] = useState(''), [place, setPlace] = useState(''), [panel, setPanel] = useState(false), [dirty, setDirty] = useState(false), [hold, setHold] = useState(false), [edits, setEdits] = useState(0), [choosing, setChoosing] = useState(false), [note, setNote] = useState('');
+  // Virtual employees (owner, 31 Dec 2026) have their own list and page: they have no access to choose.
+  const virtual = useVirtualEmployees(), [virtualId, setVirtualId] = useState(''), [adding, setAdding] = useState(false);
   const generation = useRef(0), returnFocus = useRef<HTMLButtonElement | null>(null);
   const refresh = useCallback(async () => {
     const epoch = ++generation.current; setBusy(true); setError('');
@@ -52,13 +55,16 @@ export function OwnerPeople({ locationId, locations, canInvite, canManageMembers
     return places.length === 0 ? 'No store yet' : places.length === 1 ? places[0]?.name ?? '' : `${places.length} stores`;
   };
   const pickPerson = (member: ApiRecord, from: HTMLButtonElement) => leave(() => { returnFocus.current = from; const places = storesOf(member);
-    setPlace((places.find(item => item.id === (store ?? locationId)) ?? places[0])?.id ?? ''); setPerson(String(member.id)); setPanel(false); setChoosing(false); setNote(''); });
+    setPlace((places.find(item => item.id === (store ?? locationId)) ?? places[0])?.id ?? ''); setPerson(String(member.id)); setVirtualId(''); setPanel(false); setChoosing(false); setNote(''); });
   const selectedStores = selected ? storesOf(selected) : [], at = selectedStores.find(item => item.id === place) ?? selectedStores[0];
+  const virtualPerson = virtual.data?.people.find(item => item.id === virtualId), virtualShown = (virtual.data?.people ?? []).filter(item => item.name.toLowerCase().includes(typed) && (store === null || item.stores.some(place => place.location_id === store)));
+  const mayAdd = (virtual.data?.stores ?? []).filter(item => item.can.includes('add'));
   const groups = [['Owner and partners', ['primary_owner', 'partner']], ['Managers', ['manager']], ['Employees', ['employee']]] as const;
   return <div className="module-stack"><header className="owner-heading owner-heading--action"><div><p className="module-eyebrow">Business at a glance</p><h1>People &amp; access</h1><p>Pick a person, then choose what they can do.</p></div>{canInvite ? <button type="button" className="module-button" onClick={() => { const section = document.getElementById("invite-section"); section?.querySelectorAll("details").forEach(item => { item.open = true; }); section?.scrollIntoView?.({ behavior: "smooth" }); }}>+ Invite someone</button> : null}</header>
     {error && <p role="alert">{error}</p>}{data === null && (busy ? <p role="status">Loading people…</p> : <button type="button" className="module-button module-button--secondary" onClick={() => void refresh()}>Refresh people</button>)}
-    {data && <div className="people" data-person={selected ? '' : undefined}>
+    {data && <div className="people" data-person={selected || virtualPerson ? '' : undefined}>
       <section className="module-card people__list" aria-label="People">
+        {mayAdd.length > 0 && <button type="button" className="module-button" onClick={() => leave(() => setAdding(true))}>+ Add virtual employee</button>}
         <label className="form-field">Find a person or a store<input value={query} onChange={event => setQuery(event.target.value)} type="search" placeholder="Name or store" /></label>
         {store !== null && <p className="people__store"><span><strong>{storeName}</strong><small>{members.filter(item => worksAt(item, store)).length} people work here or can see it</small></span>
           <button type="button" className="module-button module-button--secondary" onClick={() => { setStore(null); setQuery(''); }}>Show all stores</button></p>}
@@ -67,12 +73,17 @@ export function OwnerPeople({ locationId, locations, canInvite, canManageMembers
         {groups.map(([label, roles]) => { const people = shown.filter(item => (roles as readonly string[]).includes(partnerHere(item) ? 'partner' : String(item.role))); return people.length === 0 ? null : <div key={label} role="group" aria-label={label}><h2 className="people__label">{label}</h2>
           {people.map(item => <button key={String(item.id)} type="button" className="people__row" aria-pressed={item.id === person} disabled={!!error} onClick={event => pickPerson(item, event.currentTarget)}>
             <span className="owner-avatar" aria-hidden="true">{String(item.label).split(/\s+/u).slice(0, 2).map(part => part[0]).join('')}</span><span className="people__name"><strong>{valueOf(item, 'label')}</strong><small>{under(item)}</small></span></button>)}</div>; })}
-        {shown.length === 0 && foundStores.length === 0 && <p role="status">{store === null ? `No person or store matches “${query}”.` : `Nobody at ${storeName} matches “${query}”.`}</p>}
+        <VirtualGroup people={virtualShown} picked={virtualId} onPick={(item, from) => leave(() => { returnFocus.current = from; setPerson(''); setPanel(false); setChoosing(false); setNote(''); setVirtualId(item.id); })} />
+        {virtual.error !== '' && <p role="alert" className="field-note">{virtual.error}</p>}
+        {shown.length === 0 && virtualShown.length === 0 && foundStores.length === 0 && <p role="status">{store === null ? `No person or store matches “${query}”.` : `Nobody at ${storeName} matches “${query}”.`}</p>}
         {inactive > 0 && <label className="toggle-field"><input type="checkbox" checked={everyone} onChange={event => setEveryone(event.target.checked)} />Show suspended and removed people</label>}
         <button type="button" className="module-button module-button--secondary people__refresh" disabled={busy} onClick={() => void refresh()}>Refresh people</button>
       </section>
       <section className="module-card people__person" aria-label="Access">
-        {!selected ? <p className="people__empty">Pick a person to see what they can use.</p> : <>
+        {virtualPerson && virtual.data ? <><button type="button" className="module-button module-button--secondary people__back" onClick={() => { setVirtualId(''); returnFocus.current?.focus(); }}>Back to people</button>
+          {note !== '' && <p role="status" className="module-message module-message--success">{note}</p>}
+          <VirtualPerson key={virtualPerson.id} person={virtualPerson} stores={virtual.data.stores} onSaved={async text => { await virtual.reload(); setNote(text); }} onDeleted={async text => { setVirtualId(''); await virtual.reload(); setNote(text); }} /></>
+        : !selected ? <p className="people__empty">{note !== '' ? `${note} ` : ''}Pick a person to see what they can use.</p> : <>
           <button type="button" className="module-button module-button--secondary people__back" onClick={() => leave(() => { setPerson(''); returnFocus.current?.focus(); })}>Back to people</button>
           <div className="people__head"><span className="owner-avatar" aria-hidden="true">{String(selected.label).split(/\s+/u).slice(0, 2).map(part => part[0]).join('')}</span>
             <div><h2>{valueOf(selected, 'label')}</h2><p>{partnerHere(selected) ? 'Partner' : readable(selected.role).replace(/^./u, letter => letter.toUpperCase())}{selected.status === 'active' ? '' : ` · ${under(selected)}`}{everywhere(selected) ? ' · All stores' : partnerHere(selected) && selectedStores.length > 0 ? ` · ${selectedStores.length === 1 ? '1 store' : `${selectedStores.length} stores`}` : ''}</p></div>
@@ -88,10 +99,14 @@ export function OwnerPeople({ locationId, locations, canInvite, canManageMembers
           {selected.status !== 'active' ? <p>{valueOf(selected, 'label')} can’t use the app now. Open Role &amp; stores to bring them back.</p>
             : !everywhere(selected) && at === undefined ? <p>{valueOf(selected, 'label')} isn’t at any store yet. {partnerHere(selected) ? 'Choose stores above to give access.' : 'Open Role & stores to add one, then choose access here.'}</p>
               : <PersonAccessEditor key={`${person}:${at?.id ?? 'all'}:${String(selected.version)}:${edits}`} membershipId={person} name={valueOf(selected, 'label')} locationId={everywhere(selected) ? null : at?.id ?? null} locationName={at?.name ?? ''} onDirty={onDirty} onSaved={() => void refresh()} />}
+          {selected.status === 'active' && at !== undefined && !everywhere(selected) && <>
+            <PersonAutoClock key={`auto:${person}:${at.id}`} membershipId={person} name={valueOf(selected, 'label')} locationId={at.id} locationName={at.name} />
+            {selected.role === 'manager' && !partnerHere(selected) && <VirtualRights key={`virtual:${person}:${at.id}`} membershipId={person} name={valueOf(selected, 'label')} locationId={at.id} />}</>}
           </>}
         </>}
       </section>
     </div>}
+    {adding && <AddVirtual stores={mayAdd} onClose={() => setAdding(false)} onAdded={(id, name) => { setAdding(false); void virtual.reload().then(() => { setPerson(''); setVirtualId(id); setNote(`${name} was added.`); }); }} />}
     {canInvite && <div id="invite-section"><EnrollmentInvitationsClient {...(isOwner ? { stores: locations } : {})} /></div>}
     {!canInvite && managerInvites && <div id="invite-section"><ManagerInvitesClient /></div>}
     {canManageMembership && <ExistingAccount refresh={refresh} />}

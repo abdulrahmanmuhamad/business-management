@@ -9,6 +9,7 @@ import { useToast } from "../toast";
 import { clockTime, duration } from "./clock-panel";
 import { DayBadges, DayList, dayLabel, dayViews, earlyLeaveMinutes, lateMinutes, type DayView } from "./hours-days";
 import { AskActions, ChangeClockTimes, ClockChanges, ClockSteps, RequestCard, Timeline, askLine, askSummary, firstName, initials, rangeText, type Span } from "./hours-parts";
+import { AutoAsks, AutoDayForm, sendAutoDay, StoreAutoClock } from "../virtual/auto-clock";
 import "../hours-pay.css";
 import { mondayOf } from "./use-work-clock";
 import { zonedInstant } from "../cash/cash-format";
@@ -124,6 +125,7 @@ function weekCells(person: HoursPerson, week: string): Cell[] {
     const total = mine.reduce((sum, view) => sum + (view.day.recorded_start || view.approved.length > 0 ? view.totalSeconds ?? 0 : 0), 0);
     const asked = waiting.reduce((sum, ask) => sum + Number(ask.seconds), 0);
     if (statuses.some((status) => status === "on_shift" || status === "still_clocked_in")) return { tone: "now", text: "Now", views: mine, waiting };
+    if (statuses.includes("absent") && total === 0) return { tone: "bad", text: "0h", views: mine, waiting };
     if (statuses.some((status) => status === "missing" || status === "not_clocked_in") && total === 0) return { tone: "bad", text: statuses.includes("missing") ? "No time" : "Not in", views: mine, waiting };
     if (waiting.length > 0) return { tone: "wait", text: total > 0 ? `${duration(total)} +${duration(asked)}` : `+${duration(asked)}`, views: mine, waiting };
     if (statuses.every((status) => status === "planned")) {
@@ -170,8 +172,10 @@ function DayPanel({ person, date, cell, onClose, onChanged, onFix }: { readonly 
         <AskActions ask={{ ...ask, location_id: person.location_id }} summary={summary} who={person.name} onDone={done} />
       </div>; })}
     {historyError ? <p className="hp-muted" role="status">The clock history could not be loaded.</p> : history && <ClockSteps clocks={history.clocks.filter((clock) => clock.person_id === person.person_id)} />}
+    {cell.views.filter((view) => view.day.auto && view.day.kind === "shift" && view.day.shift_id !== null && view.day.status !== "planned" && !view.day.clock_started_at).map((view) => <section key={`auto-${view.day.shift_id}`} className="hp-card"><h3>Counted from the schedule</h3>
+      <AutoDayForm day={view.day} timeZone={tz} ask={false} send={sendAutoDay(person.location_id, view.day.shift_id ?? "")} onDone={(text) => { done(text); onClose(); }} /></section>)}
     {records.map(({ record, day }) => <div key={record.id} className="module-stack">
-      <ChangeClockTimes locationId={person.location_id} record={record} timeZone={tz} onSaved={done} />
+      {!day.auto && <ChangeClockTimes locationId={person.location_id} record={record} timeZone={tz} onSaved={done} />}
       {onFix && <button type="button" className="hp-link" onClick={() => { onClose(); onFix(person.location_id, record, day); }}>Breaks and history</button>}
     </div>)}
   </ModalDialog>;
@@ -232,6 +236,8 @@ export function TeamHours({ initialLocationId, initialWeek, addRecord, onFix, on
   const [forcing, setForcing] = useState<HoursPerson | null>(null);
   const [reload, setReload] = useState(0);
   const refresh = useCallback(() => setReload((value) => value + 1), []);
+  // Home's "asked to change a day" opens straight on Requests.
+  useEffect(() => { const first = window.setTimeout(() => { if (new URLSearchParams(window.location.search).get("tab") === "requests") setTab("requests"); }, 0); return () => window.clearTimeout(first); }, []);
   useEffect(() => {
     let live = true;
     apiGet<HoursWeek>(`/api/v1/hours/team?week=${week}`).then((value) => { if (live) { setData(value); setError(null); } })
@@ -309,7 +315,7 @@ export function TeamHours({ initialLocationId, initialWeek, addRecord, onFix, on
           <tbody>{rows.map((item) => { const cells = weekCells(item, week); return <tr key={item.employee_location_id}>
             <th scope="row"><button type="button" className="hp-person" onClick={() => setOpen(item.employee_location_id)} aria-label={`${labels.get(item.person_id) ?? item.name} at ${item.location_name}: days`}>
               <span className="hp-avatar" aria-hidden="true">{initials(item.name)}</span>
-              <span><strong>{labels.get(item.person_id) ?? item.name}</strong><small>{locations.length > 1 ? `${item.location_name} · ` : ""}{duration(item.paid_seconds)} paid of {duration(item.planned_seconds)}</small></span></button></th>
+              <span><strong>{labels.get(item.person_id) ?? item.name}</strong>{item.virtual && <> <span className="ve-tag">Virtual</span></>}<small>{locations.length > 1 ? `${item.location_name} · ` : ""}{duration(item.paid_seconds)} paid of {duration(item.planned_seconds)}</small></span></button></th>
             {cells.map((cell, index) => <td key={WEEKDAYS[index]} data-day={WEEKDAYS[index]}>
               <button type="button" className={`hp-day hp-day--${cell.tone}`} disabled={cell.tone === "off"} onClick={() => setDay({ person: item.employee_location_id, index })}
                 aria-label={`${dayLabel(`${shiftWeek(week, index)}T12:00:00Z`, "UTC")}: ${cell.tone === "off" ? "no shift" : cell.text}`}>{cell.text}</button></td>)}
@@ -322,9 +328,11 @@ export function TeamHours({ initialLocationId, initialWeek, addRecord, onFix, on
       {data && <p className="hp-muted">Click a day to see the times and fix them; click a name for the whole week. “On time” means within each location&apos;s on-time minutes ({locations.map((item) => `${item.name}: ${item.on_time_minutes} min`).join(", ")}). Paid time uses the scheduled time there; a late clock-in is still marked.</p>}
     </>}
 
+    {tab === "requests" && <AutoAsks locationId={locations.some((item) => item.id === location) ? location : ""} onChanged={refresh} />}
     {tab === "requests" && <RequestsView week={week} location={locations.some((item) => item.id === location) ? location : ""} onChanged={refresh} onOpenDay={openRequestDay} />}
     {tab === "setup" && <div className="hp-grid-2">
-      {canSettings ? <ClockRules locations={locations} initial={location} onSaved={refresh} /> : <div />}
+      <div className="hp-col">{canSettings && <ClockRules locations={locations} initial={location} onSaved={refresh} />}
+        {locations.filter((item) => location === "" || !locations.some((place) => place.id === location) || item.id === location).map((item) => <StoreAutoClock key={item.id} locationId={item.id} locationName={item.name} />)}</div>
       <section className="hp-card" aria-label="Who works here"><div className="hp-card__head"><h2>Who works here</h2>{onPeople && <button type="button" className="hp-button hp-button--small" onClick={onPeople}>+ Add someone</button>}</div>
         {scoped.length === 0 ? <p className="field-note">Nobody has shifts or time this week.</p> : <ul className="hp-list">{[...new Map(scoped.map((item) => [item.employee_location_id, item])).values()].map((item) =>
           <li key={item.employee_location_id}><span className="hp-avatar" aria-hidden="true">{initials(item.name)}</span><span><strong>{labels.get(item.person_id) ?? item.name}</strong><small>{item.location_name}</small></span>

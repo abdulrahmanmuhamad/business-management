@@ -1,5 +1,6 @@
 "use client";
 
+import { ForPerson, forQuery, useShiftPeople } from "../virtual/auto-clock";
 import { KeptNotice, hasKept, useKeptForm, usePendingFinalization, finalizationUnconfirmed } from "../form-session";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { preparePhotoForUpload } from "../photo-upload";
@@ -592,6 +593,7 @@ function PncUpload({ base, startDay, manage, today, cutoff, timezone, onClose, o
   const live = useRef(true);
   useEffect(() => () => { live.current = false; }, []);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+  const people = useShiftPeople(base.split("/").at(-1) ?? "", manage), [forWho, setForWho] = useState("");
   async function pick(event: ChangeEvent<HTMLInputElement>) {
     const chosen = event.target.files?.[0];
     event.target.value = "";
@@ -627,7 +629,7 @@ function PncUpload({ base, startDay, manage, today, cutoff, timezone, onClose, o
       }
       if (state !== "clean") throw new Error("The photo check is taking longer than expected. Try again in a moment.");
       setStep("Reading the receipt…");
-      let receipt = await apiSend<Receipt>(`${base}/pnc-receipts`, "POST", { evidence_id: id, evidence_version: 1, receipt_date: day }, idempotencyKey("pnc-receipt"), undefined, undefined, intentFor("pnc.receipt", base));
+      let receipt = await apiSend<Receipt>(`${base}/pnc-receipts${forQuery(forWho)}`, "POST", { evidence_id: id, evidence_version: 1, receipt_date: day }, idempotencyKey("pnc-receipt"), undefined, undefined, intentFor("pnc.receipt", base));
       for (let tries = 0; tries < 45 && receipt.state === "reading" && live.current; tries++) {
         await new Promise((resolve) => window.setTimeout(resolve, 2000));
         receipt = await apiGet<Receipt>(`${base}/pnc-receipts/${receipt.id}`);
@@ -655,6 +657,7 @@ function PncUpload({ base, startDay, manage, today, cutoff, timezone, onClose, o
         <input type="date" min={earliest} max={lastDay} value={day} required disabled={step !== null}
           onChange={(event) => setDay(event.target.value || lastDay)} /></label>
       <p className="field-note">{longDay(day)}: from {clock(cutoff)} the night before to {clock(cutoff)}.</p>
+      <ForPerson people={people} value={forWho} onChange={setForWho} disabled={step !== null} />
       {/* eslint-disable-next-line @next/next/no-img-element -- a local preview of the picked photo */}
       {preview && <img className="pnc-upload__preview" src={preview} alt="The receipt photo you picked" />}
       <div className="pnc-upload__pick">

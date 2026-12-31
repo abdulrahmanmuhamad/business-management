@@ -136,7 +136,8 @@ export function EntryPanel({ tx, kind, id, row: listed, names: listedNames, onCh
     ...(kind === "payout" ? [["For", purposeText(row.purpose)] as const, ...(row.payee !== null ? [[row.purpose === "Payroll" ? "Employee" : "Vendor", row.payee] as const] : []),
       ...(row.pay_period !== null ? [["Pay period", periodText(row.pay_period.from, row.pay_period.through)] as const] : []), ...(row.invoice_number !== null ? [["Invoice number", row.invoice_number] as const] : []),
       ["Paid with", row.method === "Check" ? `Check${row.check_number === null ? "" : ` ${row.check_number}`}` : "Cash"] as const] : []),
-    ["Recorded by", row.mine ? `${author} (you)` : author], ["Saved", dayTimeLabel(String(record.created_at), tx.timezone)], ["Business day", dayLabel(String(record.business_date))],
+    ...(row.for_person ? [["For", row.for_person] as const] : []),
+    [row.for_person ? "Entered by" : "Recorded by", row.mine ? `${author} (you)` : author], ["Saved", dayTimeLabel(String(record.created_at), tx.timezone)], ["Business day", dayLabel(String(record.business_date))],
     ...(kind === "safe_drop" && tx.pncSafe ? [["PNC report day", pncDay ?? "Not on PNC"] as const] : []), ["Note", String(record.notes ?? "").trim() || "None"]];
 
   return <><ModalDialog panel="screen" title={title} onClose={onClose}>

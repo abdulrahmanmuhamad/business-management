@@ -15,6 +15,8 @@ export interface PayRow {
   readonly name: string;
   /** The person (membership) — two people may have the same name (FIN-06, migration 186). */
   readonly person_id: string;
+  /** Works without using the app (migration 291). */
+  readonly virtual?: boolean;
   readonly schedule: PaySchedule | null;
   readonly period_start: string;
   readonly period_end: string;

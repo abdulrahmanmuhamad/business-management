@@ -1,0 +1,36 @@
+/* Virtual employees and automatic clock in and out (owner, 31 Dec 2026): the approved canvas "Virtual employees". */
+.ve-tag { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: #e3ecfa; color: #1f4a86; font-size: 12px; font-weight: 700; line-height: 1.4; white-space: nowrap; }
+.ve-avatar.owner-avatar, .ve-avatar.hp-avatar { background: #e3ecfa; color: #1f4a86; }
+.ve-info { margin: 0; padding: 12px 14px; border-radius: 10px; background: #e3ecfa; color: #1f4a86; font-size: 13px; line-height: 1.5; }
+:root[data-theme="dark"] :is(.ve-tag, .ve-info, .ve-avatar.owner-avatar, .ve-avatar.hp-avatar) { background: #1c3a5e; color: #c3dcff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.ve-tag, .ve-info, .ve-avatar.owner-avatar, .ve-avatar.hp-avatar) { background: #1c3a5e; color: #c3dcff; } }
+.ve-form { display: grid; gap: 16px; min-width: 0; }
+.ve-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ve-block { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--border); min-width: 0; }
+.ve-block h3, .ve-form h3 { margin: 0; font-size: 16px; }
+.ve-stores { margin: 0; padding: 0; border: 0; min-width: 0; }
+.ve-stores legend { padding: 0; font-size: 13px; font-weight: 600; }
+.ve-store { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 56px; border-bottom: 1px solid var(--border); }
+.ve-store > label:first-child { display: flex; flex: 1; align-items: center; gap: 10px; min-height: 44px; min-width: 0; font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
+.ve-store input[type="checkbox"] { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; accent-color: var(--accent); }
+.ve-store__rate { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted-text); }
+.ve-store__rate input { width: 92px; min-height: 44px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--control-border); border-radius: 9px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
+.ve-row { display: flex; align-items: center; gap: 12px; min-height: 64px; border-bottom: 1px solid var(--border); }
+.ve-row:last-child { border-bottom: 0; }
+.ve-row > span:first-child { display: grid; flex: 1; min-width: 0; }
+.ve-row strong { overflow-wrap: anywhere; }
+.ve-row small { font-size: 13px; color: var(--muted-text); }
+.ve-facts { margin: 0; }
+.ve-facts > div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+.ve-facts > div:last-child { border-bottom: 0; }
+.ve-facts dt { color: var(--muted-text); }
+.ve-facts dd { margin: 0; font-weight: 700; text-align: right; }
+.ve-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.ve-actions > * { flex: 1 1 140px; justify-content: center; min-height: 48px; text-align: center; }
+.ve-choices { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.ve-choices legend { margin-bottom: 8px; padding: 0; font-size: 13px; font-weight: 600; }
+.ve-choices label { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; border: 1px solid var(--control-border); border-radius: 10px; font-weight: 600; cursor: pointer; }
+.ve-choices label:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.ve-choices input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: var(--accent); }
+.people__add { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 24rem) { .ve-two { grid-template-columns: minmax(0, 1fr); } }

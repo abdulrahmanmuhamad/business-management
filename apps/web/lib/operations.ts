@@ -67,6 +67,7 @@ export function createSafeDropApplication(
   input: OperationsSessionContext & {
     readonly locationId: string;
     readonly body: SafeDropCreateCommand;
+    readonly forEmployee?: string;
     readonly idempotencyKey: string;
   }
 ): Promise<PublicSafeDrop> {
@@ -77,6 +78,7 @@ export function createSafeDropApplication(
     ...(input.largeAmountConfirmed === true ? { largeAmountConfirmed: true } : {}),
     ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
     locationId: input.locationId,
+    ...(input.forEmployee === undefined ? {} : { forEmployee: input.forEmployee }),
     occurredAt: body.occurredAt,
     shiftAssignmentId: body.shiftAssignmentId,
     ...(body.notes === undefined ? {} : { notes: body.notes }),
@@ -210,7 +212,7 @@ function safeProject<T>(project: () => T): T {
 }
 
 export function createPayoutApplication(pool: DatabasePool, input: OperationsSessionContext & {
-  readonly locationId: string; readonly body: PayoutCreateCommand; readonly idempotencyKey: string;
+  readonly locationId: string; readonly body: PayoutCreateCommand; readonly forEmployee?: string; readonly idempotencyKey: string;
 }): Promise<Record<string, unknown>> {
   return createPayout(pool, {
     sessionId: input.sessionId,
@@ -219,6 +221,7 @@ export function createPayoutApplication(pool: DatabasePool, input: OperationsSes
     ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
     locationId: input.locationId,
     ...input.body,
+    ...(input.forEmployee === undefined ? {} : { forEmployee: input.forEmployee }),
     idempotencyKey: input.idempotencyKey
   })
     .then((result) => safeProject(() => projectPayout(result)));

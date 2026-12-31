@@ -1,5 +1,6 @@
 "use client";
 
+import { useMyAutoClock } from "../virtual/auto-clock";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiGet, apiSend, idempotencyKey, type ApiRecord } from "../module-client-utils";
 import { shiftRecordFromClock, type PlannedShift, type ReminderMinutes } from "../../lib/work-clock";
@@ -70,16 +71,20 @@ export function useWorkClock(enabled = true) {
     return () => { window.clearTimeout(first); window.clearInterval(tick); document.removeEventListener("visibilitychange", back); };
   }, [refresh, enabled]);
 
+  // Shifts counted from the schedule need no clock (owner, 31 Dec 2026).
+  const auto = useMyAutoClock(enabled);
   const shifts = useMemo<readonly PlannedShift[]>(() => {
     const seen = new Map<string, PlannedShift>();
     for (const week of weeks) for (const person of week.people) for (const day of person.days) {
       if (day.kind !== "shift" || day.shift_id === null || day.planned_start === null || day.planned_end === null) continue;
+      const store = auto?.stores.find((item) => item.employee_location_id === person.employee_location_id);
+      if (store !== undefined && Date.parse(day.planned_start) >= Date.parse(store.since)) continue;
       seen.set(day.shift_id, { id: day.shift_id, locationId: person.location_id, locationName: person.location_name, timezone: person.timezone,
         employeeLocationId: person.employee_location_id, startsAt: day.planned_start, endsAt: day.planned_end,
         recorded: day.status === "recorded" || day.status === "missing" });
     }
     return [...seen.values()].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
-  }, [weeks]);
+  }, [weeks, auto]);
   /** The earlier start already asked for on the running clock, still waiting. */
   const earlierAsked = useMemo(() => {
     if (clock === null) return null;
@@ -163,7 +168,7 @@ export function useWorkClock(enabled = true) {
     return true;
   });
 
-  return { now, clock, shifts, coverage, loaded, busy, error, setError, refresh, settingsFor, timezoneOf,
+  return { now, clock, shifts, auto, coverage, loaded, busy, error, setError, refresh, settingsFor, timezoneOf,
     clockIn, breakStart, breakEnd, adjustStart, askEarlier, earlierAsked, discard, clockOut, askExtra };
 }
 export type WorkClockControls = ReturnType<typeof useWorkClock>;

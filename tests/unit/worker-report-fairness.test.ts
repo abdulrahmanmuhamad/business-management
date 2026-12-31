@@ -15,7 +15,7 @@ vi.mock('@bm/database', () => ({
   listenForWorkerWake: () => ({ listening: false, ensure: () => undefined, close: async () => undefined }),
   processOneFoundationDelivery: mocks.foundation, processOneNotificationEvent: mocks.notification,
   scheduleDueLicenseReminders: mocks.licenseReminder, licenseReminderDeliveryHealthy: async () => true,
-  scheduleOneVoidSummary: mocks.voidSummary, scheduleOnePosReportReminder: mocks.posReminder, endDueGuests: mocks.guests, convertDueWeekendCash: mocks.cash, runCalendarAutocopy: vi.fn(async () => 0), runFuelAutoFill: vi.fn(async () => 0), closeTankComplianceMonths: vi.fn(async () => 0), closeForgottenClocks: vi.fn(async () => 0), processOneMonthCopy: vi.fn(async () => ({ status: 'idle' })), reportDeliveryChannels: vi.fn(async () => undefined), processOneEvidenceJobEnqueue: mocks.enqueue,
+  scheduleOneVoidSummary: mocks.voidSummary, scheduleOnePosReportReminder: mocks.posReminder, endDueGuests: mocks.guests, convertDueWeekendCash: mocks.cash, runCalendarAutocopy: vi.fn(async () => 0), runFuelAutoFill: vi.fn(async () => 0), closeTankComplianceMonths: vi.fn(async () => 0), closeForgottenClocks: vi.fn(async () => 0), countAutomaticShifts: vi.fn(async () => 0), processOneMonthCopy: vi.fn(async () => ({ status: 'idle' })), reportDeliveryChannels: vi.fn(async () => undefined), processOneEvidenceJobEnqueue: mocks.enqueue,
   processOneEvidenceVerificationJobEnqueue: mocks.verificationEnqueue,
   processOneEvidenceNoopJob: mocks.evidence, processOnePncReconciliation: mocks.reconciliation,
   processOneOperationalReport: mocks.reporting, notificationDispatchHealthy: async () => true, readWorkerUnresolvedFailures: mocks.unresolved,

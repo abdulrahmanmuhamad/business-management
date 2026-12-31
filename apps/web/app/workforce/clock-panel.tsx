@@ -171,8 +171,9 @@ export function ClockPanel({ controls, onAsked }: { readonly controls: WorkClock
       <h2>{target ? `${target.locationName} · shift ${clockTime(target.startsAt, target.timezone)} – ${clockTime(target.endsAt, target.timezone)}`
         : runningCoverage ? "Your temporary coverage is on now" : "Clock in / Clock out"}</h2>
       <strong className="clock-panel__big">{target ? (now < Date.parse(target.startsAt) ? `Starts in ${duration((Date.parse(target.startsAt) - now) / 1000)}` : `Started ${duration((now - Date.parse(target.startsAt)) / 1000)} ago`)
-        : runningCoverage ? "Ready to clock in" : "Not clocked in"}</strong>
-      {!target && !runningCoverage && <p>{upcoming ? `Clock in opens two hours before your next shift: ${new Intl.DateTimeFormat("en-US", { timeZone: upcoming.timezone, weekday: "short", hour: "numeric", minute: "2-digit" }).format(new Date(upcoming.startsAt))} at ${upcoming.locationName}.` : "You have no published shift to clock in to right now."}</p>}
+        : runningCoverage ? "Ready to clock in" : !target && (controls.auto?.stores.length ?? 0) > 0 ? "No clock-in needed" : "Not clocked in"}</strong>
+      {!target && !runningCoverage && (controls.auto?.stores.length ?? 0) > 0 && <p>Your hours at {controls.auto?.stores.map((store) => store.name).join(", ")} are counted from the schedule. You don’t need to clock in.</p>}
+      {!target && !runningCoverage && ((controls.auto?.stores.length ?? 0) === 0 || upcoming) && <p>{upcoming ? `Clock in opens two hours before your next shift: ${new Intl.DateTimeFormat("en-US", { timeZone: upcoming.timezone, weekday: "short", hour: "numeric", minute: "2-digit" }).format(new Date(upcoming.startsAt))} at ${upcoming.locationName}.` : "You have no published shift to clock in to right now."}</p>}
       {target && now < Date.parse(target.startsAt) && <p>You can clock in early. Pay counts from {clockTime(target.startsAt, target.timezone)}; ask for the early minutes when you clock out.</p>}
       {editing && (target || runningCoverage) ? startForm : <div className="clock-panel__actions">
         {(target || runningCoverage) && <button type="button" className="clock-panel__main" disabled={busy} onClick={() => void controls.clockIn(source())}>Clock in</button>}

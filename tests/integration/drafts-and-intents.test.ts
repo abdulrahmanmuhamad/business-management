@@ -65,6 +65,12 @@ describe("form drafts", () => {
 describe("submission intents", () => {
   const command = (key: string, amount = "1250") => ({ sessionId: employee.sid, locationId: t.locations[0], kind: "operations.safe-drop", method: "POST",
     path: `/api/v1/locations/${t.locations[0]}/operations/safe-drops`, body: { amount: { currency: "USD", minor_units: amount }, category: "Reg Safe" }, idempotencyKey: key, confirmLarge: false });
+  it("keeps the address of a save made for a virtual employee, and no other query (migration 291)", async () => {
+    const at = (path: string) => prepareSubmissionIntent(pool, { ...command(`safe-drop-${randomUUID()}`), path: `${command("x").path}${path}` });
+    for (const path of ["?for=me", "?other=1", `?for=${randomUUID()}&x=1`]) await expect(at(path)).rejects.toMatchObject({ code: "23514" });
+    const made = await at(`?for=${randomUUID()}`);
+    expect(await resolveSubmissionIntent(pool, { sessionId: employee.sid, id: made.id, outcome: "dismissed", status: null })).toMatchObject({ state: "dismissed" });
+  });
   it("two tabs preparing one command converge on one intent; a changed body under the same key refuses", async () => {
     const key = `safe-drop-${randomUUID()}`;
     const [a, b] = await Promise.all([prepareSubmissionIntent(pool, command(key)), prepareSubmissionIntent(pool, command(key))]);

@@ -1,3 +1,4 @@
+import { entryForPerson } from "./virtual-employees.js";
 import type { DatabasePool, TenantClient } from "./pool.js";
 import { withApplicationTransaction } from "./pool.js";
 import { normalizePermanentVendorName } from "@bm/domain";
@@ -99,6 +100,8 @@ export interface OperationsSessionContext {
 
 export interface CreateSafeDropInput extends OperationsSessionContext {
   readonly locationId: string;
+  /** The virtual employee this entry is for (migration 291). */
+  readonly forEmployee?: string;
   readonly occurredAt: string;
   readonly shiftAssignmentId?: string | null;
   readonly notes?: string;
@@ -331,6 +334,7 @@ export function createSafeDrop(
 ): Promise<SafeDropCreateResult> {
   const validated = validateSafeDropCreateInput(input);
   return withApplicationTransaction(pool, async (client) => {
+    await entryForPerson(client, input);
     await applyLargeAmountConfirmation(client, input);
     return selectJson(client,
     `SELECT bm.create_safe_drop(
@@ -623,6 +627,8 @@ export interface ListPayoutRevisionsInput extends OperationsSessionContext {
 
 export interface CreatePayoutInput extends OperationsSessionContext {
   readonly locationId: string;
+  /** The virtual employee this entry is for (migration 291). */
+  readonly forEmployee?: string;
   readonly occurredAt: string;
   readonly shiftAssignmentId?: string | null;
   readonly notes?: string;
@@ -764,6 +770,7 @@ export function createPayout(
 ): Promise<PayoutProjection> {
   const validated = validatePayoutCreateInput(input);
   return withApplicationTransaction(pool, async (client) => {
+    await entryForPerson(client, input);
     await applyLargeAmountConfirmation(client, input);
     return selectJson(client,
     `SELECT bm.create_payout(

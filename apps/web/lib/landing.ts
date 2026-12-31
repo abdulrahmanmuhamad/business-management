@@ -1,5 +1,5 @@
 import {
-  listGuests, readEbtHistory, readFuelLedgerSummary, readLandingLocationInfo, readLotteryPeriod, readPayAdvances, readPncMonth, readPosRange, readTeamHours, readTeamPay,
+  listAutoClockAsks, listGuests, readAutoClockWeek, type AutoClockWeek, readEbtHistory, readFuelLedgerSummary, readLandingLocationInfo, readLotteryPeriod, readPayAdvances, readPncMonth, readPosRange, readTeamHours, readTeamPay,
   readLandingMoneyOut, type DatabasePool, type EbtHistory, type FuelLedgerData, type LotteryPeriod, type PayAdvances, type PncMonth, type PosRange
 } from "@bm/database";
 import { addDays, monthOf, PRODUCT_LABEL, soldForTank, tankNow, type FuelProduct } from "./fuel-ledger";
@@ -43,6 +43,8 @@ export interface LandingLocation {
     readonly planned_seconds: number; readonly worked_seconds: number; readonly requests: number } | null;
   readonly pay: { readonly earned_cents: number; readonly pay_day: string | null } | null;
   readonly advances: { readonly waiting: number; readonly waiting_cents: number; readonly left_cents: number } | null;
+  /** Last week's hours counted from the schedule, until the owner says they look right. */
+  readonly auto_week: AutoClockWeek | null;
   readonly money_out: { readonly today_cents: number; readonly today_cash_cents: number; readonly today_check_cents: number;
     readonly month_cents: number; readonly last_month_cents: number; readonly top: readonly { readonly name: string; readonly cents: number }[] } | null;
 }
@@ -102,7 +104,7 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
   const pncMonths = [monthOf(addDays(today, -LOOK_BACK)), monthOf(today), monthOf(date), monthOf(moneyDate)];
   const posFrom = minDate(addDays(today, -LOOK_BACK), addDays(date, -1));
   // PR 8: the guest list is read with the rest instead of after them (one fewer wait per store).
-  const [fuel, lottery, ebt, pnc, hours, pay, paidOut, pos, guests] = await Promise.all([
+  const [fuel, lottery, ebt, pnc, hours, pay, paidOut, pos, guests, autoAsks, autoWeek] = await Promise.all([
     // Audit PERF-HISTORY-01: only the months Home shows (the day before the earliest one, for the opening).
     gas ? settle(timed(t, "fuel", readFuelLedgerSummary(pool, { sessionId, locationId: loc, fromDate: fuelFrom(date, today), throughDate: today }))) : Promise.resolve(null),
     gas ? settle(timed(t, "lottery", lotteryDays(pool, sessionId, loc, ranges))) : Promise.resolve(null),
@@ -113,7 +115,9 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
     // One read for the money-out box instead of three whole vendor directories (PR 5, migration 181).
     settle(timed(t, "money_out", readLandingMoneyOut(pool, { sessionId, locationId: loc, date }))),
     settle(timed(t, "pos", readPosRange(pool, { sessionId, locationId: loc, from: posFrom < addDays(today, -400) ? addDays(today, -400) : posFrom, through: today }))),
-    settle(timed(t, "guests", listGuests(pool, { sessionId, locationId: loc })))
+    settle(timed(t, "guests", listGuests(pool, { sessionId, locationId: loc }))),
+    settle(timed(t, "auto_asks", listAutoClockAsks(pool, { sessionId, locationId: loc }))),
+    settle(timed(t, "auto_week", readAutoClockWeek(pool, { sessionId, locationId: loc })))
   ]);
   const advanceList = await input.advances;
   const backlog = (d: string) => d < today && d >= addDays(today, -LOOK_BACK);
@@ -257,6 +261,10 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
       needs.push({ key: `guest_clock_${guest.id}`, label: "Guest shift closed at access end", tone: "warning",
         detail: `${guest.name} was still clocked in · check hours`, href: `/workforce?location=${loc}`, since: null, days: 0 });
   }
+  // Automatic clock in and out (owner, 31 Dec 2026): days someone asks to change.
+  for (const ask of autoAsks?.items ?? []) if (!ask.mine) needs.push({ key: `auto_ask_${ask.id}`, label: `${ask.name} asks to change a day`, tone: "decision",
+    detail: `${new Date(ask.planned_start).toLocaleDateString("en-US", { timeZone: info.timezone, weekday: "short", month: "short", day: "numeric" })} · ${ask.reason}`,
+    href: `/workforce?location=${loc}&tab=requests`, since: null, days: 0 });
   const moneyOut = paidOut === null ? null : { today_cents: paidOut.today_cents, today_cash_cents: paidOut.today_cash_cents,
     today_check_cents: paidOut.today_check_cents, month_cents: paidOut.month_cents, last_month_cents: paidOut.last_month_cents, top: paidOut.top };
 
@@ -264,7 +272,8 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
     location_id: loc, name: info.name, type: info.type, timezone: info.timezone, today, date, money_date: moneyDate,
     entries, done: entries.filter((item) => item.state === "done" || item.state === "attention").length,
     total: entries.filter((item) => item.state !== "soon").length, in_progress: date === today,
-    needs: orderNeeds(needs), money: moneyBlock(gas, moneyDate, lottery, ebt, pnc, pos), fuel: fuelBlock, people, pay: payBlock, advances, money_out: moneyOut
+    needs: orderNeeds(needs), money: moneyBlock(gas, moneyDate, lottery, ebt, pnc, pos), fuel: fuelBlock, people, pay: payBlock, advances, money_out: moneyOut,
+    auto_week: autoWeek === null || autoWeek.week === null || autoWeek.items.length === 0 ? null : autoWeek
   };
 }
 

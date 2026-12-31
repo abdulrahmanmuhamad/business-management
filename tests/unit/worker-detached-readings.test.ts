@@ -22,7 +22,7 @@ vi.mock('@bm/database', () => {
     listenForWorkerWake: () => ({ listening: false, ensure: () => undefined, close: async () => undefined }),
     processOneFoundationDelivery: idle, processOneNotificationEvent: idle, scheduleOneVoidSummary: idle, scheduleOnePosReportReminder: idle,
     scheduleDueLicenseReminders: idle, licenseReminderDeliveryHealthy: mocks.licenseHealth,
-    endDueGuests: idle, convertDueWeekendCash: async () => 0, runCalendarAutocopy: async () => 0, runFuelAutoFill: async () => 0, closeTankComplianceMonths: async () => 0, closeForgottenClocks: async () => 0, processOneMonthCopy: idle,
+    endDueGuests: idle, convertDueWeekendCash: async () => 0, runCalendarAutocopy: async () => 0, runFuelAutoFill: async () => 0, closeTankComplianceMonths: async () => 0, closeForgottenClocks: async () => 0, countAutomaticShifts: async () => 0, processOneMonthCopy: idle,
     reportDeliveryChannels: async () => undefined, processOneEvidenceJobEnqueue: idle, processOneEvidenceVerificationJobEnqueue: idle,
     processOneEvidenceNoopJob: idle, processOnePncReconciliation: idle, processOneOperationalReport: idle,
     notificationDispatchHealthy: async () => true, withWorkerTransaction: async () => true

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { KeptForm, KeptNotice, forgetKept, finalizationUnconfirmed, useKeptState, usePendingFinalization } from '../form-session';
 import type { CalendarConflict, CalendarList, CalendarListDay, CalendarListShift, CalendarSpot, PublishCalendarResult, ShiftSplit } from '@bm/database';
 import { apiGet, apiSend, idempotencyKey, type ApiRecord } from '../module-client-utils';
+import '../virtual/virtual.css';
 import { useDiscovery } from '../discovery-client';
 import { calendarLabel, moveDate } from '../../lib/employee-presentation';
 import {
@@ -82,6 +83,9 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
     return typeof person?.label === 'string' ? person.label : fallback ?? `Employee ${assignmentId.slice(0, 8)}`;
   }, [people.items]);
 
+  /** Works without using the app (owner, 31 Dec 2026). */
+  const isVirtual = (assignmentId: string | null | undefined) => assignmentId != null && assignmentId !== '' && people.items.some((item: ApiRecord) => item.employee_location_id === assignmentId && item.virtual === true);
+  const inSpot = (spot: CalendarSpot) => spot.draft?.action === 'assign' ? spot.draft.employee_location_assignment_id : spot.draft?.action === 'clear' ? null : spot.published?.employee_location_assignment_id;
   const canEdit = data?.can_edit === true;
   const canPublish = data?.can_publish === true;
   const today = data?.today ?? '';
@@ -198,6 +202,7 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
       aria-pressed={active} aria-label={`${calendarLabel(day.local_date, true)}, ${shift.label}, spot ${spot.spot}: ${name || 'missing'}${spot.draft ? ', draft' : ''}`}
       onClick={() => choose({ date: day.local_date, position: shift.position, spot: spot.spot })}>
       <span>{name !== '' ? name : spot.draft?.action === 'clear' ? 'Removing' : 'Open spot'}</span>
+      {isVirtual(inSpot(spot)) ? <span className="ve-tag" style={{ alignSelf: 'flex-start' }}>Virtual</span> : null}
       {sub !== '' ? <small>{sub}</small> : null}
     </button>;
   }
@@ -211,6 +216,7 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
       {missing ? <span className="sched-avatar sched-avatar--open" aria-hidden="true">+</span> : <span className="sched-avatar" aria-hidden="true">{initials(name)}</span>}
       <span className="sched-row__text"><strong>{missing ? (spot.draft?.action === 'clear' ? 'Removing' : 'Open spot') : name}</strong>
         {spot.published?.split && !spot.draft ? <small>Split · {splitLine(spot.published.split)}</small> : null}</span>
+      {isVirtual(inSpot(spot)) ? <span className="ve-tag">Virtual</span> : null}
       {spot.draft ? <span className="sched-badge sched-badge--draft">Draft</span> : spot.published?.split ? <span className="sched-badge sched-badge--split">Split</span> : null}
     </button>;
   }
@@ -275,8 +281,9 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
           <label className="sched-field"><span>Who works this spot</span>
             <select value={choice} onChange={(event) => setChoice(event.target.value)}>
               <option value="">Choose someone…</option>
-              {people.items.map((item: ApiRecord) => <option key={String(item.id)} value={String(item.employee_location_id)}>{String(item.label ?? 'Employee')}</option>)}
+              {people.items.map((item: ApiRecord) => <option key={String(item.id)} value={String(item.employee_location_id)}>{String(item.label ?? 'Employee')}{item.virtual === true ? ' (Virtual)' : ''}</option>)}
             </select></label>
+          {isVirtual(choice) ? <p className="ve-info">No clock-in needed. The whole shift is counted when it ends.</p> : null}
           {people.hasMore ? <button type="button" className="sched-link" onClick={people.loadMore}>Load more people</button> : null}
           <div className="sched-two">
             <button type="button" className="sched-button sched-button--secondary" disabled={busy || choice === ''} onClick={() => void saveDraft(choice)}>Save as draft</button>

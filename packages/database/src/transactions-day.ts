@@ -28,6 +28,8 @@ export interface TransactionsDayEntry {
   readonly pay_period: { readonly from: string; readonly through: string } | null;
   readonly author_id: string | null;
   readonly author: string | null;
+  /** The virtual employee this entry was made for (migration 291); `author` entered it. */
+  readonly for_person?: string | null;
   readonly mine: boolean;
   /** Null when this person may not know whether there is a photo. */
   readonly evidence_ids: readonly string[] | null;

@@ -17,7 +17,7 @@ export interface HoursLocation extends HoursSettings {
   readonly timezone: string;
   readonly can_change_settings?: boolean;
 }
-export type HoursDayStatus = "planned" | "on_shift" | "still_clocked_in" | "recorded" | "not_clocked_in" | "missing" | "extra";
+export type HoursDayStatus = "planned" | "on_shift" | "still_clocked_in" | "recorded" | "not_clocked_in" | "missing" | "extra" | "absent";
 export interface HoursRecordRef { readonly id: string; readonly version: number; readonly starts_at: string; readonly ends_at: string }
 export interface HoursDay {
   readonly kind: "shift" | "extra";
@@ -29,6 +29,10 @@ export interface HoursDay {
   readonly clock_started_at: string | null;
   /** How the clock for this shift was closed when the person did not do it: by the system or by a manager (migration 151). */
   readonly auto_stop?: "auto" | "forced" | null;
+  /** Counted from the schedule: the person is on automatic clock in and out (migration 291). */
+  readonly auto?: boolean;
+  /** Who changed that day afterwards. */
+  readonly auto_changed_by?: string | null;
   readonly planned_seconds: string;
   readonly break_seconds: string;
   readonly worked_seconds: string;
@@ -54,6 +58,8 @@ export interface HoursPerson {
   readonly name: string;
   /** The person (membership) — two people may have the same name (FIN-06, migration 186). */
   readonly person_id: string;
+  /** Works without using the app (migration 291). */
+  readonly virtual?: boolean;
   readonly on_time_minutes: number;
   readonly planned_seconds: string;
   readonly worked_seconds: string;

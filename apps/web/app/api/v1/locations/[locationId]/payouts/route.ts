@@ -1,3 +1,4 @@
+import { entryFor, entryForRefused } from "../../../../../../lib/entry-for";
 import { isSafeDropBusinessDate, parsePayoutCreate, payoutFieldProblems } from "@bm/domain";
 import { requireSameOrigin, uuidString } from "../../../../../../lib/api-security";
 import { consumeBusinessMutationRateLimit } from "../../../../../../lib/business-rate-limit";
@@ -35,11 +36,16 @@ export async function POST(request: Request, context: { params: Promise<{ locati
   if (body.purpose === "Payroll") {
     return operationsError("INVALID_FIELDS", 422, "Record an employee payment with its pay period (Employee payment on Operations, or Team Pay).");
   }
+  const forEmployee = entryFor(request);
+  if (forEmployee === null) return operationsError("INVALID_REQUEST", 400, "Choose who this is for again.");
   try {
     const result = await createPayoutApplication(policyPool(), { ...operationsSession(current), ...largeAmountFlag(request, current), locationId,
-      body, idempotencyKey: key });
+      body, ...(forEmployee === undefined ? {} : { forEmployee }), idempotencyKey: key });
     return Response.json(result, { status: 201, headers: PRIVATE_HEADERS });
-  } catch (error) { return payoutDatabaseError(error, "create"); }
+  } catch (error) {
+    if (entryForRefused(error)) return operationsError("FORBIDDEN", 403, "You can’t enter work for this person. Ask the owner.");
+    return payoutDatabaseError(error, "create");
+  }
 }
 
 export async function GET(request: Request, context: { params: Promise<{ locationId: string }> }) {

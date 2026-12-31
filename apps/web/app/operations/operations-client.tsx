@@ -98,7 +98,9 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
   const cutoff = drops.data?.pnc_cutoff ?? payouts.data?.pnc_cutoff, pncCutoff = cutoff ?? "22:00";
   useEffect(() => { if (cutoff !== undefined) onCutoff?.(cutoff); }, [cutoff, onCutoff]);
   const detail = (entry: Entry) => entryDetail(entry, { date, timezone, cutoff: pncCutoff });
-  const searchable = (entry: Entry) => [entryName(entry, labels), entry.category, detail(entry), entry.notes, entry.author, entryMoney(entry), entry.payee, entry.occurred_at === null ? "" : clock(entry.occurred_at, timezone).replace(/\u202f/gu, " ")].join(" ");
+  /** An entry made for a virtual employee keeps both names (owner, 31 Dec 2026). */
+  const whoOf = (entry: Entry) => entry.for_person ? `For ${entry.for_person} · entered by ${entry.author ?? "someone"}` : entry.author ?? "";
+  const searchable = (entry: Entry) => [entryName(entry, labels), entry.category, detail(entry), entry.notes, entry.author, entry.for_person, entryMoney(entry), entry.payee, entry.occurred_at === null ? "" : clock(entry.occurred_at, timezone).replace(/\u202f/gu, " ")].join(" ");
 
   if (!canView || denied) return <p className="module-message module-message--error" role="alert">{denied ? "You no longer have access to this location’s transactions." : accessMessage}</p>;
 
@@ -206,7 +208,7 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
   function entryList(items: readonly Entry[]) {
     return <ul className="tx-list" aria-label="Entries">{items.map((entry) => { const line = detail(entry), struck = isActive(entry) ? "" : " tx-struck"; return <li key={entry.id}><button type="button" onClick={() => setOpened({ kind: entry.kind, id: entry.id })}><TxBadge kind={entry.kind} />
       <span className="tx-list__text"><span className="tx-row"><strong className={struck}>{entryName(entry, labels)}</strong><strong className={`tx-money${struck}`}>{entry.kind === "payout" && entry.amount !== null ? "−" : ""}{entryMoney(entry)}</strong></span>
-        <small>{[entry.occurred_at === null ? "" : clock(entry.occurred_at, timezone), entry.author ?? "", line].filter(Boolean).join(" · ")}</small>
+        <small>{[entry.occurred_at === null ? "" : clock(entry.occurred_at, timezone), whoOf(entry), line].filter(Boolean).join(" · ")}</small>
         {(missesPhoto(entry) || isActive(entry) && entry.pnc_day !== null && entry.pnc_day !== date) && <span className="tx-tags">{missesPhoto(entry) && <TxPill tone="warn">No photo</TxPill>}{isActive(entry) && entry.pnc_day !== null && entry.pnc_day !== date && <TxPill tone="accent">PNC day {dayLabel(entry.pnc_day)}</TxPill>}</span>}</span></button></li>; })}</ul>;
   }
   function entryTable(items: readonly Entry[]) {
@@ -216,7 +218,7 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
       <tbody>{items.map((entry) => { const line = detail(entry), struck = isActive(entry) ? "" : " tx-struck", amount = <strong className={`tx-money${struck}`}>{entryMoney(entry)}</strong>; return <tr key={entry.id} onClick={(event) => { if (!(event.target instanceof Element && event.target.closest("button, a"))) setOpened({ kind: entry.kind, id: entry.id }); }}>
         <td className="tx-quiet">{entry.occurred_at === null ? "—" : clock(entry.occurred_at, timezone)}</td>
         <th scope="row"><button type="button" className="tx-open" onClick={() => setOpened({ kind: entry.kind, id: entry.id })}><TxBadge kind={entry.kind} /><span className={struck}>{entryName(entry, labels)}</span></button></th>
-        <td className="tx-quiet">{line || "No note"}</td><td>{entry.author ?? "—"}</td>
+        <td className="tx-quiet">{line || "No note"}</td><td>{whoOf(entry) || "—"}</td>
         <td>{entry.evidence_ids === null ? <span className="tx-quiet">—</span> : entry.evidence_ids.length > 0 ? <TxPill tone="ok">Photo</TxPill> : isActive(entry) ? <TxPill tone="warn">No photo</TxPill> : <span className="tx-quiet">None</span>}</td>
         {pncSafe && <td className={entry.pnc_day !== null && entry.pnc_day !== date && isActive(entry) ? "tx-moved" : "tx-quiet"}>{entry.kind === "payout" ? "—" : entry.pnc_day === null || !isActive(entry) ? "Not on PNC" : dayLabel(entry.pnc_day)}</td>}
         <td className="tx-right">{entry.kind === "safe_drop" ? amount : null}</td><td className="tx-right">{entry.kind === "payout" ? amount : null}</td></tr>; })}</tbody>

@@ -144,7 +144,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("90dfdf7540f7629fc892e59e29b2b826dc07b54cf761f0be70eb8d74e6b34cec");
+      .toBe("0320acf79f50f36a4d61f64d815d06dce1e6eda1d616bd012e900d7bf273023e");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -462,6 +462,38 @@ describe("controlled enrollment OpenAPI contract", () => {
         current.components.schemas[name]=structuredClone(pinsParent.components.schemas[name]);
       }
       expect(current).toEqual(pinsParent);
+    }
+    // Virtual employees and automatic clock in and out (31 Dec 2026, migration 291) layer on that.
+    const virtualDeltaBytes=readFileSync('docs/m0/contracts/virtual-employees-contract-delta.json');
+    expect(createHash('sha256').update(virtualDeltaBytes).digest('hex')).toBe('c210054280c1a9dc92bd54f6b2f682eacec9d79fe729f86105aef786059e5be9');
+    type Change={before:string;after:string};
+    const virtualDelta=JSON.parse(virtualDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;changed_operations:Record<string,Change>;new_schemas:Record<string,string>;changed_schemas:Record<string,Change>};
+    const virtualParentBytes=execFileSync('git',['show',virtualDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(virtualParentBytes).digest('hex')).toBe('90dfdf7540f7629fc892e59e29b2b826dc07b54cf761f0be70eb8d74e6b34cec');
+    expect(virtualDelta.parent_file_sha256).toBe('90dfdf7540f7629fc892e59e29b2b826dc07b54cf761f0be70eb8d74e6b34cec');
+    const virtualParent=JSON.parse(virtualParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreVirtualEmployeesBaseline(current:CommercialDocument):void{
+      const at=(key:string):[string,string]=>{const cut=key.indexOf(' ');return[key.slice(0,cut),key.slice(cut+1)];};
+      expect(Object.keys(virtualDelta.new_operations)).toHaveLength(15);
+      for(const[key,hash]of Object.entries(virtualDelta.new_operations)){
+        const[method,path]=at(key),item=current.paths[path];if(item===undefined)throw new Error('Missing '+key);
+        expect(virtualParent.paths[path]?.[method],key).toBeUndefined();expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(item,method);
+        if(Object.keys(item).length===0)Reflect.deleteProperty(current.paths,path);
+      }
+      expect(Object.keys(virtualDelta.changed_operations).sort()).toEqual(["post /locations/{locationId}/pnc-receipts","post /locations/{locationId}/pos/docs"]);
+      for(const[key,patch]of Object.entries(virtualDelta.changed_operations)){
+        const[method,path]=at(key),item=current.paths[path],before=virtualParent.paths[path]?.[method];if(item===undefined||before===undefined)throw new Error('Missing '+key);
+        expect(operationHash(before),key).toBe(patch.before);expect(operationHash(item[method]),key).toBe(patch.after);item[method]=structuredClone(before);
+      }
+      for(const[name,hash]of Object.entries(virtualDelta.new_schemas)){
+        expect(virtualParent.components.schemas[name],name).toBeUndefined();expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(Object.keys(virtualDelta.changed_schemas).sort()).toEqual(["CodeHoursDay","CodeHoursPerson","CodeLandingLocation","CodePayRow","CodeTransactionsDayEntry"]);
+      for(const[name,patch]of Object.entries(virtualDelta.changed_schemas)){
+        expect(operationHash(virtualParent.components.schemas[name]),name).toBe(patch.before);expect(operationHash(current.components.schemas[name]),name).toBe(patch.after);
+        current.components.schemas[name]=structuredClone(virtualParent.components.schemas[name]);
+      }
+      expect(current).toEqual(virtualParent);
     }
     // Drafts that can never be published (30 Dec 2026, migration 290) layer on that: the publish reply says how many were dropped.
     const stuckDeltaBytes=readFileSync('docs/m0/contracts/stuck-drafts-contract-delta.json');
@@ -814,6 +846,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restoreVirtualEmployeesBaseline(current);
       restoreStuckDraftsBaseline(current);
       restorePinsBaseline(current);
       restoreReplyPhotoBaseline(current);

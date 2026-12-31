@@ -1,0 +1,64 @@
+{
+  "parent_blob": "df2004248b5b61bcd1f792a3c699b2537c32ae48:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "90dfdf7540f7629fc892e59e29b2b826dc07b54cf761f0be70eb8d74e6b34cec",
+  "new_operations": {
+    "get /virtual-employees": "f898e856958b76a8b015ea530124c26b539da5318ac6beb99a424640dad85309",
+    "post /virtual-employees": "77c7ce4fa5adcea78d695e151d9e43917395c81cf5cd45f220688f6a98df0ba4",
+    "get /virtual-employees/{employeeId}": "912fc61d088357ab8c056fc01f4c893244728e463a494026cd33ab7616da97b8",
+    "put /virtual-employees/{employeeId}": "5a7b6c8ff136bdffd9900e81c7e8d09ac5aa6e2130edd72dd61243c15858c88c",
+    "post /virtual-employees/{employeeId}/delete": "381ad9e8bef12c01e453ca908ffd93cb28001ceb17aafc207348b552f2992c90",
+    "get /locations/{locationId}/virtual-rights/{membershipId}": "c4fabc610e6de891de869abe8e2a644f43c1fec4ae8445d210bf3e6d5915ec0f",
+    "put /locations/{locationId}/virtual-rights/{membershipId}": "5b9bfff230025ea3ec85d52cdeaa34495b800731f8eb5b6fc0fabb21052bc3c1",
+    "get /locations/{locationId}/auto-clock": "bb69edcb4e1ddc37f224067140e5221bb097d831b5b242bd2c24da618993bbc8",
+    "put /locations/{locationId}/auto-clock": "a3e3ba54f8d54549d98dfd16b16b9fcb4c22a15f17fd4b65ab61bef68a76351e",
+    "put /locations/{locationId}/auto-clock/days/{shiftId}": "24aebbb0c528e31e0ecc52e717a95fc1db9796c7bb9ee417924d35d87468c40b",
+    "post /locations/{locationId}/auto-clock/week": "c199502e55f95b695d69bfe6a49bc8a23039f7024c62866a558bb0d34e8d04c1",
+    "get /me/auto-clock": "82923ac0d4283604ab03c9f051e967ebfc460598437dc81dbbac7b4b74a15fa3",
+    "post /me/auto-clock/days/{shiftId}": "e7b0b79c3dcd50eab6820f55fcf8cf0f5f4cdc0271fa086255b71ec851d7e351",
+    "get /auto-clock/asks": "808aba2755f270c511322e9b12da6754b7a243ce8a2606cc8c7c90fe83d2b512",
+    "post /auto-clock/asks/{askId}": "25c9136d85c4c1fadc53f11eca2c8254d71defcc4da0a671c32d909e2aa8f95f"
+  },
+  "changed_operations": {
+    "post /locations/{locationId}/pnc-receipts": {
+      "before": "bfb1b078278810aabd8b4daafd4ecff8b3067cc8212738811786737c1a36e21f",
+      "after": "e8f03788675df0b37073d3d6778a6ea362650b09719c0e476da066acb818e76c"
+    },
+    "post /locations/{locationId}/pos/docs": {
+      "before": "f051c0ce7fcafd515829babba19d0443e54a2f5d85e270c2458bd4203cab2856",
+      "after": "1bc66c0383d5da4108245443acb9b8023004357f300b3f64cf434ac169d36672"
+    }
+  },
+  "new_schemas": {
+    "CodeAutoClockAsk": "579b02a3ecb09377d4377ba48b5e6e9a8be6de693269d99c466cc63669a9c7df",
+    "CodeAutoClockMine": "069b7b97483732213d240e76e656d635c98397cbefa01193da672d73645d506f",
+    "CodeAutoClockPerson": "a1bba626037280cc6c48c29a6220288242423f9eef277ad79e30ee8e006eca86",
+    "CodeAutoClockSettings": "89517692d24d555b94721652b23b15a2734ed11c8587795275b4edaeeaceefc3",
+    "CodeAutoClockWeek": "7fb3aab01c7e2490bab15444b4440d1a151d91b9a6306cfa13f9d3ab1df4585a",
+    "CodeVirtualEmployee": "6deb34172b2fe60ef22c9fd778acfdbd19773e11d63345f048c0b5ca758b7177",
+    "CodeVirtualList": "9fb66797f6340fb4b63cb3167cf88dabcda4e1669c76ba3bc99b283f602ca1fb",
+    "CodeVirtualStore": "5d598123a09316a18de4bc17a1a1e04c21c59dc88adba71d42b742d190b455f9",
+    "CodeVirtualSummary": "f6869c22d071d5056047ed52541d0a964b981d954972d38819f2e3896df20f5a"
+  },
+  "changed_schemas": {
+    "CodeHoursDay": {
+      "before": "7836dd5eede7b39e56f088556537f25acc734dee4d2fdd903f1a41063b016be1",
+      "after": "2fe772fdcf3398b37674b9df969f88408b959513ec579f4104513d6a61bf77f9"
+    },
+    "CodeHoursPerson": {
+      "before": "89802d9da8cbff3deadaa2213cdf29dc201fdbdfb99640400203013046fa09bb",
+      "after": "e2847610434aa5480e97d2c1f22d52ba73f83f7dd61c7054ec58fc931ac257cf"
+    },
+    "CodeLandingLocation": {
+      "before": "7342649cf7908ee7372c7b433588b176c30fc89eaf1ec19e2df752609a59884a",
+      "after": "252ac75ac143218d2526a212d2b6df74ffd472c0edd1ce289742ca0fbdcc8031"
+    },
+    "CodePayRow": {
+      "before": "06fdfd65efabf1ffca3a198425a94be62b4c25949ee2fc726b619b59a20a63d1",
+      "after": "052556ea34fa27304c94328fc30647bdc5fe8577a6f7d8d9ec4559d36cfc3590"
+    },
+    "CodeTransactionsDayEntry": {
+      "before": "4119c973d9b977114bf89f3c245486f120af61b8cfdb09c9b822d27e887e4972",
+      "after": "8d375023498132504778e6dcdd31771d106ee2ee4d6af7f0b18727026f98cb18"
+    }
+  }
+}

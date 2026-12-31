@@ -1,4 +1,5 @@
-import { withApplicationTransaction, type DatabasePool } from "./pool.js";
+import { withApplicationTransaction, type DatabasePool, type TenantClient } from "./pool.js";
+import { entryForPerson } from "./virtual-employees.js";
 
 /**
  * PNC by day (owner, 14 Nov 2026): each day's closing receipt against the PNC Safe drops from 10:00 PM the night
@@ -112,8 +113,9 @@ export interface PncSetup {
   readonly people: readonly { readonly membership_id: string; readonly name: string }[];
 }
 
-async function call<T>(pool: DatabasePool, sql: string, values: readonly unknown[]): Promise<T> {
+async function call<T>(pool: DatabasePool, sql: string, values: readonly unknown[], before?: (client: TenantClient) => Promise<void>): Promise<T> {
   return withApplicationTransaction(pool, async (client) => {
+    await before?.(client);
     const result = await client.query<{ result: T | null }>(sql, [...values]);
     const row = result.rows[0]?.result;
     if (row === undefined || row === null) throw new Error("PNC unavailable.");
@@ -129,9 +131,9 @@ export const readPncDay = (pool: DatabasePool, input: { sessionId: string; suppo
   call<PncDayDetail>(pool, "SELECT bm.pnc_day_read($1,$2,$3,$4::date) AS result", [input.sessionId, input.supportGrantId ?? null, input.locationId, input.date]);
 
 export const submitPncReceipt = (pool: DatabasePool, input: {
-  sessionId: string; locationId: string; evidenceId: string; evidenceVersion: number; key: string; receiptDate?: string | null;
+  sessionId: string; locationId: string; evidenceId: string; evidenceVersion: number; key: string; receiptDate?: string | null; /** The virtual employee it is for (migration 291). */ forEmployee?: string | undefined;
 }) => call<PncReceipt>(pool, "SELECT bm.pnc_receipt_submit($1,$2,$3,$4,$5,$6::date) AS result",
-  [input.sessionId, input.locationId, input.evidenceId, input.evidenceVersion, input.key, input.receiptDate ?? null]);
+  [input.sessionId, input.locationId, input.evidenceId, input.evidenceVersion, input.key, input.receiptDate ?? null], (client) => entryForPerson(client, input));
 
 export const readPncReceipt = (pool: DatabasePool, input: { sessionId: string; locationId: string; receiptId: string }) =>
   call<PncReceiptDetail>(pool, "SELECT bm.pnc_receipt_read($1,$2,$3) AS result", [input.sessionId, input.locationId, input.receiptId]);

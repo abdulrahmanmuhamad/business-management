@@ -11,6 +11,7 @@ import { OwnerConfirmationQueue } from '../owner-confirmation-queue';
 import { prefetchSales, SalesChart } from './sales-chart';
 import type { LandingLocation, LandingNeed } from '../../lib/landing';
 import './landing.css';
+import { AutoWeekCard } from '../virtual/auto-clock';
 import { MessagesHomeCard } from '../messages/entry';
 
 /**
@@ -183,7 +184,7 @@ function OneLocation({ item, owner, version }: { readonly item: LandingLocation;
       {!noOperations && <a href="#today">Today</a>}{!noOperations && <a href="#money">Over / short</a>}{gas && !noOperations && <><a href="#fuel">Fuel</a><a href="#sales">Sales</a></>}<a href="#people">People</a>{item.money_out !== null && <a href="#out">Money out</a>}
     </nav>
     <div className="ld-columns">
-      <div className="ld-col">{missingBox}{otherBox}{noOperations ? <p className="ld-card ld-note" role="status">Entries, fuel and sales are not shown, because Daily operations is not open to you at this store. The owner can switch it on in People &amp; access.</p> : <TodayEntries item={item} />}<div className="ld-desktop-only ld-col"><Tanks item={item} /></div></div>
+      <div className="ld-col">{missingBox}{otherBox}{item.auto_week !== null && <AutoWeekCard key={item.auto_week.week} locationId={item.location_id} locationName={item.name} week={item.auto_week} />}{noOperations ? <p className="ld-card ld-note" role="status">Entries, fuel and sales are not shown, because Daily operations is not open to you at this store. The owner can switch it on in People &amp; access.</p> : <TodayEntries item={item} />}<div className="ld-desktop-only ld-col"><Tanks item={item} /></div></div>
       <div className="ld-col">{!noOperations && <OverShort item={item} />}<div className="ld-phone-only ld-col"><Tanks item={item} anchor /></div>{sales}</div>
       <div className="ld-col"><People item={item} owner={owner} /><MoneyOut item={item} /></div>
     </div>
@@ -220,6 +221,7 @@ function AllLocations({ data, owner, version }: { readonly data: Data; readonly 
     <p className="ld-note" style={{ marginTop: 4 }}>{data.locations.some((item) => item.in_progress) ? 'Today is still in progress, so nothing from today is listed as missing. Anything not done by the cutoff shows here tomorrow.' : 'Days before today with work not done.'}</p>
   </section>;
   return <>
+    {data.locations.map((item) => item.auto_week === null ? null : <AutoWeekCard key={`${item.location_id}:${item.auto_week.week}`} locationId={item.location_id} locationName={item.name} week={item.auto_week} />)}
     <div className="ld-split">
       {needsList}
       {gasIds.length > 0 ? <SalesChart location="all" anchor={data.date} single={false} full={false} heading="Sales · all stations" version={version} /> : <div />}

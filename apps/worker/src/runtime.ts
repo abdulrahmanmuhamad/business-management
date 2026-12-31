@@ -30,7 +30,7 @@ import {
   runCalendarAutocopy,
   runFuelAutoFill,
   closeTankComplianceMonths,
-  closeForgottenClocks,
+  closeForgottenClocks, countAutomaticShifts,
   processOneMonthCopy,
   reportDeliveryChannels,
   notificationDispatchHealthy,
@@ -69,6 +69,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let nextMessagePurge = Date.now() + 7 * 60_000;
   let nextAutocopyCheck = 0;
   let nextClockStopCheck = 0;
+  let nextAutoClockCheck = 0;
   let nextMonthCopyCheck = 0;
   let nextChannelReport = 0;
   let nextLicenseReminderCheck = 0;
@@ -288,6 +289,12 @@ export function createWorkerRuntime(config: WorkerConfig) {
         nextClockStopCheck = Date.now() + 5 * 60_000;
         await closeForgottenClocks(pool).catch((error: unknown) =>
           console.error("BM worker clock autostop failed", { code: databaseErrorCode(error) }));
+      }
+      // Automatic clock in and out (owner, 31 Dec 2026): a shift that ended becomes a time record (every minute).
+      if (Date.now() >= nextAutoClockCheck) {
+        nextAutoClockCheck = Date.now() + 60_000;
+        await countAutomaticShifts(pool).catch((error: unknown) =>
+          console.error("BM worker automatic clock failed", { code: databaseErrorCode(error) }));
       }
       // Owner, 23 Nov 2026 (Codex NTF-04): say which channels this worker can really send, so settings offer only
       // those (every 5 minutes; settings trust a report for 15).

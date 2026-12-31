@@ -8,6 +8,9 @@ import { duration, clockTime } from "./clock-panel";
 import { DayList, dayLabel, weekSeconds } from "./hours-days";
 import { mondayOf } from "./use-work-clock";
 import { useRefreshSignal } from "../refresh-signal";
+import { askAutoDay, AutoDayForm, useMyAutoClock } from "../virtual/auto-clock";
+import { ModalDialog } from "../modal-dialog";
+import { useToast } from "../toast";
 
 const shiftWeek = (week: string, days: number) => { const date = new Date(`${week}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); };
 
@@ -29,6 +32,8 @@ export function MyWeek({ reloadKey, onAskExtra, onForgot }: { readonly reloadKey
       .catch((problem: unknown) => { if (live) setError(problem instanceof Error ? problem.message : "Your hours could not be loaded."); });
     return () => { live = false; };
   }, [week, reloadKey]);
+  const toast = useToast(), [askKey, setAskKey] = useState(0), auto = useMyAutoClock(true, `${reloadKey}:${askKey}`), [asking, setAsking] = useState<{ readonly day: HoursDay; readonly person: HoursPerson } | null>(null);
+  const waitingAsks = (auto?.asks ?? []).filter((ask) => ask.state === "waiting").map((ask) => ask.source_id);
   const people = data?.people ?? [];
   const sum = (pick: (value: (typeof people)[number]) => string | number) => people.reduce((total, person) => total + Number(pick(person)), 0);
   const waiting = sum((person) => person.request_count);
@@ -43,6 +48,9 @@ export function MyWeek({ reloadKey, onAskExtra, onForgot }: { readonly reloadKey
       </div>
     </div>
     {error && <p role="alert">{error}</p>}
+    {auto !== null && auto.stores.length > 0 && <p className="ve-info"><strong>Your hours are counted from the schedule.</strong> You don’t need to clock in or out at {auto.stores.map((store) => store.name).join(", ")}.</p>}
+    {asking !== null && <ModalDialog title={`Change ${dayLabel(asking.day.planned_start, asking.person.timezone)}`} sub="A manager or the owner decides." onClose={() => setAsking(null)}>
+      <AutoDayForm day={asking.day} timeZone={asking.person.timezone} ask send={askAutoDay(asking.day.shift_id ?? "")} onDone={(text) => { toast.success(text); setAsking(null); setAskKey((key) => key + 1); }} /></ModalDialog>}
     <div className="hours-stats hours-stats--three" aria-label="Week totals">
       <div><span>Planned</span><strong>{duration(sum((person) => person.planned_seconds))}</strong></div>
       <div><span>Paid time</span><strong>{duration(String(people.reduce((total, person) => total + weekSeconds(person), 0)))}</strong></div>
@@ -51,7 +59,7 @@ export function MyWeek({ reloadKey, onAskExtra, onForgot }: { readonly reloadKey
     {data && people.length === 0 && <p className="field-note">No shifts or time this week.</p>}
     {people.map((person) => <div key={person.employee_location_id} className="my-week__location">
       {people.length > 1 && <h3>{person.location_name}</h3>}
-      <DayList person={person} onLonger={(day) => onAskExtra(day, person, people)} />
+      <DayList person={person} onLonger={(day) => onAskExtra(day, person, people)} onAsk={(day) => setAsking({ day, person })} asked={waitingAsks} />
       {markExtraTime(person.days, person.requests, person.timezone).unmatched.length > 0 && <ul className="hours-requests">{markExtraTime(person.days, person.requests, person.timezone).unmatched.map((ask) => <li key={ask.id}>
         <span className="hours-badge hours-badge--quiet">Waiting</span> {dayLabel(ask.starts_at, person.timezone)} {clockTime(ask.starts_at, person.timezone)} – {clockTime(ask.ends_at, person.timezone)} · {duration(ask.seconds)} · “{ask.reason}”
       </li>)}</ul>}

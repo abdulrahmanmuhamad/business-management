@@ -88,7 +88,7 @@ describe("one business day of transactions", () => {
     const asEmployee = await read("payouts", payDay, who("Emma").session);
     expect(asEmployee.people).toEqual([]);
     expect(asEmployee.entries).toEqual([{ id: made.id, kind: "payout", version: 1, status: "active", projection: "restricted", occurred_at: null, created_at: null, category: null, purpose: "Payroll",
-      method: null, amount: null, notes: null, invoice_number: null, check_number: null, payee: null, pay_period: null, author_id: null, author: null, mine: false, evidence_ids: null, pnc_day: null,
+      method: null, amount: null, notes: null, invoice_number: null, check_number: null, payee: null, pay_period: null, author_id: null, author: null, mine: false, for_person: null, evidence_ids: null, pnc_day: null,
       cancelled: null, can_correct: false, can_cancel: false }]);
   });
 

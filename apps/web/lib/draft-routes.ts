@@ -77,7 +77,7 @@ export async function prepareIntent(request: Request) {
   const body = objectBody(await request.json().catch(() => null));
   const locationId = uuidString(body?.location_id), kind = typeof body?.kind === "string" ? body.kind : "";
   const method = typeof body?.method === "string" ? body.method : "", path = typeof body?.path === "string" ? body.path : "", key = typeof body?.idempotency_key === "string" ? body.idempotency_key : "";
-  if (locationId === null || !kinds.has(kind) || !["POST", "PUT", "PATCH", "DELETE"].includes(method) || !/^\/api\/v1\/[A-Za-z0-9/_.-]{1,290}$/u.test(path)
+  if (locationId === null || !kinds.has(kind) || !["POST", "PUT", "PATCH", "DELETE"].includes(method) || !/^\/api\/v1\/[A-Za-z0-9/_.-]{1,290}(?:\?for=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/u.test(path)
       || key.length < 1 || key.length > 200 || body?.body === undefined || (body.confirm_large !== undefined && typeof body.confirm_large !== "boolean")) return refuse("INVALID_REQUEST", 400, "Check the request.");
   try { return reply(await prepareSubmissionIntent(policyPool(), { sessionId: sid, locationId, kind, method, path, body: body.body, idempotencyKey: key, confirmLarge: body.confirm_large === true }), 201); }
   catch (error) {

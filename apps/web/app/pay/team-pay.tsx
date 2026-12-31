@@ -1,5 +1,6 @@
 "use client";
 
+import "../virtual/virtual.css";
 import { KeptNotice, useKeptForm, writeFields } from "../form-session";
 import type { PayAdvance, PayAdvances, PayFrequency, PayLocation, PayPerson, PayRangeQuote, PayRow, PaySettings, PayTeam } from "@bm/database";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -238,7 +239,7 @@ function SetupForm({ row, detail, onSaved }: { readonly row: PayRow; readonly de
       <label className="form-field"><span>Hourly rate</span><input name="rate" data-request-field="hourly_rate" inputMode="decimal" defaultValue={detail.rates?.[0]?.rate ? Number(detail.rates[0].rate).toString() : ""} placeholder="14.50" /></label>
       <label className="form-field"><span>Starting</span><input name="from" data-request-field="effective_from" type="date" required defaultValue={(detail.rates ?? []).length === 0 ? row.period_start : today} onChange={() => setFromTouched(true)} /></label>
     </div>
-    <p className="field-note">A new rate starts on the date you pick (today unless you change it); earlier days keep the old rate. A date in a closed month needs the owner to reopen that month first. {row.name} sees their own rate on My pay.</p>
+    <p className="field-note">A new rate starts on the date you pick (today unless you change it); earlier days keep the old rate. A date in a closed month needs the owner to reopen that month first. {row.virtual ? "" : `${row.name} sees their own rate on My pay.`}</p>
     <fieldset className="vendors-locations"><legend>Pay schedule</legend>
       <label className="vendors-locations__row"><input type="radio" name="schedule_type" value="usual" checked={!own} onChange={() => setOwn(false)} /> The location&apos;s usual schedule</label>
       <label className="vendors-locations__row"><input type="radio" name="schedule_type" value="own" checked={own} onChange={() => setOwn(true)} /> Their own schedule</label>
@@ -609,7 +610,7 @@ export function TeamPay({ initialLocationId }: { readonly initialLocationId: str
           <tbody>{rows.map((row) => <tr key={keyOf(row)}>
             <th scope="row"><button type="button" className="hp-person" onClick={() => setOpen(row)} aria-label={`${labels.get(row.person_id) ?? row.name} at ${row.location_name}: pay`}>
               <span className="hp-avatar" aria-hidden="true">{initials(row.name)}</span>
-              <span><strong>{labels.get(row.person_id) ?? row.name}</strong>
+              <span><strong>{labels.get(row.person_id) ?? row.name}</strong>{row.virtual && <> <span className="ve-tag">Virtual</span></>}
                 <small className="hp-desk-only">{locations.length > 1 ? `${row.location_name} · ` : ""}{row.is_period ? `${periodText(row.period_start, row.period_end)} · pay day ${shortDate(row.period_end, true)}` : scheduleText(row.schedule)}</small>
                 <small className="hp-phone-only">{hoursText(row.paid_seconds)}{row.rate ? ` × ${rateText(row.rate)}` : ""} = {dollars(row.earned_minor)}{row.paid_minor !== "0" ? ` · paid ${dollars(row.paid_minor)}` : ""}</small></span>
             </button></th>

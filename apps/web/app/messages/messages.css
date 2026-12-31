@@ -40,6 +40,16 @@ button.msg-row .msg-row__text > span { white-space: normal; }
 :root[data-theme="dark"] .msg-guest { background: #2c2550; color: #d3c9ff; }
 .msg-start { padding-bottom: 10px; text-align: center; }
 .msg-count { display: grid; place-items: center; flex: none; min-width: 24px; height: 24px; box-sizing: border-box; padding: 0 7px; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 700; }
+/* Which store the new messages are at. */
+.msg-new-count { flex: none; padding: 3px 10px; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.msg-stores { max-width: 640px; }
+.msg-stores ul { list-style: none; margin: 0; }
+.msg-stores li + li { border-top: 1px solid var(--border); }
+.msg-store .msg-row__text > span { white-space: normal; }
+.msg-store:hover strong { text-decoration: underline; }
+.msg-others { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.msg-others > span { color: var(--muted-text); }
+.msg-others > a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; max-width: 100%; box-sizing: border-box; padding: 4px 8px 4px 14px; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); color: var(--text); font-weight: 600; overflow-wrap: anywhere; text-decoration: none; }
 .msg a:focus-visible, .msg button:focus-visible { outline-offset: 2px; }
 
 /* One announcement, a new one, and the private chat steps. */

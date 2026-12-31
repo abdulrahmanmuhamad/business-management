@@ -136,7 +136,7 @@ export async function messagesHomeGET(request: Request) {
   const locationId = uuidString(new URL(request.url).searchParams.get("location")); if (locationId === null) return invalid();
   try { return success(await msgHome(policyPool(), { ...ctx, locationId })); } catch (e) { return refused(e); }
 }
-/** GET /api/v1/messages/unread : the number for the menu badge, over all the person's stores. */
+/** GET /api/v1/messages/unread : the number for the menu badge, over all the person's stores, and how many are at each store and in private chats. */
 export async function messagesUnreadGET(request: Request) {
   const ctx = await session(request, { read: "messages.unread.read" }); if (ctx instanceof Response) return ctx;
   try { return success(await msgUnread(policyPool(), ctx)); } catch (e) { return refused(e); }

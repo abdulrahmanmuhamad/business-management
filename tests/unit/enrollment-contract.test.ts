@@ -144,7 +144,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("0320acf79f50f36a4d61f64d815d06dce1e6eda1d616bd012e900d7bf273023e");
+      .toBe("6764958728f8028bc990123856eb53ed049ccaba28ebf9e707cbb82747d76abe");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -462,6 +462,24 @@ describe("controlled enrollment OpenAPI contract", () => {
         current.components.schemas[name]=structuredClone(pinsParent.components.schemas[name]);
       }
       expect(current).toEqual(pinsParent);
+    }
+    // Unread messages by store (31 Dec 2026, migration 292) layer on that: one reply has two more fields.
+    const unreadDeltaBytes=readFileSync('docs/m0/contracts/messages-unread-by-store-contract-delta.json');
+    expect(createHash('sha256').update(unreadDeltaBytes).digest('hex')).toBe('326caa89f4d28e60c00f885cf6b40d311757358b55be6b0221aa1544494b166f');
+    const unreadDelta=JSON.parse(unreadDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;changed_operations:Record<string,{before:string;after:string}>;new_schemas:Record<string,string>};
+    const unreadParentBytes=execFileSync('git',['show',unreadDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(unreadParentBytes).digest('hex')).toBe('0320acf79f50f36a4d61f64d815d06dce1e6eda1d616bd012e900d7bf273023e');
+    expect(unreadDelta.parent_file_sha256).toBe('0320acf79f50f36a4d61f64d815d06dce1e6eda1d616bd012e900d7bf273023e');
+    const unreadParent=JSON.parse(unreadParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreUnreadByStoreBaseline(current:CommercialDocument):void{
+      expect(Object.keys(unreadDelta.changed_operations)).toEqual(['get /messages/unread']);expect(Object.keys(unreadDelta.new_schemas)).toEqual(['CodeMsgUnread']);
+      const patch=unreadDelta.changed_operations['get /messages/unread'],item=current.paths['/messages/unread'],before=unreadParent.paths['/messages/unread']?.get;
+      if(patch===undefined||item===undefined||before===undefined)throw new Error('Missing unread operation.');
+      expect(operationHash(before)).toBe(patch.before);expect(operationHash(item.get)).toBe(patch.after);
+      item.get=structuredClone(before);
+      expect(unreadParent.components.schemas.CodeMsgUnread).toBeUndefined();expect(operationHash(current.components.schemas.CodeMsgUnread)).toBe(unreadDelta.new_schemas.CodeMsgUnread);
+      Reflect.deleteProperty(current.components.schemas,'CodeMsgUnread');
+      expect(current).toEqual(unreadParent);
     }
     // Virtual employees and automatic clock in and out (31 Dec 2026, migration 291) layer on that.
     const virtualDeltaBytes=readFileSync('docs/m0/contracts/virtual-employees-contract-delta.json');
@@ -846,6 +864,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restoreUnreadByStoreBaseline(current);
       restoreVirtualEmployeesBaseline(current);
       restoreStuckDraftsBaseline(current);
       restorePinsBaseline(current);

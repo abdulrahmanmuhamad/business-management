@@ -110012,19 +110012,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "unread": {
-                      "type": "number"
-                    },
-                    "capped": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "unread",
-                    "capped"
-                  ]
+                  "$ref": "#/components/schemas/CodeMsgUnread"
                 }
               }
             }
@@ -123958,6 +123946,45 @@
           "by"
         ],
         "x-bm-from-code": "packages/database/src/messages.ts#MsgTeamPin"
+      },
+      "CodeMsgUnread": {
+        "type": "object",
+        "properties": {
+          "unread": {
+            "type": "number"
+          },
+          "capped": {
+            "type": "boolean"
+          },
+          "private": {
+            "type": "number"
+          },
+          "stores": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "location_id": {
+                  "type": "string"
+                },
+                "unread": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "location_id",
+                "unread"
+              ]
+            }
+          }
+        },
+        "required": [
+          "unread",
+          "capped",
+          "private",
+          "stores"
+        ],
+        "x-bm-from-code": "packages/database/src/messages.ts#MsgUnread"
       },
       "CodeMsgWrap": {
         "type": "object",

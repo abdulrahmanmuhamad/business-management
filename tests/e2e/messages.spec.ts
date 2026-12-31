@@ -608,6 +608,34 @@ test('Several stores: the person chooses one; support has no Messages', async ({
   } finally { await close(at, owner.context, helper.context); }
 });
 
+// Owner, 31 Dec 2026: the number adds up every store, so the page says which store it is about.
+for (const width of [390, 1280]) test(`The number leads to the store: labels on the list and inside a store (${width}px)`, async ({ browser }, info) => {
+  const at = await world('where'), [, second] = at.target.locations;
+  await at.inspect.query("UPDATE bm.locations SET name='Liberty' WHERE tenant_id=$1 AND id=$2", [at.target.tenantId, second]);
+  const lena = await createTenantActor(at.pool, at.target, 'employee', [second], 'Lena'), hers = await as(browser, lena), adam = await as(browser, at.adam), owner = await as(browser, at.target.owner, width);
+  try {
+    await hers.page.goto(`/messages?location=${second}&view=team`); await say(hers.page, 'The freezer is off'); await say(hers.page, 'I called the technician');
+    await owner.page.goto('/?location=all'); await owner.page.getByRole('banner').getByRole('link', { name: 'Messages, 2 unread' }).click();
+    const stores = owner.page.getByRole('list', { name: 'Stores' }).getByRole('listitem');
+    await expect(stores).toHaveCount(3); await expect(stores.first()).toContainText('Liberty'); await expect(stores.first()).toContainText('2 new');
+    await expect(owner.page.getByText(/ new$/u)).toHaveCount(1); expect(await fits(owner.page)).toBe(true); expect(await small(owner.page)).toEqual([]);
+    await owner.page.screenshot({ path: info.outputPath(`stores-${width}.png`) });
+    // In another store: the way to the one with the messages, which opens that store.
+    await adam.page.goto(`${home(at)}&view=team`); await say(adam.page, 'Milk is here');
+    await stores.filter({ hasText: 'Crown Belair' }).getByRole('link').click();
+    const others = owner.page.getByRole('navigation', { name: 'New at other stores' });
+    await expect(others.getByRole('link')).toHaveText('Liberty2 new'); expect(await fits(owner.page)).toBe(true); expect(await small(owner.page)).toEqual([]);
+    await owner.page.screenshot({ path: info.outputPath(`others-${width}.png`) });
+    await others.getByRole('link').click(); await expect(owner.page.locator('.msg-head p')).toHaveText('Liberty');
+    // Read by itself after a moment on the screen.
+    const read = owner.page.waitForResponse(reply => reply.request().method() === 'POST' && reply.url().endsWith('/api/v1/messages/reads') && reply.ok());
+    if (width < 1000) await owner.page.getByRole('link', { name: /Liberty team/u }).click();
+    await expect(owner.page.locator('.msg-bubble').filter({ hasText: 'I called the technician' })).toBeVisible(); await read;
+    // Read: the label goes.
+    await expect(async () => { await owner.page.goto('/messages'); await expect(stores.filter({ hasText: 'Liberty' })).not.toContainText('new', { timeout: 1000 }); }).toPass({ timeout: 20_000 });
+  } finally { await close(at, hers.context, adam.context, owner.context); }
+});
+
 test('Messages is one tap away for everyone: in the top bar of every page and near the top of the home page', async ({ browser }) => {
   const at = await world('entry'), shots = process.env.MESSAGES_SHOTS, people = [['employee', at.adam], ['manager', at.sara], ['owner', at.target.owner]] as const, omar = await as(browser, at.omar), open: BrowserContext[] = [omar.context];
   try {

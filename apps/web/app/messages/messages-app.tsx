@@ -4,12 +4,14 @@ import { useSearchParams } from 'next/navigation';
 import { useAuthorizedRead } from '../use-authorized-read';
 import { useAccountKey, type AccountKey } from './account-key';
 import { Home, type HomeData } from './home';
+import type { MsgUnread } from '@bm/database';
 import type { DeviceKey } from '../../lib/message-keys';
 import { KeySettings, KeySetup, KeyUnlock, StartedAgain } from './key-setup';
 import { API } from './messages-api';
 import { messagesHref, placeFrom, type Place } from './model';
 import { NewPost, PostView } from './posts';
 import { PrivateRoom } from './private';
+import { OtherStores, type Store } from './stores';
 import { useRoomFrame } from './room-frame';
 import { onRead } from './seen';
 import { TeamRoom } from './team';
@@ -25,7 +27,7 @@ function useWide(): boolean {
  * Messages (owner, 25 Dec 2026): announcements, the team chat and private chats of one location. Moving between them
  * does not load a new page, so a key kept only in this tab (a shared phone) stays open and unsent words stay in their box.
  */
-export function MessagesApp({ locationId }: { readonly locationId: string }) {
+export function MessagesApp({ locationId, stores, unread }: { readonly locationId: string; readonly stores: readonly Store[]; readonly unread: MsgUnread | null }) {
   const query = useSearchParams(), place = useMemo(() => placeFrom(query), [query]), wide = useWide();
   const { data: home, error, denied, refresh } = useAuthorizedRead<HomeData>(`${API}/home?location=${locationId}`);
   const { account, reload } = useAccountKey(home?.me.user_id ?? null, home === null ? undefined : home.key.key_id);
@@ -38,8 +40,11 @@ export function MessagesApp({ locationId }: { readonly locationId: string }) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const anchor = event.target instanceof Element ? event.target.closest('a[href^="/messages?"]') : null;
     if (!(anchor instanceof HTMLAnchorElement)) return;
+    // Another store's messages are another page.
+    const to = new URL(anchor.href).searchParams;
+    if (to.get('location') !== locationId) return;
     event.preventDefault();
-    go(placeFrom(new URL(anchor.href).searchParams));
+    go(placeFrom(to));
   }
   const room = place.view === 'team' || place.view === 'private';
   if (home === null) return <div className="msg"><h1>Messages</h1>{error === '' ? <p role="status" className="msg-note">Loading messages…</p>
@@ -54,6 +59,7 @@ export function MessagesApp({ locationId }: { readonly locationId: string }) {
   return <div className={`msg${wide ? ' msg--wide' : ''}`} data-keeps-forms="" data-room={!wide && room ? '' : undefined} data-inner={!wide && place.view !== 'home' ? '' : undefined} onClick={follow}>
     {error !== '' && <p role="status" className="msg-offline">No connection. This may not be the latest. <button type="button" className="msg-link" onClick={() => void refresh()}>Try again</button></p>}
     {(wide || place.view === 'home') && <header className="msg-head"><div><h1>Messages</h1><p>{here}</p></div>{wide && <a className="module-button" href={messagesHref(locationId, 'new')}>New announcement</a>}</header>}
+    {(wide || place.view === 'home') && <OtherStores here={locationId} stores={stores} initial={unread} />}
     <div className="msg-columns">
       {(wide || place.view === 'home') && <Home home={home} place={place} wide={wide} account={account} onOpen={go} />}
       {pane !== null && <div className={`msg-pane${!wide && !room ? ' msg-pane--page' : ''}`}>{!wide && !room && <a className="msg-back" href={backHref}>Back to messages</a>}{pane}</div>}</div></div>;

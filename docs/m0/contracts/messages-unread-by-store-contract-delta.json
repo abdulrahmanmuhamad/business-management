@@ -1,0 +1,13 @@
+{
+  "parent_blob": "67f9020e1262e9e641ce05ba6ba85a2a11e07781:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "0320acf79f50f36a4d61f64d815d06dce1e6eda1d616bd012e900d7bf273023e",
+  "changed_operations": {
+    "get /messages/unread": {
+      "before": "f341325054b4cb61252b4f8fb7f9d3ac612d3fe9ca21b9539c4f7920e159d7c6",
+      "after": "02e9d4a7893d7155304f7d143ff69392910981f4b82e3172327bfdfe95c6ce09"
+    }
+  },
+  "new_schemas": {
+    "CodeMsgUnread": "3e2040ca459b0f981a32eff03fc009b1bbc2aa5fb5b9d0528128adb78c12f270"
+  }
+}

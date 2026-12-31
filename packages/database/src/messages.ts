@@ -92,9 +92,11 @@ async function call<T>(pool: DatabasePool, sql: string, values: readonly unknown
 
 export const msgHome = (pool: DatabasePool, input: Session & { readonly locationId: string }) =>
   call<MsgHome>(pool, "SELECT bm.msg_home($1,$2) AS result", [input.sessionId, input.locationId]);
+/** Unread messages: all together for the menu badge, at each store, and in private chats, which belong to no store (migration 292). */
+export interface MsgUnread { readonly unread: number; readonly capped: boolean; readonly private: number; readonly stores: readonly { readonly location_id: string; readonly unread: number }[] }
 /** For the menu badge: every location and private chat of the person. */
 export const msgUnread = (pool: DatabasePool, input: Session) =>
-  call<{ readonly unread: number; readonly capped: boolean }>(pool, "SELECT bm.msg_unread($1) AS result", [input.sessionId]);
+  call<MsgUnread>(pool, "SELECT bm.msg_unread($1) AS result", [input.sessionId]);
 
 export const msgPosts = (pool: DatabasePool, input: Session & { readonly locationId: string; readonly beforeId?: string | null }) =>
   call<MsgPostPage>(pool, "SELECT bm.msg_posts($1,$2,$3) AS result", [input.sessionId, input.locationId, input.beforeId ?? null]);

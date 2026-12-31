@@ -146,9 +146,24 @@ describe("who read it", () => {
     }
   });
 
+  it("says which store the unread messages are at, and how many are private (migration 292)", async () => {
+    const both = await person("manager", [a, b], "Two Stores"), one = await person("employee", [a], "One Store"), there = await person("employee", [b], "Other Store");
+    const first = await say(ann), second = await post(ann), at = (id: string, unread: number) => ({ location_id: id, unread });
+    const sorted = (...stores: ReturnType<typeof at>[]) => stores.sort((x, y) => x.location_id < y.location_id ? -1 : 1);
+    await say(there, "here too", { locationId: b }); await whisper(there, both);
+    expect(await msgUnread(pool, { sessionId: both.sid })).toEqual({ unread: 4, capped: false, private: 1, stores: sorted(at(a, 2), at(b, 1)) });
+    // Someone at one store learns nothing about the other.
+    expect(await msgUnread(pool, { sessionId: one.sid })).toEqual({ unread: 2, capped: false, private: 0, stores: [at(a, 2)] });
+    await msgRead(pool, { sessionId: both.sid, ids: [first.id, second.id] });
+    expect(await msgUnread(pool, { sessionId: both.sid })).toEqual({ unread: 2, capped: false, private: 1, stores: [at(b, 1)] });
+    // Taken off that store: its count goes with it.
+    await inspect.query("UPDATE bm.employee_location_assignments SET status='inactive' WHERE employee_membership_id=$1 AND location_id=$2", [both.id, b]);
+    expect(await msgUnread(pool, { sessionId: both.sid })).toEqual({ unread: 1, capped: false, private: 1, stores: [] });
+  });
+
   it("counts people it was sent to; someone who joins later is not behind, and someone who left is not waited for", async () => {
     const made = await say(ann), late = await person("employee", [a], "Late Employee"), leaver = await person("employee", [a], "Leaving Employee");
-    expect(await msgUnread(pool, { sessionId: late.sid })).toEqual({ unread: 0, capped: false });
+    expect(await msgUnread(pool, { sessionId: late.sid })).toEqual({ unread: 0, capped: false, private: 0, stores: [] });
     const second = await say(ann);
     await inspect.query("UPDATE bm.employee_location_assignments SET status='inactive' WHERE employee_membership_id=$1", [leaver.id]);
     expect((await msgReaders(pool, { sessionId: ann.sid, id: second.id })).not_yet.map((item) => item.user_id)).not.toContain(leaver.userId);

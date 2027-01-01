@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { businessDayText, dayTodos, dropTotals, entryDetail, filterEntries, moneyText, noFilters, payoutTotals, periodText, pncCard, showCount, type Entry } from "../../apps/web/lib/transactions-day";
+import { businessDayText, dayButtonText, dayTodos, dropTotals, entryDetail, filterEntries, moneyText, noFilters, payoutTotals, periodText, pncCard, showCount, type Entry } from "../../apps/web/lib/transactions-day";
 
 const labels = { pnc_safe: "PNC Safe", reg_safe: "Weekend Safe Drop", liquid_cash: "1's and 5's" }, day = { date: "2026-12-18", timezone: "America/New_York", cutoff: "22:00" };
 let id = 0;
@@ -50,5 +50,16 @@ describe("Daily transactions", () => {
     expect(pncCard({ ...pnc, reading: true }).tag).toBe("Reading");
     expect(businessDayText("00:00:00", "22:00")).toBe("Business day runs midnight to midnight. A PNC day runs 10 PM to 10 PM.");
     expect(businessDayText("05:30:00", null)).toBe("Business day runs 5:30 AM to 5:30 AM.");
+  });
+});
+
+describe("the date button", () => {
+  it("adds the year only to a day that is not today, yesterday or tomorrow", () => {
+    // On 1 January "Yesterday · Thu, Dec 31, 2026" was wider than a phone.
+    expect(dayButtonText("2027-01-01", "2027-01-01")).toBe("Today · Fri, Jan 1");
+    expect(dayButtonText("2026-12-31", "2027-01-01")).toBe("Yesterday · Thu, Dec 31");
+    expect(dayButtonText("2027-01-01", "2026-12-31")).toBe("Tomorrow · Fri, Jan 1");
+    expect(dayButtonText("2026-12-30", "2027-01-01")).toBe("Wed, Dec 30, 2026");
+    expect(dayButtonText("2027-01-05", "2027-01-01")).toBe("Tue, Jan 5");
   });
 });

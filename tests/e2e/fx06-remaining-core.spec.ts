@@ -307,6 +307,8 @@ test('FX-06 PNC: typed totals stay per receipt through Close/Escape; Cancel, err
     expect(receipt).toMatchObject({ state: 'saved', receipt_date: yesterday, total_cents: 12345 });
     // Newly found inventory gap: the reason is a separate form, kept per PNC day, never silently saved as typed.
     const dateName = new Date(`${yesterday}T12:00:00Z`).toLocaleDateString('en-US',{timeZone:'UTC',weekday:'long',month:'long',day:'numeric',year:'numeric'});
+    // On the first of a month, yesterday is on last month's page.
+    if (yesterday.slice(0, 7) !== new Date().toISOString().slice(0, 7)) await page.getByRole('button', { name: 'Previous month' }).click();
     await page.getByRole('button', { name: `${dateName}: details`, exact: true }).click();
     const detail = page.getByRole('dialog', { name: 'Write a reason', exact: true }), reason = detail.getByLabel('Reason for the difference');
     // Owner, 19 Dec 2026: a day with a difference opens on Fix PNC; the reason is its last step.
@@ -340,7 +342,12 @@ test('FX-06 PNC reason scope: two actual day editors keep independent unsent rea
       });await db.typePncReceipt(pool,{sessionId:f.sessionId,locationId:f.location,receiptId:id,expectedVersion:1,date,cents:10000});
     }
     const page=await context.newPage();await page.goto(`/operations?location=${f.location}&module=pnc`);const reason=page.getByLabel('Reason for the difference');
-    const open=async(date:string)=>page.getByRole('button',{name:`${new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US',{timeZone:'UTC',weekday:'long',month:'long',day:'numeric',year:'numeric'})}: details`,exact:true}).click();
+    // Early in a month the two days are on last month's page, or on two different ones.
+    let shown=new Date().toISOString().slice(0,7);
+    const open=async(date:string)=>{
+      if(date.slice(0,7)!==shown){await page.getByRole('button',{name:date.slice(0,7)<shown?'Previous month':'Next month'}).click();shown=date.slice(0,7);}
+      await page.getByRole('button',{name:`${new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US',{timeZone:'UTC',weekday:'long',month:'long',day:'numeric',year:'numeric'})}: details`,exact:true}).click();
+    };
     const write=()=>page.getByRole('dialog').getByRole('button',{name:'Write a reason',exact:true}).click();
     await open(dates[0]??'');await write();await reason.fill('First day unsent reason');await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
     await open(dates[1]??'');await write();await expect(reason).toHaveValue('');await reason.fill('Second day unsent reason');await page.keyboard.press('Escape');await open(dates[0]??'');await expect(reason).toHaveValue('First day unsent reason');await discard(kept(page,'pnc.reason'));await expect(reason).toHaveValue('');await page.keyboard.press('Escape');

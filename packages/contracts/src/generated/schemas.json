@@ -682,10 +682,9 @@
         },
         "category": {
           "type": "string",
-          "enum": [
-            "PNC Safe",
-            "Reg Safe",
-            "Liquid Cash"
+          "anyOf": [
+            { "enum": ["PNC Safe", "Reg Safe", "Liquid Cash"] },
+            { "pattern": "^cat:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
           ]
         },
         "amount": {
@@ -713,9 +712,9 @@
           "if": {
             "properties": {
               "category": {
-                "enum": [
-                  "Reg Safe",
-                  "Liquid Cash"
+                "anyOf": [
+                  { "enum": ["Reg Safe", "Liquid Cash"] },
+                  { "pattern": "^cat:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
                 ]
               }
             },
@@ -754,10 +753,9 @@
         },
         "category": {
           "type": "string",
-          "enum": [
-            "PNC Safe",
-            "Reg Safe",
-            "Liquid Cash"
+          "anyOf": [
+            { "enum": ["PNC Safe", "Reg Safe", "Liquid Cash"] },
+            { "pattern": "^cat:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
           ]
         },
         "amount": {
@@ -804,9 +802,9 @@
           "if": {
             "properties": {
               "category": {
-                "enum": [
-                  "Reg Safe",
-                  "Liquid Cash"
+                "anyOf": [
+                  { "enum": ["Reg Safe", "Liquid Cash"] },
+                  { "pattern": "^cat:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
                 ]
               }
             },
@@ -910,10 +908,9 @@
         },
         "category": {
           "type": "string",
-          "enum": [
-            "PNC Safe",
-            "Reg Safe",
-            "Liquid Cash"
+          "anyOf": [
+            { "enum": ["PNC Safe", "Reg Safe", "Liquid Cash"] },
+            { "pattern": "^cat:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
           ]
         },
         "amount": {
@@ -1156,10 +1153,9 @@
         },
         "purpose": {
           "type": "string",
-          "enum": [
-            "Vendor",
-            "Payroll",
-            "Owner Expense"
+          "anyOf": [
+            { "enum": ["Vendor", "Payroll", "Owner Expense"] },
+            { "pattern": "^cat:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
           ]
         },
         "amount": {
@@ -1300,7 +1296,10 @@
           "if": {
             "properties": {
               "purpose": {
-                "const": "Owner Expense"
+                "anyOf": [
+                  { "const": "Owner Expense" },
+                  { "pattern": "^cat:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
+                ]
               }
             },
             "required": [
@@ -1386,10 +1385,9 @@
         },
         "purpose": {
           "type": "string",
-          "enum": [
-            "Vendor",
-            "Payroll",
-            "Owner Expense"
+          "anyOf": [
+            { "enum": ["Vendor", "Payroll", "Owner Expense"] },
+            { "pattern": "^cat:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
           ]
         },
         "amount": {
@@ -1538,7 +1536,10 @@
           "if": {
             "properties": {
               "purpose": {
-                "const": "Owner Expense"
+                "anyOf": [
+                  { "const": "Owner Expense" },
+                  { "pattern": "^cat:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
+                ]
               }
             },
             "required": [
@@ -1686,10 +1687,9 @@
         },
         "purpose": {
           "type": "string",
-          "enum": [
-            "Vendor",
-            "Payroll",
-            "Owner Expense"
+          "anyOf": [
+            { "enum": ["Vendor", "Payroll", "Owner Expense"] },
+            { "pattern": "^cat:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
           ]
         },
         "amount": {
@@ -1874,7 +1874,10 @@
           "if": {
             "properties": {
               "purpose": {
-                "const": "Owner Expense"
+                "anyOf": [
+                  { "const": "Owner Expense" },
+                  { "pattern": "^cat:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
+                ]
               }
             },
             "required": [
@@ -14030,6 +14033,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "categories": { "type": "object", "additionalProperties": { "$ref": "#/$defs/ReportAggregateMoney" }, "description": "Categories the store added, by name; left out when none has an entry. Inside the total." },
         "pnc": {
           "$ref": "#/$defs/ReportAggregateMoney"
         },
@@ -14054,6 +14058,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "categories": { "type": "object", "additionalProperties": { "$ref": "#/$defs/ReportAggregateMoney" }, "description": "Categories the store added, by name; left out when none has an entry. Inside the total." },
         "scope": {
           "enum": [
             "all_authorized",

@@ -89,6 +89,8 @@ export function SettingsClient({ locationId, canConfigureOperations, canExportCu
   const related: ReadonlyArray<readonly [string, string, string]> = [
     ['Entry rules & modules', 'Amount cap, shift grace, photos, EBT and Lottery', `/administration?location=${locationId}&view=modules`],
     ...(gas ? [['PNC safe', 'Site Name, safe serial and cashier names', canConfigureOperations ? '#pnc-source' : `/administration?location=${locationId}&view=modules`] as const] : []),
+    // Owner, 31 Dec 2026: opens the Names and alerts panel of Daily transactions.
+    ['Safe drop and payout categories', 'Add, rename, remove and see history', `/operations?location=${locationId}&module=cash#names-and-alerts`],
     ['Shift pattern', 'Effective dates, staffing and duties', `/administration?location=${locationId}&view=modules&screen=pattern`],
     ...(gas ? [['Fuel setup', 'Fuel types and tank capacities', '#fuel-setup'] as const] : []),
     // Owner, 19 Nov 2026: buy and sell, or a commission per gallon (Settings → Fuel).

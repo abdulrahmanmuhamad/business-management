@@ -1,0 +1,47 @@
+{
+  "parent_blob": "3a526364c040bade7ca7d269bbe0c7f565516578:docs/m0/contracts/openapi.json",
+  "parent_file_sha256": "6764958728f8028bc990123856eb53ed049ccaba28ebf9e707cbb82747d76abe",
+  "new_operations": {
+    "get /locations/{locationId}/categories": "b1aea5b30a9e1d55be90caae91454bbfedee649d4c50bde37695795c6a167374",
+    "post /locations/{locationId}/categories": "5d1e5a6d1b28ca1dfded84a9742f0f6b0f5af0fd3393e8c8a11c5741702cdf14",
+    "put /locations/{locationId}/categories": "b44748dca8683d38038b5ca8678afc89e638229f0acd6a46e70a3e703012e34d",
+    "get /locations/{locationId}/categories/totals": "d59aa152efdf6d440ca643e38de9630eed4004d226fa93f068a0cf2f9ed6cccf",
+    "get /locations/{locationId}/categories/entries": "4c72ec465901548a3d9ce93dc57cf62655071723dfe82302327d0f0339a92db0",
+    "get /locations/{locationId}/category-access/{membershipId}": "b71fe1358a31a1c02b3b3d0ac4315e207445c3ed7255c80c08b63dd88415d031",
+    "put /locations/{locationId}/category-access/{membershipId}": "26cb9475cd08d5d8a06561279a973b6630412b3e2e06727172cde53737335a26",
+    "put /locations/{locationId}/categories/removed": "23b33dcc5049f419b9da3876ccc0a6932a8fe350e082623d5671d6c2d1a6c0e9"
+  },
+  "changed_operations": {
+    "get /locations/{locationId}/cash-settings": {
+      "before": "49c5acdd7560dfee1c1d1d526cf4a618402d9155f59daca63a4997801a9f4cb0",
+      "after": "550594df8ade8f0557ac2fbe162a5c58e04132cd0b8ae74dd88e88d9bce6fdab"
+    },
+    "put /locations/{locationId}/cash-settings": {
+      "before": "3c68ba2e7f3b28b8b00a2d86241894c7b7503c77a1f5d77655945c8f49239378",
+      "after": "fee8469b038e9ec8f8b1e642ef41c5b9f564e68c7e9d0184be80736df228cf18"
+    }
+  },
+  "new_schemas": {
+    "CodeCashCategories": "729acf36854cb8e1534647569cd266e48aea29c5ab27c50e7d3fed5660d09804",
+    "CodeCashCategory": "7acad710433fbff459aa9e332274e7a73930093e8cb202b581cb406a9a70d277",
+    "CodeCategoryChange": "334d179718fec83938ecd854d347dd966d1d70e653d9ec014c8ac46b23de168f",
+    "CodeCategoryEntries": "c197183bd1d6c102a5b0fd95086973e1ec5c4062a4c5117b65978cb091c9b1e9",
+    "CodeCategoryManager": "c62a23d41e55a08b6ee2713ed5ebc741d78feea1ec131ac964c4ec429dbd9ed5",
+    "CodeCategoryTotals": "80c477ac381d669bd15a633cccef586d9922cae0528b8e708d20cc8c5b131cb3"
+  },
+  "changed_schemas": {
+    "CodeCashSettings": {
+      "before": "bf55682fabb4a72f531a89c51499b4993ac7b0f3bee416b120d1683965b5effc",
+      "after": "c13212ca0d23f74cdfb185f40c78332cf4c742e31c91aab1ec633f71e2573cd3"
+    },
+    "CodeTransactionsDayEntry": {
+      "before": "8d375023498132504778e6dcdd31771d106ee2ee4d6af7f0b18727026f98cb18",
+      "after": "f5ea6ba90b02fdba80c7bde46e0c798772e8a190bda59cd2434a1ddb485e537d"
+    }
+  },
+  "definitions": {
+    "parent_blob": "3a526364c040bade7ca7d269bbe0c7f565516578:docs/m0/contracts/schemas.json",
+    "before": "f49e401352f123df617d289c6eab06fcbf3e7dd6b29a16acba8f8a6fe6ca7112",
+    "after": "aa9aa346a636b7b7c5528aa28e194187fc81231519b6d4b6dcb3f40c09fa9dc9"
+  }
+}

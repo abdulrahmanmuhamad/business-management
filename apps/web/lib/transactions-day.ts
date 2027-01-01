@@ -1,11 +1,24 @@
 import type { TransactionsDayEntry, TransactionsDayPnc } from "@bm/database";
-import type { CashLabels } from "../app/cash-labels";
+import type { AddedLabel, CashLabels } from "../app/cash-labels";
+import { categoryName } from "../app/cash-labels";
 import { centsText, clockLabel, dayLabel, pncDayOf, shiftDay } from "./pnc-day";
 
 /** Daily transactions (owner, 19 Dec 2026; canvas "Daily transactions redesign"): the sums, filters, search and "Still to do" of one day. */
 export type Entry = TransactionsDayEntry;
 export type Show = "all" | "drops" | "payouts" | "photo" | "cancelled";
 export const shows: readonly Show[] = ["all", "drops", "payouts", "photo", "cancelled"];
+
+/** What is under an entry's money: the stored category of a safe drop or purpose of a payout. Null for a private payment. */
+export const categoryOf = (entry: Entry): string | null => entry.kind === "safe_drop" ? entry.category : entry.projection === "restricted" ? "Payroll" : entry.purpose;
+const isAdded = (entry: Entry): boolean => categoryOf(entry)?.startsWith("cat:") === true;
+export interface AddedTotal { readonly key: string; readonly name: string; readonly cents: bigint }
+/** One line for each category the store added: those in use now, and a removed one that has entries on the day. */
+function addedTotals(active: readonly Entry[], kind: AddedLabel["kind"], labels: CashLabels): readonly AddedTotal[] {
+  const known = (labels.added ?? []).filter((item) => item.kind === kind), used = new Set(active.filter(isAdded).map((entry) => categoryOf(entry) ?? ""));
+  return [...known.filter((item) => !item.removed || used.has(item.key)).map((item) => ({ key: item.key, name: item.name })),
+    ...[...used].filter((key) => !known.some((item) => item.key === key)).map((key) => ({ key, name: active.find((entry) => categoryOf(entry) === key)?.category_name ?? "Added category" }))]
+    .map((item) => ({ ...item, cents: sum(active.filter((entry) => categoryOf(entry) === item.key)) }));
+}
 
 const minor = (entry: Entry): bigint => BigInt(entry.amount?.minor_units ?? "0");
 const sum = (entries: readonly Entry[]): bigint => entries.reduce((total, entry) => total + minor(entry), 0n);
@@ -21,28 +34,32 @@ export const isActive = (entry: Entry): boolean => entry.status === "active";
 /** A photo is missing only when this person can know that: a private payment says nothing. */
 export const missesPhoto = (entry: Entry): boolean => isActive(entry) && entry.evidence_ids !== null && entry.evidence_ids.length === 0;
 
-export function dropTotals(entries: readonly Entry[]) {
+export function dropTotals(entries: readonly Entry[], labels: CashLabels) {
   const active = entries.filter((entry) => entry.kind === "safe_drop" && isActive(entry)), of = (category: string) => sum(active.filter((entry) => entry.category === category));
-  return { count: active.length, total: sum(active), pnc: of("PNC Safe"), regular: of("Reg Safe"), liquid: of("Liquid Cash") };
+  return { count: active.length, total: sum(active), pnc: of("PNC Safe"), regular: of("Reg Safe"), liquid: of("Liquid Cash"), added: addedTotals(active, "safe_drop", labels) };
 }
-export function payoutTotals(entries: readonly Entry[], ebtCents = 0) {
-  const active = entries.filter((entry) => entry.kind === "payout" && isActive(entry)), of = (method: string) => sum(active.filter((entry) => entry.method === method));
+/** Cash and Check leave out what an added category shows on its own line, so the lines add up to the total. */
+export function payoutTotals(entries: readonly Entry[], labels: CashLabels, ebtCents = 0) {
+  const active = entries.filter((entry) => entry.kind === "payout" && isActive(entry)), of = (method: string) => sum(active.filter((entry) => entry.method === method && !isAdded(entry)));
   const recorded = sum(active);
-  return { count: active.length, recorded, total: recorded + BigInt(ebtCents), cash: of("Cash"), check: of("Check"), hidden: active.filter((entry) => entry.amount === null).length };
+  return { count: active.length, recorded, total: recorded + BigInt(ebtCents), cash: of("Cash"), check: of("Check"), added: addedTotals(active, "payout", labels), hidden: active.filter((entry) => entry.amount === null).length };
 }
 
-export const categoryText = (category: Entry["category"], labels: CashLabels): string => category === "PNC Safe" ? labels.pnc_safe : category === "Reg Safe" ? labels.reg_safe : labels.liquid_cash;
-export const purposeText = (purpose: Entry["purpose"]): string => purpose === "Payroll" ? "Employee payment" : purpose === "Owner Expense" ? "Owner expense" : "Vendor";
+/** The store's name for a category or purpose; `name` is what the server sent with the entry, for one these labels do not have yet. */
+export const categoryText = (category: Entry["category"], labels: CashLabels, name?: string | null): string =>
+  category?.startsWith("cat:") === true && !labels.added?.some((item) => item.key === category) && name ? name : categoryName(labels, category ?? "Liquid Cash");
+export const purposeText = (purpose: Entry["purpose"], labels: CashLabels, name?: string | null): string =>
+  purpose?.startsWith("cat:") === true && !labels.added?.some((item) => item.key === purpose) && name ? name : categoryName(labels, purpose ?? "Vendor");
 /** What the entry is called in the list: the kind of drop, the vendor, or what the payout was for. */
-export const entryName = (entry: Entry, labels: CashLabels): string => entry.kind === "safe_drop" ? categoryText(entry.category, labels)
-  : entry.projection === "restricted" ? "Employee payment · Private" : entry.purpose === "Vendor" ? entry.payee ?? "Vendor" : purposeText(entry.purpose);
+export const entryName = (entry: Entry, labels: CashLabels): string => entry.kind === "safe_drop" ? categoryText(entry.category, labels, entry.category_name)
+  : entry.projection === "restricted" ? `${purposeText("Payroll", labels)} · Private` : entry.purpose === "Vendor" ? entry.payee ?? purposeText("Vendor", labels) : purposeText(entry.purpose, labels, entry.category_name);
 
 const shortDate = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 /** "Dec 14 – 20", or "Dec 28 – Jan 3" across months. */
 export const periodText = (from: string, through: string): string => `${shortDate(from)} – ${from.slice(0, 7) === through.slice(0, 7) ? Number(through.slice(8)) : shortDate(through)}`;
 
 /** The line under the name: how it was paid, to whom, the invoice and the note. Empty when there is nothing to add. */
-export function entryDetail(entry: Entry, day: { readonly date: string; readonly timezone: string; readonly cutoff: string }): string {
+export function entryDetail(entry: Entry, day: { readonly date: string; readonly timezone: string; readonly cutoff: string; /** What the store calls its categories. */ readonly labels?: CashLabels }): string {
   if (entry.status === "cancelled" && entry.cancelled !== null) return `Cancelled by ${entry.cancelled.by}: “${entry.cancelled.reason}”`;
   if (entry.projection === "restricted") return "Only people who may see pay can open it";
   const note = entry.notes?.trim() ?? "";
@@ -52,12 +69,12 @@ export function entryDetail(entry: Entry, day: { readonly date: string; readonly
       ? `After ${clockLabel(day.cutoff)}, so it counts for ${new Date(`${entry.pnc_day}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" })}` : `Counts on the ${dayLabel(entry.pnc_day)} PNC report`;
   }
   const paid = entry.method === "Check" ? `Check${entry.check_number === null ? "" : ` ${entry.check_number}`}` : "Cash";
-  return [entry.purpose === "Vendor" ? "Vendor" : "", paid, entry.purpose === "Payroll" ? entry.payee ?? "" : "", entry.pay_period === null ? "" : `Pay period ${periodText(entry.pay_period.from, entry.pay_period.through)}`,
+  return [entry.purpose === "Vendor" ? day.labels?.vendor ?? "Vendor" : "", paid, entry.purpose === "Payroll" ? entry.payee ?? "" : "", entry.pay_period === null ? "" : `Pay period ${periodText(entry.pay_period.from, entry.pay_period.through)}`,
     entry.invoice_number === null ? "" : `Invoice ${entry.invoice_number}`, entry.purpose === "Payroll" && entry.pay_period !== null && /^Pay [A-Z]/u.test(note) ? "" : note].filter(Boolean).join(" · ");
 }
 
-export interface Filters { readonly show: Show; readonly who: string; readonly text: string }
-export const noFilters: Filters = { show: "all", who: "", text: "" };
+export interface Filters { readonly show: Show; readonly who: string; readonly text: string; /** A stored category or purpose; "" for all. */ readonly category: string }
+export const noFilters: Filters = { show: "all", who: "", text: "", category: "" };
 
 const inShow = (entry: Entry, show: Show): boolean => show === "cancelled" ? !isActive(entry) : isActive(entry) &&
   (show === "all" || (show === "drops" ? entry.kind === "safe_drop" : show === "payouts" ? entry.kind === "payout" : missesPhoto(entry)));
@@ -68,6 +85,7 @@ export function filterEntries(entries: readonly Entry[], filters: Filters, text:
   const words = filters.text.trim().toLowerCase().split(/\s+/u).filter(Boolean);
   return entries.filter((entry) => {
     if (!inShow(entry, filters.show) || (filters.who === "me" ? !entry.mine : filters.who !== "" && entry.author_id !== filters.who)) return false;
+    if (filters.category !== "" && categoryOf(entry) !== filters.category) return false;
     if (words.length === 0) return true;
     const hay = text(entry).toLowerCase(), plain = hay.replace(/[$,]/gu, "");
     return words.every((word) => hay.includes(word) || plain.includes(word.replace(/[$,]/gu, "")));
@@ -146,7 +164,7 @@ export function unchangedBody(kind: Entry["kind"], record: EntryRecord): Record<
 export function revisionText(revision: EntryRecord, previous: EntryRecord | null, context: { readonly name: string; readonly labels: CashLabels; readonly timezone: string }): string {
   const of = (item: EntryRecord | null) => (item === null ? {} : (item.safe_drop ?? item.payout ?? {})) as EntryRecord;
   const now = of(revision), before = of(previous), money = (item: EntryRecord) => { const amount = item.amount as { minor_units?: string } | undefined; return amount?.minor_units === undefined ? "a private amount" : moneyText(amount.minor_units); };
-  const what = (item: EntryRecord) => typeof item.category === "string" ? categoryText(item.category as Entry["category"], context.labels) : purposeText(item.purpose as Entry["purpose"]);
+  const what = (item: EntryRecord) => typeof item.category === "string" ? categoryText(item.category as Entry["category"], context.labels) : purposeText(item.purpose as Entry["purpose"], context.labels);
   const time = (item: EntryRecord) => new Date(str(item, "occurred_at")).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: context.timezone });
   if (revision.transition === "created" || previous === null && revision.transition !== "cancelled") return `${context.name} recorded ${what(now)}, ${money(now)}`;
   if (revision.transition === "cancelled") { const reason = (now.cancellation as { reason?: string } | undefined)?.reason; return `${context.name} cancelled it${reason === undefined ? "" : `: “${reason}”`}`; }

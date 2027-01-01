@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TransactionsDay, TransactionsDayPart } from "@bm/database";
 import { CashSettingsCard } from "../administration/cash-settings-card";
-import { useCashLabels } from "../cash-labels";
+import { addedFor, categoryName, useCashLabels } from "../cash-labels";
 import { ModalDialog } from "../modal-dialog";
 import { ApiRequestError, apiGet, loadLargeLimit } from "../module-client-utils";
 import { useRefreshSignal } from "../refresh-signal";
 import { dayLabel } from "../../lib/pnc-day";
-import { businessDayText, dayTodos, dropTotals, entryDetail, entryMoney, entryName, filterEntries, isActive, missesPhoto, moneyText, noFilters, payoutTotals, pncCard, pncSince, showCount, shows, type EbtDaySummary, type Entry, type Filters, type Show, type Todo } from "../../lib/transactions-day";
+import { businessDayText, categoryOf, dayTodos, dropTotals, entryDetail, entryMoney, entryName, filterEntries, isActive, missesPhoto, moneyText, noFilters, payoutTotals, pncCard, pncSince, showCount, shows, type EbtDaySummary, type Entry, type Filters, type AddedTotal, type Show, type Todo } from "../../lib/transactions-day";
 import { PncDayDialog } from "./pnc-days";
 import { EntryPanel } from "./transaction-entry";
 import { MissingPhotos, NewPayout, NewSafeDrop, type TxContext } from "./transaction-forms";
@@ -81,15 +81,15 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
       if (shows.includes(show as Show)) setFilters((current) => ({ ...current, show: show as Show }));
     };
     const hash = () => {
-      const wanted: TxPanel = window.location.hash === "#cash-entry" ? "safe-drop" : window.location.hash === "#new-payout" ? "payout" : "";
-      if (wanted === "" || !canCreate) return;
+      const wanted: TxPanel = window.location.hash === "#cash-entry" ? "safe-drop" : window.location.hash === "#new-payout" ? "payout" : window.location.hash === "#names-and-alerts" && !isEmployee ? "settings" : "";
+      if (wanted === "" || wanted !== "settings" && !canCreate) return;
       setFixing(false); onPanel(wanted);
       window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
     };
     const first = window.setTimeout(() => { read(); hash(); }, 0);
     window.addEventListener("hashchange", hash);
     return () => { window.clearTimeout(first); window.removeEventListener("hashchange", hash); };
-  }, [canCreate, canView, onPanel]);
+  }, [canCreate, canView, isEmployee, onPanel]);
 
   const entries = useMemo(() => [...(drops.data?.entries ?? []), ...(payouts.data?.entries ?? [])].sort((a, b) =>
     (b.occurred_at ?? "").localeCompare(a.occurred_at ?? "") || a.id.localeCompare(b.id)), [drops.data, payouts.data]);
@@ -97,7 +97,7 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
   const authors = useMemo(() => [...new Map(entries.filter((entry) => entry.author_id !== null && !entry.mine).map((entry) => [entry.author_id ?? "", entry.author ?? "Someone"]))].sort((a, b) => a[1].localeCompare(b[1])), [entries]);
   const cutoff = drops.data?.pnc_cutoff ?? payouts.data?.pnc_cutoff, pncCutoff = cutoff ?? "22:00";
   useEffect(() => { if (cutoff !== undefined) onCutoff?.(cutoff); }, [cutoff, onCutoff]);
-  const detail = (entry: Entry) => entryDetail(entry, { date, timezone, cutoff: pncCutoff });
+  const detail = (entry: Entry) => entryDetail(entry, { date, timezone, cutoff: pncCutoff, labels });
   /** An entry made for a virtual employee keeps both names (owner, 31 Dec 2026). */
   const whoOf = (entry: Entry) => entry.for_person ? `For ${entry.for_person} · entered by ${entry.author ?? "someone"}` : entry.author ?? "";
   const searchable = (entry: Entry) => [entryName(entry, labels), entry.category, detail(entry), entry.notes, entry.author, entry.for_person, entryMoney(entry), entry.payee, entry.occurred_at === null ? "" : clock(entry.occurred_at, timezone).replace(/\u202f/gu, " ")].join(" ");
@@ -119,7 +119,7 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
 
   const shown = filterEntries(entries, filters, searchable), all = showCount(entries, "all"), both = drops.data !== null && payouts.data !== null;
   const settled = (part: Part<unknown>) => part.data !== null || part.error !== "", loading = !settled(drops) || !settled(payouts);
-  const dropSum = dropTotals(entries), payoutSum = payoutTotals(entries, ebt.data?.total_cents ?? 0), pncDay = pnc.data?.pnc ?? null;
+  const dropSum = dropTotals(entries, labels), payoutSum = payoutTotals(entries, labels, ebt.data?.total_cents ?? 0), pncDay = pnc.data?.pnc ?? null;
   const own = entries.filter((entry) => entry.mine), bare = entries.filter(missesPhoto);
   const todos = both ? dayTodos({ entries, ebt: ebt.data, pnc: pncDay, labels, clock: new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: timezone }) }) : [];
   const missing = [...(drops.error ? ["safe drops"] : []), ...(payouts.error ? ["payouts"] : []), ...(pnc.error ? ["the PNC report"] : []), ...(ebt.error ? ["EBT"] : [])];
@@ -129,12 +129,21 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
   const chipNames = { all: "All", drops: "Safe drops", payouts: "Payouts", photo: "No photo", cancelled: "Cancelled" } as const;
   const who = (id: string) => <select id={id} value={filters.who} onChange={(event) => change({ who: event.target.value })}><option value="">Everyone</option><option value="me">Only mine</option>{authors.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>;
 
+  const choices = (kind: "safe_drop" | "payout", standard: readonly string[]) => [...standard, ...addedFor(labels, kind).map((item) => item.key),
+    ...entries.filter((entry) => entry.kind === kind).map(categoryOf).filter((key): key is string => key?.startsWith("cat:") === true)].filter((key, at, all) => all.indexOf(key) === at);
+  const options = (kind: "safe_drop" | "payout", standard: readonly string[]) => choices(kind, standard).map((key) => <option key={key} value={key}>{categoryName(labels, key)}</option>);
+  const which = (id: string) => <select id={id} value={filters.category} onChange={(event) => change({ category: event.target.value })}><option value="">All categories</option>
+    <optgroup label="Safe drops">{options("safe_drop", [...(pncSafe ? ["PNC Safe"] : []), "Reg Safe", "Liquid Cash"])}</optgroup><optgroup label="Payouts">{options("payout", ["Vendor", "Payroll", "Owner Expense"])}</optgroup></select>;
+
   const act = (todo: Todo) => {
     const link = (extra: string) => `/operations?location=${locationId}&date=${date}&module=${extra}`;
     return todo.kind === "photos" ? <button type="button" className="tx-link" onClick={() => setPhotos(true)} aria-label={`Show: ${todo.title}`}>{todo.action}</button>
       : todo.kind === "pnc-fix" ? <button type="button" className="tx-link" onClick={() => setFixing(true)} aria-label={`Fix: ${todo.title}`}>{todo.action}</button>
       : <a className="tx-link" aria-label={`${todo.action}: ${todo.title}`} href={todo.kind === "ebt" ? link("ebt") : todo.kind === "pnc-total" ? `${link("pnc")}&receipt=${pncDay?.waiting_receipt_id ?? ""}` : link("pnc")}>{todo.action}</a>;
   };
+  /** A category's line opens its entries of this day on the Categories page (owner, 31 Dec 2026). */
+  const see = (key: string, name: string) => <a className="tx-lines__open" href={`/categories?location=${locationId}&category=${encodeURIComponent(key)}&period=pick&from=${date}&through=${date}`}>{name}</a>;
+  const addedLines = (items: readonly AddedTotal[]) => items.map((item) => <div key={item.key}><dt>{see(item.key, item.name)}</dt><dd>{moneyText(item.cents)}</dd></div>);
   const failed = (name: string, part: Part<unknown>): ReactNode => part.error !== "" && part.data === null ? <><strong className="tx-figure">—</strong><p className="tx-small">{name} didn’t load. The total stays blank until it does.</p></> : null;
 
   return <div className="tx-page">
@@ -146,7 +155,7 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
     {isEmployee ? (() => {
       // Owner, 20 Dec 2026: the day's total for everyone, with the employee's own share under it. Every amount in it is
       // already on the "Everyone" list; private employee payments have no amount here and are only counted as not shown.
-      const today = date === defaultBusinessDate, mineDrops = dropTotals(own), minePay = payoutTotals(own); // private payments: counted, never added
+      const today = date === defaultBusinessDate, mineDrops = dropTotals(own, labels), minePay = payoutTotals(own, labels); // private payments: counted, never added
       const line = (cents: bigint) => <dl className="tx-lines"><div><dt>Mine</dt><dd>{moneyText(cents)}</dd></div></dl>;
       return <div className="tx-cards tx-cards--two" aria-label="Totals">
         <section className="tx-card" aria-label="Safe drops"><span className="tx-small">{today ? "Safe drops today" : "Safe drops"}</span>
@@ -157,10 +166,10 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
  : <div className={`tx-cards${seePnc && pncDay !== null ? "" : " tx-cards--three"}`}>
       <section className="tx-card" aria-label="Safe drops"><div className="tx-row"><h2>Safe drops</h2><span className="tx-small">{drops.data === null ? "" : count(dropSum.count, "entry", "entries")}</span></div>
         {failed("Safe drops", drops) ?? <><strong className="tx-figure">{drops.data === null ? "…" : moneyText(dropSum.total)}</strong>
-          <dl className="tx-lines">{pncSafe && <div><dt>{labels.pnc_safe}</dt><dd>{moneyText(dropSum.pnc)}</dd></div>}<div><dt>{labels.reg_safe}</dt><dd>{moneyText(dropSum.regular)}</dd></div><div><dt>{labels.liquid_cash}</dt><dd>{moneyText(dropSum.liquid)}</dd></div></dl></>}</section>
+          <dl className="tx-lines">{pncSafe && <div><dt>{see("PNC Safe", labels.pnc_safe)}</dt><dd>{moneyText(dropSum.pnc)}</dd></div>}<div><dt>{see("Reg Safe", labels.reg_safe)}</dt><dd>{moneyText(dropSum.regular)}</dd></div><div><dt>{see("Liquid Cash", labels.liquid_cash)}</dt><dd>{moneyText(dropSum.liquid)}</dd></div>{addedLines(dropSum.added)}</dl></>}</section>
       <section className="tx-card" aria-label="Payouts"><div className="tx-row"><h2>Payouts</h2><span className="tx-small">{payouts.data === null ? "" : seeEbt ? `${payoutSum.count} + EBT` : count(payoutSum.count, "entry", "entries")}</span></div>
         {failed("Payouts", payouts) ?? (seeEbt && ebt.data === null && ebt.error !== "" ? failed("EBT", ebt) : <><strong className="tx-figure">{payouts.data === null || seeEbt && ebt.data === null ? "…" : moneyText(payoutSum.total)}</strong>
-          <dl className="tx-lines"><div><dt>Cash</dt><dd>{moneyText(payoutSum.cash)}</dd></div><div><dt>Check</dt><dd>{moneyText(payoutSum.check)}</dd></div>{seeEbt && <div><dt>EBT</dt><dd>{moneyText(BigInt(ebt.data?.total_cents ?? 0))}</dd></div>}</dl></>)}
+          <dl className="tx-lines"><div><dt>Cash</dt><dd>{moneyText(payoutSum.cash)}</dd></div><div><dt>Check</dt><dd>{moneyText(payoutSum.check)}</dd></div>{seeEbt && <div><dt>EBT</dt><dd>{moneyText(BigInt(ebt.data?.total_cents ?? 0))}</dd></div>}{addedLines(payoutSum.added)}</dl></>)}
         {payoutSum.hidden > 0 && <p className="tx-small">{count(payoutSum.hidden, "private payment")} not shown</p>}</section>
       {seePnc && pncDay !== null && (() => { const card = pncCard(pncDay); return <section className="tx-card" aria-label="PNC report"><div className="tx-row"><h2>PNC report · {dayLabel(pncDay.date)}</h2><TxPill tone={card.tone === "wait" ? "accent" : card.tone}>{card.tag}</TxPill></div>
         {card.figure === null ? <p className="tx-small">{card.note}</p> : <div className="tx-row"><strong className={`tx-figure tx-figure--${card.tone}`}>{card.figure}</strong><span className="tx-small">{card.note}</span></div>}
@@ -178,7 +187,7 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
       : !loading && entries.length === 0 ? null : wide ? <div className="tx-filters"><div className="tx-chips" role="group" aria-label="Show">{chips(chipNames)}</div>
         <div className="tx-find"><label className="visually-hidden" htmlFor="tx-who">Recorded by</label>{who("tx-who")}
           <label className="tx-search"><TxIcon name="search" size={17} /><span className="visually-hidden">Search entries</span><input type="search" value={filters.text} placeholder="Vendor, invoice, note, amount" onChange={(event) => change({ text: event.target.value })} /></label></div></div>
-      : <div className="tx-row tx-filters"><h2>{filters.show === "all" && filters.who === "" && filters.text.trim() === "" ? `${count(all, "entry", "entries")}, newest first` : `${shown.length} of ${count(entries.length, "entry", "entries")}`}</h2>
+      : <div className="tx-row tx-filters"><h2>{filters.show === "all" && filters.who === "" && filters.category === "" && filters.text.trim() === "" ? `${count(all, "entry", "entries")}, newest first` : `${shown.length} of ${count(entries.length, "entry", "entries")}`}</h2>
         <button type="button" className="module-button module-button--secondary" onClick={() => setFiltering(true)}><TxIcon name="search" />Filter</button></div>}
 
     {loading ? <p className="field-note" role="status">Loading the day…</p>
@@ -201,6 +210,7 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
     {filtering && <ModalDialog panel="screen" title="Filter entries" onClose={() => setFiltering(false)}><div className="tx-form">
       <label className="form-field">Search<input type="search" value={filters.text} placeholder="Vendor, invoice, note, amount" onChange={(event) => change({ text: event.target.value })} /></label>
       <div className="form-field"><span>Show</span><div className="tx-chips" role="group" aria-label="Show">{chips(chipNames)}</div></div>
+      <div className="form-field"><label htmlFor="tx-category-phone">Category</label>{which("tx-category-phone")}</div>
       <div className="form-field"><label htmlFor="tx-who-phone">Recorded by</label>{who("tx-who-phone")}</div>
       <div className="tx-foot"><button type="button" className="module-button" onClick={() => setFiltering(false)}>Show {count(shown.length, "entry", "entries")}</button><button type="button" className="module-button module-button--secondary" onClick={clear}>Clear</button></div></div></ModalDialog>}
   </div>;
@@ -223,6 +233,6 @@ export function OperationsClient({ pncSafe = true, dailyBusinessDate: date, ebtE
         {pncSafe && <td className={entry.pnc_day !== null && entry.pnc_day !== date && isActive(entry) ? "tx-moved" : "tx-quiet"}>{entry.kind === "payout" ? "—" : entry.pnc_day === null || !isActive(entry) ? "Not on PNC" : dayLabel(entry.pnc_day)}</td>}
         <td className="tx-right">{entry.kind === "safe_drop" ? amount : null}</td><td className="tx-right">{entry.kind === "payout" ? amount : null}</td></tr>; })}</tbody>
       <tfoot><tr><th scope="row">{cancelled ? "Cancelled" : "Total"}</th><td colSpan={pncSafe ? 5 : 4}>{count(items.length, "entry", "entries")}{cancelled ? ", not in any total" : ""}</td>
-        <td className="tx-right">{cancelled ? "—" : moneyText(dropTotals(items).total)}</td><td className="tx-right">{cancelled ? "—" : moneyText(payoutTotals(items).recorded)}</td></tr></tfoot></table></div>;
+        <td className="tx-right">{cancelled ? "—" : moneyText(dropTotals(items, labels).total)}</td><td className="tx-right">{cancelled ? "—" : moneyText(payoutTotals(items, labels).recorded)}</td></tr></tfoot></table></div>;
   }
 }

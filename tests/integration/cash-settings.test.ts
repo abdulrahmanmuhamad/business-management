@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, applyLocationOperationsPreset, assignLocation, correctSafeDrop, createDatabasePool, createPayout, createSafeDrop,
-  createTenantFoundation, getCashSettings, listPersonalNotifications, personalNotification, provisionIdentity, provisionTenantPrimaryOwner, setCashSettings
+  createTenantFoundation, getCashSettings, listPersonalNotifications, personalNotification, provisionIdentity, provisionTenantPrimaryOwner, setCashSettings, setCategoryManager
 } from "@bm/database";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -37,15 +37,17 @@ async function fixture() {
   }
   await provisionTenantPrimaryOwner(runtime, tenantId, ownerId);
   const owner = await session(ownerId, tenantId);
+  let managerMembership = "";
   for (const [userId, role] of [[managerId, "manager"], [employeeId, "employee"]] as const) {
     const membershipId = await addTenantMembership(runtime, { tenantId, actorUserId: ownerId, subjectUserId: userId, role, idempotencyKey: randomUUID() });
     await assignLocation(runtime, { tenantId, actorUserId: ownerId, membershipId, locationId, role, activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
     if (role === "manager") {
+      managerMembership = membershipId;
       await applyLocationOperationsPreset(runtime, { sessionId: owner, locationId, membershipId, kind: "manager",
         includeCancel: true, expectedAssignmentVersion: 1, idempotencyKey: randomUUID() });
     }
   }
-  return { tenantId, locationId, owner, manager: await session(managerId, tenantId), employee: await session(employeeId, tenantId) };
+  return { tenantId, locationId, managerMembership, owner, manager: await session(managerId, tenantId), employee: await session(employeeId, tenantId) };
 }
 
 const drop = (sessionId: string, locationId: string, minorUnits: string, notes = "") => createSafeDrop(runtime, {
@@ -62,7 +64,7 @@ const cashNotices = async (sessionId: string) =>
 describe("Cash settings and large-entry alerts (migration 128)", () => {
   it("shows the default names to everyone and the alert amount only to people who can edit", async () => {
     const f = await fixture();
-    const names = { pnc_safe: "PNC Safe", reg_safe: "Weekend Safe Drop", liquid_cash: "1's and 5's" };
+    const names = { pnc_safe: "PNC Safe", reg_safe: "Weekend Safe Drop", liquid_cash: "1's and 5's", vendor: "Vendor", payroll: "Employee payment", owner_expense: "Owner expense", added: [] };
     expect(await getCashSettings(runtime, { sessionId: f.employee, locationId: f.locationId }))
       .toEqual({ location_id: f.locationId, labels: names, alert_enabled: null, alert_over_minor_units: null, version: 0, can_edit: false });
     for (const viewer of [f.owner, f.manager]) {
@@ -78,6 +80,9 @@ describe("Cash settings and large-entry alerts (migration 128)", () => {
       liquidCashLabel: "Ones and fives", expectedVersion: 0, ...over
     });
     await expect(change(f.employee)).rejects.toThrow(/not authorized/iu);
+    // Owner, 31 Dec 2026 (migration 293): a manager changes names only where the owner allows it; the alert as before.
+    await expect(change(f.manager)).rejects.toMatchObject({ code: "BM403", constraint: "category_not_allowed" });
+    await setCategoryManager(runtime, { sessionId: f.owner, locationId: f.locationId, membershipId: f.managerMembership, allowed: true });
     expect(await change(f.manager)).toMatchObject({
       labels: { pnc_safe: "PNC Safe", reg_safe: "Weekend drop", liquid_cash: "Ones and fives" },
       alert_over_minor_units: "25000", version: 1, can_edit: true

@@ -26,10 +26,11 @@ test('A promoted manager sees what the owner sees, the owner switches areas off 
     const roles = await promote(owner, location, 'Mohamed');
     await roles.getByRole('button', { name: 'Close', exact: true }).click();
     const switches = owner.getByRole('region', { name: 'Access', exact: true });
-    // Owner, 31 Dec 2026: two more switches below the eight areas, both off for a new manager.
+    // Owner, 31 Dec 2026: three more switches below the eight areas, all off for a new manager.
     await expect(switches.getByRole('switch', { name: /^Automatic clock in and out/u })).not.toBeChecked();
     await expect(switches.getByRole('switch', { name: /^Virtual employees/u })).not.toBeChecked();
-    await expect(switches.getByRole('switch')).toHaveCount(10);
+    await expect(switches.getByRole('switch', { name: /^Change categories/u })).not.toBeChecked();
+    await expect(switches.getByRole('switch')).toHaveCount(11);
     // Owner, 18 Nov 2026: Invite people stays off until the owner turns it on.
     await expect(switches.getByRole('switch', { name: 'Invite people' })).not.toBeChecked();
     for (const name of ['Daily operations', 'Schedules & hours', 'Pay & payroll', 'Cash & transfers', 'Reports & profit', 'Team & access', 'Store settings']) {

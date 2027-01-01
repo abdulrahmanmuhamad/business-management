@@ -133,7 +133,7 @@ export function EntryPanel({ tx, kind, id, row: listed, names: listedNames, onCh
   const changedBox = changed === "" ? null : <div className="tx-changed" role="status"><strong>Someone changed this entry first</strong><p>{changed}</p><button type="button" className="module-button module-button--secondary" onClick={() => { setChanged(""); setView("detail"); }}>Show the new version</button></div>;
   const facts: readonly (readonly [string, string])[] = hidden ? [["Business day", dayLabel(String(record.business_date))], ["Status", active ? "Active" : "Cancelled"]] : [
     [kind === "safe_drop" ? "Dropped" : "Paid", dayTimeLabel(String(record.occurred_at), tx.timezone)],
-    ...(kind === "payout" ? [["For", purposeText(row.purpose)] as const, ...(row.payee !== null ? [[row.purpose === "Payroll" ? "Employee" : "Vendor", row.payee] as const] : []),
+    ...(kind === "payout" ? [["For", purposeText(row.purpose, tx.labels, row.category_name)] as const, ...(row.payee !== null ? [[row.purpose === "Payroll" ? "Employee" : "Vendor", row.payee] as const] : []),
       ...(row.pay_period !== null ? [["Pay period", periodText(row.pay_period.from, row.pay_period.through)] as const] : []), ...(row.invoice_number !== null ? [["Invoice number", row.invoice_number] as const] : []),
       ["Paid with", row.method === "Check" ? `Check${row.check_number === null ? "" : ` ${row.check_number}`}` : "Cash"] as const] : []),
     ...(row.for_person ? [["For", row.for_person] as const] : []),
@@ -166,5 +166,5 @@ export function EntryPanel({ tx, kind, id, row: listed, names: listedNames, onCh
       </div>}
   </ModalDialog>
   {question !== null && <PncDayQuestion locationId={tx.locationId} timezone={tx.timezone} pncName={tx.labels.pnc_safe} onChoose={savePncDay} onClose={() => setQuestion(null)} onShowEntry={() => { setQuestion(null); setChanged(""); setView("detail"); }}
-    entry={questionEntry({ ...record, occurred_at: question.body.occurred_at, amount: question.body.amount }, categoryText(record.category as Entry["category"], tx.labels), author)} />}</>;
+    entry={questionEntry({ ...record, occurred_at: question.body.occurred_at, amount: question.body.amount }, categoryText(record.category as Entry["category"], tx.labels, row.category_name), author)} />}</>;
 }

@@ -23,9 +23,12 @@ export function reportLabel(key:string):string{return names[key]??key.replaceAll
 // policy metadata are deliberately not part of the human-readable projection.
 function visible(key:string){return ['grade_id','tank_id','machine_id'].includes(key)||!/(?:^id$|_id$|^configuration_version$|^representation_version$|^metadata_policy_version$)/u.test(key);}
 /** The names a location gives its Safe Drop categories (set by its owner or manager). Display only. */
-export interface CashLabels {readonly pnc_safe:string;readonly reg_safe:string;readonly liquid_cash:string}
+export interface CashLabels {readonly pnc_safe:string;readonly reg_safe:string;readonly liquid_cash:string;readonly vendor?:string;readonly payroll?:string;readonly owner_expense?:string}
 interface PresentationOutput {lines:ReportLine[];characters:number;labels?:CashLabels|undefined}
 function measureLabel(key:string,output:PresentationOutput):string{
+ // A payout category the store renamed; its standard name here stays as it was.
+ const renamed=key==='vendor'?[output.labels?.vendor,'Vendor']:key==='payroll'?[output.labels?.payroll,'Employee payment']:key==='owner_expense'?[output.labels?.owner_expense,'Owner expense']:[];
+ if(renamed[0]!==undefined&&renamed[0]!==renamed[1])return renamed[0];
  return key==='regular'&&output.labels?output.labels.reg_safe:key==='liquid'&&output.labels?output.labels.liquid_cash:reportLabel(key);
 }
 function append(output:PresentationOutput,line:ReportLine){
@@ -40,6 +43,8 @@ function walk(value:unknown,path:string[],base:Omit<ReportLine,'measure'|'value'
   if(typeof object.minor_units==='string'&&typeof object.currency==='string'){
    append(output,{...base,measure:path.join(' / '),value:object.minor_units,unit:`${object.currency} minor units`});return;
   }
+  // Categories the store added (migration 293) are keyed by their own names.
+  if(path.at(-1)==='Categories'){for(const [name,item] of Object.entries(object))walk(item,[...path,name],base,output);return;}
   for(const [key,item] of Object.entries(object))if(visible(key)&&!(key==='payroll'&&object.scope==='non_payroll_only'))walk(item,[...path,key==='total'&&object.scope==='non_payroll_only'?'Non-payroll subtotal':key==='difference'&&(base.section==='PNC'||path.includes('PNC'))?'Difference (machine minus recorded)':measureLabel(key,output)],base,output);
  }else if(Array.isArray(value)){
   if(value.length===0)append(output,{...base,measure:path.join(' / '),value:'No included records',unit:''});

@@ -144,7 +144,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("6764958728f8028bc990123856eb53ed049ccaba28ebf9e707cbb82747d76abe");
+      .toBe("906129f6573d439bbad4054d224eefd292a50c5e635b2fba042c97877088e864");
     // SV-01 adds only seven explicitly authorized customer operations and their
     // two new Code* schemas. Every pre-existing contract byte/semantic guard
     // below still applies to the unchanged baseline after this exact delta.
@@ -212,8 +212,29 @@ describe("controlled enrollment OpenAPI contract", () => {
       expect(current).toEqual(workforceParent);
     }
     {
-      const currentDefinitions=readFileSync('docs/m0/contracts/schemas.json');
-      expect(currentDefinitions.equals(readFileSync('packages/contracts/src/generated/schemas.json'))).toBe(true);
+      const newestDefinitions=readFileSync('docs/m0/contracts/schemas.json');
+      expect(newestDefinitions.equals(readFileSync('packages/contracts/src/generated/schemas.json'))).toBe(true);
+      // Categories for payouts and safe drops (1 Jan 2027, migration 293): beside each fixed list of categories, one a store added.
+      const categoryDefinitions=(JSON.parse(readFileSync('docs/m0/contracts/cash-categories-contract-delta.json','utf8')) as {definitions:{parent_blob:string;before:string;after:string}}).definitions;
+      expect(createHash('sha256').update(newestDefinitions).digest('hex')).toBe(categoryDefinitions.after);
+      const currentDefinitions=execFileSync('git',['show',categoryDefinitions.parent_blob],{maxBuffer:64*1024*1024});
+      expect(createHash('sha256').update(currentDefinitions).digest('hex')).toBe(categoryDefinitions.before);
+      {
+        let added=0;
+        const withoutAdded=(node:unknown):unknown=>{
+          if(Array.isArray(node))return node.map(withoutAdded);
+          if(node===null||typeof node!=='object')return node;
+          const{anyOf,...rest}=node as JsonObject&{anyOf?:JsonObject[]};
+          if(anyOf?.length===2&&anyOf[1]?.pattern==='^cat:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'){added++;return{...rest,...anyOf[0]};}
+          return Object.fromEntries(Object.entries(node).map(([key,value])=>[key,withoutAdded(value)]));
+        };
+        const reviewed=JSON.parse(newestDefinitions.toString('utf8')) as {$defs:Record<string,{properties:JsonObject}>};
+        for(const name of ['ReportDropTotals','ReportPayoutTotals']){
+          expect(reviewed.$defs[name]?.properties.categories).toMatchObject({type:'object',additionalProperties:{$ref:'#/$defs/ReportAggregateMoney'}});
+          Reflect.deleteProperty(reviewed.$defs[name]?.properties??{},'categories');
+        }
+        expect(withoutAdded(reviewed)).toEqual(JSON.parse(currentDefinitions.toString('utf8')));expect(added).toBe(11);
+      }
       // Choose the PNC day (owner, 19 Dec 2026; migration 274) layers on that: the day on a safe drop and its correction.
       const pncDayDefinitions=(JSON.parse(readFileSync('docs/m0/contracts/pnc-day-contract-delta.json','utf8')) as {definitions:{parent_blob:string;before:string;after:string;changed:string[]}}).definitions;
       expect(createHash('sha256').update(currentDefinitions).digest('hex')).toBe(pncDayDefinitions.after);
@@ -512,6 +533,37 @@ describe("controlled enrollment OpenAPI contract", () => {
         current.components.schemas[name]=structuredClone(virtualParent.components.schemas[name]);
       }
       expect(current).toEqual(virtualParent);
+    }
+    // Categories for payouts and safe drops (1 Jan 2027, migration 293) layer on that: see also the shared definitions above.
+    const categoriesDeltaBytes=readFileSync('docs/m0/contracts/cash-categories-contract-delta.json');
+    expect(createHash('sha256').update(categoriesDeltaBytes).digest('hex')).toBe('884b61738ff0e24e3a601dae32a69b060a414aad4a93e7be43af435f4fd658d5');
+    const categoriesDelta=JSON.parse(categoriesDeltaBytes.toString('utf8')) as {parent_blob:string;parent_file_sha256:string;new_operations:Record<string,string>;changed_operations:Record<string,Change>;new_schemas:Record<string,string>;changed_schemas:Record<string,Change>};
+    const categoriesParentBytes=execFileSync('git',['show',categoriesDelta.parent_blob],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(categoriesParentBytes).digest('hex')).toBe('6764958728f8028bc990123856eb53ed049ccaba28ebf9e707cbb82747d76abe');
+    expect(categoriesDelta.parent_file_sha256).toBe('6764958728f8028bc990123856eb53ed049ccaba28ebf9e707cbb82747d76abe');
+    const categoriesParent=JSON.parse(categoriesParentBytes.toString('utf8')) as CommercialDocument;
+    function restoreCategoriesBaseline(current:CommercialDocument):void{
+      const at=(key:string):[string,string]=>{const cut=key.indexOf(' ');return[key.slice(0,cut),key.slice(cut+1)];};
+      expect(Object.keys(categoriesDelta.new_operations)).toHaveLength(8);
+      for(const[key,hash]of Object.entries(categoriesDelta.new_operations)){
+        const[method,path]=at(key),item=current.paths[path];if(item===undefined)throw new Error('Missing '+key);
+        expect(categoriesParent.paths[path]?.[method],key).toBeUndefined();expect(operationHash(item[method]),key).toBe(hash);Reflect.deleteProperty(item,method);
+        if(Object.keys(item).length===0)Reflect.deleteProperty(current.paths,path);
+      }
+      expect(Object.keys(categoriesDelta.changed_operations).sort()).toEqual(["get /locations/{locationId}/cash-settings","put /locations/{locationId}/cash-settings"]);
+      for(const[key,patch]of Object.entries(categoriesDelta.changed_operations)){
+        const[method,path]=at(key),item=current.paths[path],before=categoriesParent.paths[path]?.[method];if(item===undefined||before===undefined)throw new Error('Missing '+key);
+        expect(operationHash(before),key).toBe(patch.before);expect(operationHash(item[method]),key).toBe(patch.after);item[method]=structuredClone(before);
+      }
+      for(const[name,hash]of Object.entries(categoriesDelta.new_schemas)){
+        expect(categoriesParent.components.schemas[name],name).toBeUndefined();expect(operationHash(current.components.schemas[name]),name).toBe(hash);Reflect.deleteProperty(current.components.schemas,name);
+      }
+      expect(Object.keys(categoriesDelta.changed_schemas).sort()).toEqual(["CodeCashSettings","CodeTransactionsDayEntry"]);
+      for(const[name,patch]of Object.entries(categoriesDelta.changed_schemas)){
+        expect(operationHash(categoriesParent.components.schemas[name]),name).toBe(patch.before);expect(operationHash(current.components.schemas[name]),name).toBe(patch.after);
+        current.components.schemas[name]=structuredClone(categoriesParent.components.schemas[name]);
+      }
+      expect(current).toEqual(categoriesParent);
     }
     // Drafts that can never be published (30 Dec 2026, migration 290) layer on that: the publish reply says how many were dropped.
     const stuckDeltaBytes=readFileSync('docs/m0/contracts/stuck-drafts-contract-delta.json');
@@ -864,6 +916,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(smsDelta.parent_file_sha256).toBe('829d8f16ee61f1f12f6f21b533baf21432faa11197a8a579755b1d6348c1b2bb');
     const smsParent=JSON.parse(smsParentBytes.toString('utf8')) as CommercialDocument;
     function restoreSmsBaseline(current:CommercialDocument):void{
+      restoreCategoriesBaseline(current);
       restoreUnreadByStoreBaseline(current);
       restoreVirtualEmployeesBaseline(current);
       restoreStuckDraftsBaseline(current);

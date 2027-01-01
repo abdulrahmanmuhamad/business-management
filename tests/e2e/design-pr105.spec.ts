@@ -128,17 +128,17 @@ test('Cash settings: owner renames the Safe Drop categories and sets the alert a
     await expect(card).toBeVisible();
     await expect(card.getByLabel('Tell us when it is more than')).toHaveValue('100.00');
     await expect(page.getByRole('region', { name: 'Safe drops', exact: true })).toContainText('Weekend Safe Drop');
-    await card.getByLabel('Name for Weekend Safe Drop').fill('Weekend drop');
-    await card.getByLabel("Name for 1's and 5's").fill('Ones and fives');
     await card.getByLabel('Tell us when it is more than').fill('250');
     await card.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+    // Each category is renamed by itself (owner, 31 Dec 2026).
+    const rename = async (from: string, to: string) => { await page.getByRole('button', { name: `Rename ${from}`, exact: true }).click(); const box = page.getByRole('dialog', { name: `Rename ${from}`, exact: true }); await box.getByLabel('Name').fill(to); await box.getByRole('button', { name: 'Save', exact: true }).click(); return box; };
+    await rename('Weekend Safe Drop', 'Weekend drop'); await expect(page.getByText('Weekend Safe Drop is now Weekend drop.')).toBeVisible();
+    await rename("1's and 5's", 'Ones and fives'); await expect(page.getByText("1's and 5's is now Ones and fives.")).toBeVisible();
     await expect(page.getByRole('region', { name: 'Safe drops', exact: true })).toContainText('Weekend drop');
     await expect(page.getByRole('region', { name: 'Safe drops', exact: true })).toContainText('Ones and fives');
     // Two categories cannot share a name.
-    await card.getByLabel("Name for 1's and 5's").fill('weekend drop');
-    await card.getByRole('button', { name: 'Save' }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'different name' })).toBeVisible();
+    await expect((await rename('Ones and fives', 'weekend drop')).getByRole('alert')).toContainText('already a category with that name');
     await owner.close();
 
     const staff = await actorContext(browser, employee, 'UTC'), mine = await staff.newPage();

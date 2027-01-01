@@ -6,6 +6,7 @@ import { authorityLost } from '../use-authorized-read';
 import { loadAllCursorPages } from '../../lib/schedule-builder';
 import { EnrollmentInvitationsClient } from './enrollment-invitations-client';
 import { ExistingAccount } from './existing-account';
+import { CategoryRight } from '../categories/category-right';
 import { AddVirtual, PersonAutoClock, useVirtualEmployees, VirtualGroup, VirtualPerson, VirtualRights } from '../virtual/virtual-people';
 import { ManagerInvitesClient } from './manager-invites-client';
 import { PartnerStores } from './partner-stores';
@@ -102,7 +103,8 @@ export function OwnerPeople({ locationId, locations, canInvite, canManageMembers
               : <PersonAccessEditor key={`${person}:${at?.id ?? 'all'}:${String(selected.version)}:${edits}`} membershipId={person} name={valueOf(selected, 'label')} locationId={everywhere(selected) ? null : at?.id ?? null} locationName={at?.name ?? ''} onDirty={onDirty} onSaved={() => void refresh()} />}
           {selected.status === 'active' && at !== undefined && !everywhere(selected) && <>
             <PersonAutoClock key={`auto:${person}:${at.id}`} membershipId={person} name={valueOf(selected, 'label')} locationId={at.id} locationName={at.name} />
-            {selected.role === 'manager' && !partnerHere(selected) && <VirtualRights key={`virtual:${person}:${at.id}`} membershipId={person} name={valueOf(selected, 'label')} locationId={at.id} />}</>}
+            {selected.role === 'manager' && !partnerHere(selected) && <VirtualRights key={`virtual:${person}:${at.id}`} membershipId={person} name={valueOf(selected, 'label')} locationId={at.id} />}
+            {selected.role === 'manager' && !partnerHere(selected) && <CategoryRight key={`categories:${person}:${at.id}`} membershipId={person} name={valueOf(selected, 'label')} locationId={at.id} />}</>}
           </>}
         </>}
       </section>

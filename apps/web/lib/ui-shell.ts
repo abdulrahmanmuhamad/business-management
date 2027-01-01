@@ -7,7 +7,7 @@ export interface ShellLocation {
 }
 
 export interface ShellNavigationItem {
-  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "pnc" | "vendors" | "reports" | "documents" | "cash" | "transfers" | "workforce" | "administration" | "settings" | "notifications" | "locations" | "people" | "guests" | "messages";
+  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "pnc" | "vendors" | "categories" | "reports" | "documents" | "cash" | "transfers" | "workforce" | "administration" | "settings" | "notifications" | "locations" | "people" | "guests" | "messages";
   readonly label: string;
   readonly href?: string;
   readonly supportingText?: string;
@@ -123,6 +123,7 @@ export function shellNavigation(role: ShellRole, selection = "", storePartner = 
   const reports: ShellNavigationItem = { id: 'reports', label: 'Reports', href: moduleHref('/reports', selection) };
   const administration: ShellNavigationItem = { id: 'administration', label: 'Operational setup', href: moduleHref('/administration', selection) };
   const workspace: ShellNavigationItem = { id: 'my_entries', label: 'My workspace', href: moduleHref('/workspace', selection) };
+  const categories: ShellNavigationItem = { id: 'categories', label: 'Categories', href: moduleHref('/categories', selection) };
   const vendors: ShellNavigationItem = { id: 'vendors', label: 'Vendors', href: moduleHref('/vendors', selection) };
   const guests: ShellNavigationItem = { id: 'guests', label: 'Guests', href: moduleHref('/guests', selection) };
   // Cash reconciliation and Money transfers (owner, 16 Nov 2026): owners and the managers the owner allows.
@@ -130,7 +131,7 @@ export function shellNavigation(role: ShellRole, selection = "", storePartner = 
   const transfers: ShellNavigationItem = { id: 'transfers', label: 'Money transfers', href: '/transfers' };
   const locations = grouped('Settings', { id: 'locations', label: 'Locations', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=locations` });
   if (role === 'manager') return [
-    grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
+    grouped('Today', home), grouped('Today', operations), grouped('Today', categories), grouped('Today', pos), grouped('Today', pnc),
     grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay), grouped('Team', messages), grouped('Team', guests),
     // Owner, 18 Nov 2026: managers reach People (roles, Manage access, Invitations) from the menu.
     grouped('Team', { id: 'people', label: storePartner ? 'People & access' : 'People & invites', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
@@ -144,7 +145,7 @@ export function shellNavigation(role: ShellRole, selection = "", storePartner = 
     notifications
   ];
   return [
-    grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
+    grouped('Today', home), grouped('Today', operations), grouped('Today', categories), grouped('Today', pos), grouped('Today', pnc),
     grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay), grouped('Team', messages), grouped('Team', guests),
     grouped('Team', { id: 'people', label: 'People & access', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
     grouped('Money', cash), grouped('Money', transfers), grouped('Money', vendors),

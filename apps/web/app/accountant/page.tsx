@@ -2,7 +2,7 @@ import Link from "next/link";
 import { readAccountantSummary, type AccountantSummary } from "@bm/database";
 import { policyPool } from "../../lib/server-context";
 import { accountantPage, type AccountantParams } from "../../lib/accountant-page";
-import { cellText, changeTitle, count, dayText, query, summaryGroups, summaryTiles, usd, whenChoices, whereChoices, signed } from "../../lib/accountant-view";
+import { addedPayouts, moneyOut, cellText, changeTitle, count, dayText, query, summaryGroups, summaryTiles, usd, whenChoices, whereChoices, signed } from "../../lib/accountant-view";
 import { AccountantShell } from "./accountant-shell";
 import { AccountantPicker } from "./accountant-picker";
 import "./accountant.css";
@@ -67,9 +67,10 @@ function SummaryBody({ s, keep, label, download, month }: { readonly s: Accounta
     cards.push({ title: "Gallons", total: count(gallons("regular") + gallons("mid") + gallons("premium") + gallons("diesel")),
       lines: [["Regular", count(gallons("regular"))], ["Mid / Premium", `${count(gallons("mid"))} / ${count(gallons("premium"))}`], ["Diesel", count(gallons("diesel"))]] });
   }
-  if (s.areas.includes("payouts")) cards.push({ title: "Money out", total: usd(add(x => (x.payouts?.vendors ?? 0) + (x.payouts?.pay ?? 0) + (x.payouts?.owner ?? 0))),
+  if (s.areas.includes("payouts")) cards.push({ title: "Money out", total: usd(add(x => moneyOut(x.payouts))),
     lines: [["Vendors", usd(add(x => x.payouts?.vendors ?? 0))],
-      ...(s.areas.includes("pay") ? [["Employee pay", usd(add(x => x.payouts?.pay ?? 0))] as [string, string]] : []), ["Owner expenses", usd(add(x => x.payouts?.owner ?? 0))]] });
+      ...(s.areas.includes("pay") ? [["Employee pay", usd(add(x => x.payouts?.pay ?? 0))] as [string, string]] : []), ["Owner expenses", usd(add(x => x.payouts?.owner ?? 0))],
+      ...addedPayouts(s.locations.map(l => s.by_location[l.id]?.payouts)).map(x => [x.name, usd(x.cells.reduce((n, c) => n + c, 0))] as [string, string])] });
   if (s.areas.includes("cash")) cards.push({ title: "Cash", total: usd(add(x => x.cash?.safe_drops ?? 0)),
     lines: [["Safe drops", usd(add(x => x.cash?.safe_drops ?? 0))], ["Over / short", signed(add(x => x.cash?.short_over ?? 0))]] });
   if (s.areas.includes("lottery_ebt")) cards.push({ title: "EBT", total: usd(add(x => x.ebt ?? 0)), lines: [] });

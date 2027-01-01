@@ -1,10 +1,11 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
 
-export type IconName = "home" | "operations" | "schedule" | "workforce" | "pay" | "reports" | "documents" | "administration" | "settings" | "notifications" | "account" | "my_entries" | "pos" | "pnc" | "vendors" | "setup" | "locations" | "people" | "upload" | "brand" | "pin" | "back" | "clock" | "cash" | "transfers" | "guests" | "messages";
+export type IconName = "home" | "operations" | "schedule" | "workforce" | "pay" | "reports" | "documents" | "administration" | "settings" | "notifications" | "account" | "my_entries" | "pos" | "pnc" | "vendors" | "categories" | "setup" | "locations" | "people" | "upload" | "brand" | "pin" | "back" | "clock" | "cash" | "transfers" | "guests" | "messages";
 
 const iconPaths: Record<IconName, string> = {
   pnc: "M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h8",
   vendors: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M20 21v-2a4 4 0 0 0-3-3.87M16 3a4 4 0 0 1 0 8",
+  categories: "M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM8 8h.01",
   setup: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   upload: "M12 16V3M7 8l5-5 5 5M4 15v6h16v-6",
   brand: "M4 3h10v18H4zM6 6h6v5H6M14 13h3v5a2 2 0 0 0 4 0V8l-3-3M2 21h14",

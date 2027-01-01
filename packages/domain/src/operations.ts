@@ -1,4 +1,10 @@
 export const safeDropCategoryValues = ["PNC Safe", "Reg Safe", "Liquid Cash"] as const;
+export const payoutPurposeValues = ["Vendor", "Payroll", "Owner Expense"] as const;
+/** A category the store added itself (owner, 31 Dec 2026, migration 293): "cat:" and its id, never its name. */
+export type AddedCategory = `cat:${string}`;
+export const isAddedCategory = (value: unknown): value is AddedCategory => typeof value === "string" && /^cat:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(value);
+export const isSafeDropCategory = (value: unknown): value is SafeDropCategoryValue => (safeDropCategoryValues as readonly unknown[]).includes(value) || isAddedCategory(value);
+export const isPayoutPurpose = (value: unknown): value is PayoutPurposeValue => (payoutPurposeValues as readonly unknown[]).includes(value) || isAddedCategory(value);
 
 export interface PermanentVendorNameIdentity {
   /** Approved human-facing value. Internal Unicode whitespace is preserved. */
@@ -23,7 +29,8 @@ export function normalizePermanentVendorName(name: string): PermanentVendorNameI
   return { displayName, normalizedName };
 }
 
-export type SafeDropCategoryValue = typeof safeDropCategoryValues[number];
+export type SafeDropCategoryValue = typeof safeDropCategoryValues[number] | AddedCategory;
+export type PayoutPurposeValue = typeof payoutPurposeValues[number] | AddedCategory;
 
 export interface SafeDropCreateCommand {
   readonly occurredAt: string;
@@ -226,7 +233,7 @@ export function parseSafeDropCreate(value: unknown): SafeDropCreateCommand | nul
   if (body === null || !isSafeDropInstant(body.occurred_at) || !isNotFutureInstant(body.occurred_at) ||
       (body.shift_assignment_id !== null && !uuid(body.shift_assignment_id)) ||
       (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 4000)) ||
-      !safeDropCategoryValues.includes(body.category as SafeDropCategoryValue) ||
+      !isSafeDropCategory(body.category) ||
       (body.pnc_machine_id !== undefined && body.pnc_machine_id !== null && !uuid(body.pnc_machine_id))) return null;
   if (!Object.hasOwn(body, "shift_assignment_id")) return null;
   const amount = parsePositiveMoney(body.amount);
@@ -397,7 +404,7 @@ export interface PayoutCreateCommand {
   readonly notes?: string;
   readonly evidenceIds?: readonly string[];
   readonly method: "Cash" | "Check";
-  readonly purpose: "Vendor" | "Payroll" | "Owner Expense";
+  readonly purpose: PayoutPurposeValue;
   readonly amount: { readonly currency: string; readonly minorUnits: string };
   readonly vendor?: { readonly kind: "permanent"; readonly vendorId: string } |
     { readonly kind: "other"; readonly otherName: string };
@@ -416,7 +423,7 @@ export interface PayoutCorrectionCommand extends PayoutExpectedCurrentCommand {
   readonly notes?: string;
   readonly evidenceIds?: readonly string[];
   readonly method: "Cash" | "Check";
-  readonly purpose: "Vendor" | "Payroll" | "Owner Expense";
+  readonly purpose: PayoutPurposeValue;
   readonly amount: { readonly currency: string; readonly minorUnits: string };
   readonly vendor?: { readonly kind: "permanent"; readonly vendorId: string } |
     { readonly kind: "other"; readonly otherName: string };
@@ -470,7 +477,7 @@ export interface PayoutRedactedCancellationSummarySource {
 export type PayoutSourceProjection =
   | (PayoutSourceCommon & {
       readonly projection: "authorized";
-      readonly purpose: "Vendor" | "Payroll" | "Owner Expense";
+      readonly purpose: PayoutPurposeValue;
       readonly amount: { readonly currency: string; readonly minorUnits: string };
       readonly notes: string;
       readonly evidenceIds: readonly string[];
@@ -538,7 +545,7 @@ export function parsePayoutCreate(value: unknown): PayoutCreateCommand | null {
       !Object.hasOwn(body, "shift_assignment_id") ||
       (body.shift_assignment_id !== null && !uuid(body.shift_assignment_id)) ||
       !["Cash", "Check"].includes(body.method as string) ||
-      !["Vendor", "Payroll", "Owner Expense"].includes(body.purpose as string) ||
+      !isPayoutPurpose(body.purpose) ||
       (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 4000))) return null;
   const amount = parsePositiveMoney(body.amount);
   if (amount === null || (amount.minorUnits.length === 19 && amount.minorUnits > "9223372036854775807")) return null;
@@ -602,7 +609,7 @@ function parseExpectedCurrent(body: Record<string, unknown>): PayoutExpectedCurr
 function parsePayoutEconomicFields(body: Record<string, unknown>): Omit<PayoutCreateCommand, "shiftAssignmentId"> | null {
   if (!isSafeDropInstant(body.occurred_at) || !isNotFutureInstant(body.occurred_at) ||
       !["Cash", "Check"].includes(body.method as string) ||
-      !["Vendor", "Payroll", "Owner Expense"].includes(body.purpose as string) ||
+      !isPayoutPurpose(body.purpose) ||
       (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 4000))) return null;
   const amount = parsePositiveMoney(body.amount);
   if (amount === null || (amount.minorUnits.length === 19 && amount.minorUnits > "9223372036854775807")) return null;
@@ -761,7 +768,7 @@ export function projectPayout(value: PayoutSourceProjection): Record<string, unk
     value.invoiceNumber !== undefined && value.paySubjectId === undefined;
   const payrollOkay = value.purpose === "Payroll" && value.paySubjectId !== undefined && value.vendor === undefined &&
     value.invoiceNumber === undefined;
-  const ownerOkay = value.purpose === "Owner Expense" && value.vendor === undefined && value.invoiceNumber === undefined &&
+  const ownerOkay = (value.purpose === "Owner Expense" || isAddedCategory(value.purpose)) && value.vendor === undefined && value.invoiceNumber === undefined &&
     value.paySubjectId === undefined;
   if ((!vendorOkay && !payrollOkay && !ownerOkay) || (value.method === "Cash" && value.checkNumber !== undefined) ||
       (vendorId !== undefined && !uuid(vendorId)) || (otherName !== undefined && normalizedText(otherName, 200) === null) ||

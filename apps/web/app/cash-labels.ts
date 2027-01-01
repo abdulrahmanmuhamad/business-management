@@ -3,14 +3,21 @@
 import { useEffect, useState } from 'react';
 import { apiGet } from './module-client-utils';
 
-/** The names a location gives its three Safe Drop categories. Display only: saved values never change. */
-export interface CashLabels { readonly pnc_safe: string; readonly reg_safe: string; readonly liquid_cash: string }
+/** A category the store added (owner, 31 Dec 2026): entries keep its key, "cat:<id>". */
+export interface AddedLabel { readonly key: string; readonly kind: 'safe_drop' | 'payout'; readonly name: string; readonly removed: boolean }
+/** The names a location gives its categories. Display only: saved values never change. */
+export interface CashLabels { readonly pnc_safe: string; readonly reg_safe: string; readonly liquid_cash: string;
+  readonly vendor?: string; readonly payroll?: string; readonly owner_expense?: string; readonly added?: readonly AddedLabel[] }
 export const defaultCashLabels: CashLabels = { pnc_safe: 'PNC Safe', reg_safe: 'Weekend Safe Drop', liquid_cash: "1's and 5's" };
 export const cashSettingsChanged = 'bm:cash-settings-changed';
 
-/** The name to show for a stored category value ('PNC Safe', 'Reg Safe' or 'Liquid Cash'). */
+/** The categories a store added for one kind, in the order they were added; `saved` keeps a removed one an entry already has. */
+export const addedFor = (labels: CashLabels, kind: AddedLabel['kind'], saved = ''): readonly AddedLabel[] => (labels.added ?? []).filter(item => item.kind === kind && (!item.removed || item.key === saved));
+/** The name to show for a stored category value. */
 export function categoryName(labels: CashLabels, value: string): string {
-  return value === 'PNC Safe' ? labels.pnc_safe : value === 'Reg Safe' ? labels.reg_safe : value === 'Liquid Cash' ? labels.liquid_cash : value;
+  return value === 'PNC Safe' ? labels.pnc_safe : value === 'Reg Safe' ? labels.reg_safe : value === 'Liquid Cash' ? labels.liquid_cash
+    : value === 'Vendor' ? labels.vendor ?? 'Vendor' : value === 'Payroll' ? labels.payroll ?? 'Employee payment' : value === 'Owner Expense' ? labels.owner_expense ?? 'Owner expense'
+    : labels.added?.find(item => item.key === value)?.name ?? (value.startsWith('cat:') ? 'Added category' : value);
 }
 
 /** Category names for a location; the defaults until (or if) they cannot be read. Refreshes after settings are saved. */

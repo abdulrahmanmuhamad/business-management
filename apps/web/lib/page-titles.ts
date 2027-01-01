@@ -26,6 +26,7 @@ export function pageTitle(pathname: string, search: string, role: ShellRole): st
   const query = new URLSearchParams(search);
   const employee = role === "employee";
   if (pathname === "/") return employee ? "My day" : "Overview";
+  if (pathname === "/categories") return "Categories";
   if (pathname === "/vendors") return "Vendors";
   if (pathname === "/documents") return "Documents";
   // Never a person's name or any message text: the address and title of a private chat stay plain.

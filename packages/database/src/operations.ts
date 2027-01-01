@@ -1,10 +1,10 @@
 import { entryForPerson } from "./virtual-employees.js";
 import type { DatabasePool, TenantClient } from "./pool.js";
 import { withApplicationTransaction } from "./pool.js";
-import { normalizePermanentVendorName } from "@bm/domain";
+import { isPayoutPurpose, isSafeDropCategory, normalizePermanentVendorName, type AddedCategory } from "@bm/domain";
 
 export const safeDropCategories = ["PNC Safe", "Reg Safe", "Liquid Cash"] as const;
-export type SafeDropCategory = typeof safeDropCategories[number];
+export type SafeDropCategory = typeof safeDropCategories[number] | AddedCategory;
 export const operationStatusFilters = ["active", "cancelled", "all"] as const;
 export type OperationStatusFilter = typeof operationStatusFilters[number];
 
@@ -237,7 +237,7 @@ export function validateSafeDropCreateInput(input: CreateSafeDropInput): Validat
   if (input.shiftAssignmentId !== undefined && input.shiftAssignmentId !== null) {
     assertUuid(input.shiftAssignmentId, "shiftAssignmentId");
   }
-  if (!safeDropCategories.includes(input.category)) throw new TypeError("category is invalid.");
+  if (!isSafeDropCategory(input.category)) throw new TypeError("category is invalid.");
   if (input.category !== "PNC Safe" && input.pncMachineId !== null) {
     throw new TypeError("Only PNC Safe permits a machine assertion.");
   }
@@ -486,7 +486,7 @@ export function listSafeDropRevisions(
 export const payoutMethods = ["Cash", "Check"] as const;
 export type PayoutMethod = typeof payoutMethods[number];
 export const payoutPurposes = ["Vendor", "Payroll", "Owner Expense"] as const;
-export type PayoutPurpose = typeof payoutPurposes[number];
+export type PayoutPurpose = typeof payoutPurposes[number] | AddedCategory;
 
 export type PayoutVendorChoice =
   | { readonly kind: "permanent"; readonly vendorId: string }
@@ -681,7 +681,7 @@ export function validatePayoutCreateInput(input: CreatePayoutInput): ValidatedPa
     assertUuid(input.shiftAssignmentId, "shiftAssignmentId");
   }
   if (!payoutMethods.includes(input.method)) throw new TypeError("method is invalid.");
-  if (!payoutPurposes.includes(input.purpose)) throw new TypeError("purpose is invalid.");
+  if (!isPayoutPurpose(input.purpose)) throw new TypeError("purpose is invalid.");
   assertExactMoney(input.amount);
   const notes = input.notes ?? "";
   if (notes.length > 4000) throw new TypeError("notes exceeds 4000 characters.");

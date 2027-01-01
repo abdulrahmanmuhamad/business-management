@@ -107,3 +107,12 @@ it('stops reading report pages once the download is cancelled',async()=>{
  await expect(collectReportDays(r,page,controller.signal)).rejects.toMatchObject({kind:'cancelled'});
  expect(reads).toBe(1);
 });
+// Owner, 31 Dec 2026 (migration 293): categories a store added, and standard ones it renamed.
+it('lists categories a store added by their own names, and uses its names for the standard ones',()=>{
+ const money=(minor_units:string)=>({currency:'USD',minor_units}),own={...day,safe_drops:{pnc:money('1'),regular:money('2'),liquid:money('3'),categories:{'Change fund':money('30000')},total:money('30006')},
+  payouts:{scope:'all_authorized',cash:money('205000'),check:money('0'),vendor:money('7'),owner_expense:money('8'),payroll:money('9'),categories:{ATM:money('205000'),liquid:money('4')},total:money('205028')}} as unknown as ReportDay;
+ const labels=new Map([['one',{pnc_safe:'PNC Safe',reg_safe:'Weekend money',liquid_cash:'Ones',vendor:'Supplier',payroll:'Employee payment',owner_expense:'House'}]]);
+ const said=presentReport(revision,[own],labels).lines.filter(line=>['Safe Drops','Payouts'].includes(line.section)).map(line=>[line.measure,line.value]);
+ expect(said).toEqual(expect.arrayContaining([['Weekend money','2'],['Ones','3'],['Categories / Change fund','30000'],['Supplier','7'],['House','8'],['Categories / ATM','205000'],['Categories / liquid','4']]));
+ expect(said.some(([measure])=>measure==='Employee payment')).toBe(false);
+});

@@ -28,7 +28,7 @@ export function TxChoices<T extends string>({ label, name, value, options, onCha
   readonly options: readonly { readonly value: T; readonly label: string; readonly disabled?: boolean }[]; readonly onChange: (value: T) => void;
 }) {
   return <fieldset className="tx-choices" disabled={disabled}><legend>{label}</legend>
-    <div style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>{options.map((option) => <label key={option.value} className={value === option.value ? "tx-choices__on" : undefined}>
+    <div style={{ gridTemplateColumns: `repeat(${Math.min(options.length, 3)}, minmax(0, 1fr))` }}>{options.map((option) => <label key={option.value} className={value === option.value ? "tx-choices__on" : undefined}>
       <input type="radio" name={name} value={option.value} checked={value === option.value} disabled={option.disabled === true} onChange={() => onChange(option.value)} />
       <span>{option.label}</span></label>)}</div>
   </fieldset>;

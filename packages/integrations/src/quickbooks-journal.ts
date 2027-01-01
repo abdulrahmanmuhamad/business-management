@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 
 export interface QbSourceDay { readonly date: string; readonly model: string; readonly status: string; readonly merch: number | null; readonly fuel: number | null; readonly taxes: number | null }
 export interface QbSourcePayout {
-  readonly record_id: string; readonly date: string; readonly purpose: "Vendor" | "Payroll" | "Owner Expense"; readonly method: "Cash" | "Check";
+  readonly record_id: string; readonly date: string; readonly purpose: "Vendor" | "Payroll" | "Owner Expense" | `cat:${string}`; /** The name of a category the store added. */ readonly category_name?: string | null; readonly method: "Cash" | "Check";
   readonly cents: number; readonly vendor_id: string | null; readonly vendor_name: string | null; readonly other_name: string | null;
   readonly invoice_number: string | null; readonly check_number: string | null; readonly payee: string | null; readonly note: string | null;
 }
@@ -58,6 +58,10 @@ export const qbLineDefs: readonly LineDef[] = [
   { key: "lottery_paid", label: "Lottery paid out", side: "Debit", hint: "Needed when lottery sales are set" },
   { key: "over_short", label: "Till over / short", side: "Debit or credit", hint: "Leave empty to leave it out", optional: true }
 ];
+/** A category the store added has its own line: "category:<id>", so a new name keeps its account. */
+const added = (p: QbSourcePayout): string | null => p.purpose.startsWith("cat:") ? p.category_name ?? "Other" : null;
+export const categoryKey = (purpose: string) => `category:${purpose.slice(4)}`;
+const debitRole = (p: QbSourcePayout): string => p.purpose === "Payroll" ? "payroll" : p.purpose === "Owner Expense" ? "owner_expense" : added(p) !== null ? categoryKey(p.purpose) : "vendor_payouts";
 const labels = new Map(qbLineDefs.map(d => [d.key, d.label]));
 export const vendorKey = (vendorId: string) => `vendor:${vendorId}`;
 
@@ -93,12 +97,14 @@ export function usedLines(source: QbSource): LineDef[] {
   if ((source.commission ?? []).some(c => (c.cents ?? 0) !== 0)) { has.add("commission_income"); has.add("commission_receivable"); }
   if ((source.deliveries ?? []).some(d => d.cost === "saved")) { has.add("fuel_cost"); has.add("fuel_taxes"); has.add("fuel_paid_from"); }
   for (const p of source.payouts ?? []) {
-    has.add(p.purpose === "Payroll" ? "payroll" : p.purpose === "Owner Expense" ? "owner_expense" : "vendor_payouts");
+    has.add(debitRole(p));
     has.add(p.method === "Check" ? "paid_check" : "paid_cash");
   }
   if ((source.lottery ?? []).length > 0) { has.add("undeposited"); has.add("lottery_sales"); has.add("lottery_paid"); }
   if ((source.tills ?? []).length > 0) { has.add("undeposited"); has.add("over_short"); }
   const out = qbLineDefs.filter(d => has.has(d.key));
+  const own = new Map((source.payouts ?? []).flatMap(p => { const label = added(p); return label === null ? [] : [[categoryKey(p.purpose), label] as const]; }));
+  for (const [key, label] of [...own].sort((x, y) => x[1].localeCompare(y[1]))) out.push({ key, label, side: "Debit", hint: "A payout category your store added. Pick the account it belongs to" });
   if (source.areas.includes("payouts")) {
     for (const v of source.vendors ?? []) out.push({ key: vendorKey(v.id), label: v.name, side: "Debit", hint: "Leave empty to use Vendor payouts", optional: true });
   }
@@ -189,10 +195,9 @@ export function buildJournal(source: QbSource, settings: QbSettings): Journal {
   // Payouts: vendor (his account for that vendor, else Vendor payouts), employee pay or owner expense; cash or check.
   if (source.payroll_left_out === true) notes.push("Employee pay payouts are not shown: your access does not include Employee pay. Ask the owner to turn it on before importing this month.");
   for (const p of source.payouts ?? []) {
-    const debitKey = p.purpose === "Payroll" ? "payroll" : p.purpose === "Owner Expense" ? "owner_expense"
-      : p.vendor_id && name(a, vendorKey(p.vendor_id)) !== "" ? vendorKey(p.vendor_id) : "vendor_payouts";
+    const role = debitRole(p), debitKey = role === "vendor_payouts" && p.vendor_id && name(a, vendorKey(p.vendor_id)) !== "" ? vendorKey(p.vendor_id) : role;
     const paidTo = p.purpose === "Payroll" ? `Employee pay${p.payee ? ` · ${p.payee}` : ""}` : p.purpose === "Owner Expense" ? "Owner expense"
-      : p.vendor_name ?? p.other_name ?? "Vendor";
+      : added(p) ?? p.vendor_name ?? p.other_name ?? "Vendor";
     const what = [paidTo, p.invoice_number ? `invoice ${p.invoice_number}` : null, p.check_number ? `check ${p.check_number}` : null, p.note].filter(Boolean).join(" · ");
     const lines = [...line(debitKey, p.cents, "Debit", what), ...line(p.method === "Check" ? "paid_check" : "paid_cash", p.cents, "Credit", what)];
     if (lines.length === 0) continue;
@@ -204,7 +209,8 @@ export function buildJournal(source: QbSource, settings: QbSettings): Journal {
     const dr = e.lines.filter(l => l.posting === "Debit").reduce((s, l) => s + l.cents, 0), cr = e.lines.filter(l => l.posting === "Credit").reduce((s, l) => s + l.cents, 0);
     if (dr !== cr) throw new Error(`Journal entry ${e.doc} does not balance.`);
   }
-  const vendorNames = new Map((source.vendors ?? []).map(v => [vendorKey(v.id), v.name]));
+  const vendorNames = new Map([...(source.vendors ?? []).map(v => [vendorKey(v.id), v.name] as const),
+    ...(source.payouts ?? []).flatMap(p => { const label = added(p); return label === null ? [] : [[categoryKey(p.purpose), label] as const]; })]);
   return { entries, needed: [...needed].map(key => ({ key, label: labels.get(key) ?? vendorNames.get(key) ?? key })), notes };
 }
 

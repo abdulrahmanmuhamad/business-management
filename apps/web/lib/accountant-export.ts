@@ -68,7 +68,7 @@ export function fuelSheets(f: AccountantFuel, label: string): Sheet[] {
   return out;
 }
 
-const kindText = (p: AccountantPayouts["items"][number]) => p.purpose === "Vendor" ? (p.other ? "Vendor · Other" : "Vendor") : p.purpose === "Payroll" ? "Employee pay" : "Owner expense";
+const kindText = (p: AccountantPayouts["items"][number]) => p.purpose === "Vendor" ? (p.other ? "Vendor · Other" : "Vendor") : p.purpose === "Payroll" ? "Employee pay" : p.purpose === "Owner Expense" ? "Owner expense" : p.category_name ?? "Other";
 
 export function payoutsSheet(p: AccountantPayouts, label: string): Sheet {
   const name = new Map(p.locations.map(l => [l.id, l.name]));

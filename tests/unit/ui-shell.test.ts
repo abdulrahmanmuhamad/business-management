@@ -80,7 +80,7 @@ describe("BM-023 role labels and navigation", () => {
     const navigation = shellNavigation('primary_owner', 'all');
     expect(new Set(navigation.map(item => item.id)).size).toBe(navigation.length);
     expect(navigation.filter(item => item.id !== 'notifications').map(item => `${item.group}: ${item.label}`)).toEqual([
-      'Today: Overview', 'Today: Operations', 'Today: POS reports', 'Today: PNC reports', 'Team: Schedule', 'Team: Hours', 'Team: Pay', 'Team: Messages', 'Team: Guests',
+      'Today: Overview', 'Today: Operations', 'Today: Categories', 'Today: POS reports', 'Today: PNC reports', 'Team: Schedule', 'Team: Hours', 'Team: Pay', 'Team: Messages', 'Team: Guests',
       // FX-10 (5 Dec 2026): Today, Team, Money, Reports, Settings; People joins Team and Locations joins Settings.
       'Team: People & access', 'Money: Cash reconciliation', 'Money: Money transfers', 'Money: Vendors', 'Reports: Reports', 'Reports: Documents',
       'Settings: Locations', 'Settings: Location settings', 'Settings: Operational setup', 'Me: My workspace']);
@@ -121,7 +121,7 @@ describe("BM-023 role labels and navigation", () => {
   });
   it('keeps the manager location hierarchy and personal workspace distinct', () => {
     const navigation = shellNavigation('manager', 'location-a');
-    expect(navigation.slice(0, 7).map(item => item.label)).toEqual(['Overview', 'Operations', 'POS reports', 'PNC reports', 'Schedule', 'Hours', 'Pay']);
+    expect(navigation.slice(0, 8).map(item => item.label)).toEqual(['Overview', 'Operations', 'Categories', 'POS reports', 'PNC reports', 'Schedule', 'Hours', 'Pay']);
     expect(navigation.find(item => item.id === 'my_entries')?.href).toBe('/workspace?location=location-a');
     expect(navigation.find(item => item.id === 'documents')?.href).toBe('/documents?location=location-a');
     expect(shellNavigation('partner').find(item => item.id === 'administration')?.href).toBe('/administration');

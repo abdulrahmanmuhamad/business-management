@@ -22,7 +22,7 @@ export function photoPlan(payouts: AccountantPayouts | null, fuel: AccountantFue
   if (payouts?.photos_allowed) {
     const names = new Map(payouts.locations.map(l => [l.id, l.name]));
     for (const p of payouts.items) for (const id of p.photos) {
-      add(id, p.location_id, names, p.date, [`${p.purpose === "Payroll" ? "Employee pay" : p.purpose} payout`, p.paid_to, money(p.amount_cents),
+      add(id, p.location_id, names, p.date, [`${p.purpose === "Payroll" ? "Employee pay" : p.category_name ?? p.purpose} payout`, p.paid_to, money(p.amount_cents),
         p.invoice_number ? `invoice ${p.invoice_number}` : null, p.check_number ? `check ${p.check_number}` : null].filter(Boolean).join(" - "));
     }
   }

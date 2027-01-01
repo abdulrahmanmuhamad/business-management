@@ -260,3 +260,12 @@ dialog.tx-panel .pnc-prompt .module-button { width: 100%; }
 .pnc-upload__unused .field-note { margin: 0; }
 .pnc-not-used__amount { white-space: nowrap; }
 .pnc-not-used__days legend { margin-bottom: 10px; }
+/* A category's line opens its entries; the line itself looks as before (owner, 31 Dec 2026). */
+.tx-lines > div { position: relative; }
+.tx-lines dt { min-width: 0; overflow-wrap: anywhere; }
+.tx-lines__open { color: inherit; text-decoration: none; }
+.tx-lines__open::after { content: ""; position: absolute; inset: -3px 0; }
+.tx-lines__open:hover { text-decoration: underline; }
+.tx-lines__open:focus-visible { outline: none; }
+.tx-lines__open:focus-visible::after { outline: 3px solid var(--focus-ring); border-radius: 4px; }
+.tx-choices label span { min-width: 0; overflow-wrap: anywhere; }

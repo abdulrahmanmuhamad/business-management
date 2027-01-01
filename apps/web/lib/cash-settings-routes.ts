@@ -20,6 +20,8 @@ const error = (code: string, status: number, fields?: Readonly<Record<string, st
 function failure(e: unknown) {
   const monthClosed = monthClosedResponse(e); if (monthClosed) return monthClosed;
   const code = databaseErrorCode(e);
+  // Migration 293: a name is a category change, which a manager may make only where the owner allows it.
+  if (code === 'BM403') return response({ code: 'FORBIDDEN', request_id: randomUUID(), message: 'You can’t change category names here. Ask the owner.' }, 403);
   return ['BM404', '42501', '23503'].includes(code) ? error('NOT_FOUND', 404)
     : ['BM409', '23505', '40001', '40P01'].includes(code) ? error('STATE_CONFLICT', 409)
     : ['BM422', '22P02', '23514'].includes(code) ? error('INVALID_FIELDS', 422) : error('UNAVAILABLE', 503);

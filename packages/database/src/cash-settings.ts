@@ -8,7 +8,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 
 export interface CashSettings {
   readonly location_id: string;
-  readonly labels: { readonly pnc_safe: string; readonly reg_safe: string; readonly liquid_cash: string };
+  /** The store's names for the standard categories, and the categories it added (migration 293). */
+  readonly labels: { readonly pnc_safe: string; readonly reg_safe: string; readonly liquid_cash: string; readonly vendor: string; readonly payroll: string; readonly owner_expense: string;
+    readonly added: readonly { readonly key: string; readonly kind: "safe_drop" | "payout"; readonly name: string; readonly removed: boolean }[] };
   /** Only returned to people who can edit; null for everyone else. */
   readonly alert_enabled: boolean | null;
   readonly alert_over_minor_units: string | null;

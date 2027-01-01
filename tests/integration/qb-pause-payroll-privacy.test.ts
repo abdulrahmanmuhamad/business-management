@@ -102,9 +102,9 @@ describe("payroll stays private without the Employee pay switch", () => {
 
   it("summary has no Employee pay total without the switch", async () => {
     const hidden = await readAccountantSummary(pool, { sessionId: payoutsOnly, place: "all", ...month });
-    expect(hidden.by_location[liberty]?.payouts).toEqual({ vendors: 9600, owner: 0, count: 1 });
+    expect(hidden.by_location[liberty]?.payouts).toEqual({ vendors: 9600, owner: 0, count: 1, added: [] });
     const shown = await readAccountantSummary(pool, { sessionId: withPay, place: "all", ...month });
-    expect(shown.by_location[liberty]?.payouts).toEqual({ vendors: 9600, pay: 41000, owner: 0, count: 2 });
+    expect(shown.by_location[liberty]?.payouts).toEqual({ vendors: 9600, pay: 41000, owner: 0, count: 2, added: [] });
   });
 
   it("QuickBooks source leaves payroll out and says so; the journal notes it", async () => {

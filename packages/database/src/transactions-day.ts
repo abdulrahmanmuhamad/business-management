@@ -1,4 +1,5 @@
 import { withApplicationTransaction, type DatabasePool } from "./pool.js";
+import type { PayoutPurpose, SafeDropCategory } from "./operations.js";
 
 /**
  * One business day of Daily transactions (owner, 19 Dec 2026; migration 275). The page reads the parts separately, so a
@@ -16,8 +17,8 @@ export interface TransactionsDayEntry {
   readonly projection: "authorized" | "creator_amount" | "restricted";
   readonly occurred_at: string | null;
   readonly created_at: string | null;
-  readonly category: "PNC Safe" | "Reg Safe" | "Liquid Cash" | null;
-  readonly purpose: "Vendor" | "Payroll" | "Owner Expense" | null;
+  readonly category: SafeDropCategory | null;
+  readonly purpose: PayoutPurpose | null; /** The name of a category the store added; null for a standard one. */ readonly category_name: string | null;
   readonly method: "Cash" | "Check" | null;
   readonly amount: { readonly currency: string; readonly minor_units: string } | null;
   readonly notes: string | null;

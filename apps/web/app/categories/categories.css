@@ -1,0 +1,39 @@
+/* Safe drop and payout categories (owner, 31 Dec 2026): the approved canvas. */
+.cat-page { display: grid; gap: 16px; min-width: 0; }
+.cat-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.cat-head h1 { margin: 0; }
+.cat-filters { display: grid; gap: 12px; min-width: 0; max-width: 34rem; }
+.cat-filters .form-field { display: grid; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; min-width: 0; }
+.cat-filters :is(input, select) { width: 100%; min-width: 0; min-height: 46px; box-sizing: border-box; border-radius: 10px; font-size: 16px; }
+.cat-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.cat-when { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted-text); }
+.cat-cards { display: grid; gap: 14px; align-items: start; }
+.cat-rows, .cat-names, .cat-changes { margin: 0; padding: 0; list-style: none; }
+.cat-rows li { border-top: 1px solid var(--border); }
+.cat-rows li > :is(button, div) { width: 100%; min-height: 52px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
+.cat-rows button { cursor: pointer; }
+.cat-rows button:hover strong { text-decoration: underline; }
+.cat-rows li span { display: grid; min-width: 0; }
+.cat-rows strong, .cat-names strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.cat-rows small, .cat-names small { font-size: 12px; color: var(--muted-text); }
+.cat-rows b { font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cat-rows em { margin-left: 8px; font-style: normal; }
+.cat-entries a { display: grid; gap: 3px; padding: 12px 14px; color: var(--text); text-decoration: none; }
+.cat-entries a:hover { background: var(--surface-2); }
+.cat-entries a:focus-visible { outline-offset: -3px; }
+.cat-entries strong { font-size: 14px; }
+.cat-entries small { font-size: 12px; line-height: 1.4; color: var(--muted-text); overflow-wrap: anywhere; }
+.cat-group { display: grid; gap: 4px; min-width: 0; }
+.cat-group h3 { margin: 0; font-size: 14px; }
+.cat-names li { min-height: 46px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border); }
+.cat-names li > span { display: grid; min-width: 0; padding: 5px 0; }
+.cat-group .text-link, .tx-form .cat-remove { display: inline-flex; align-items: center; min-height: 44px; width: fit-content; flex: none; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.tx-form .cat-remove { color: var(--danger-text); }
+.cat-changes li { display: grid; gap: 1px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
+.cat-changes small { font-size: 12px; color: var(--muted-text); }
+.cat-stores { display: grid; gap: 4px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.cat-stores legend { padding: 0; margin-bottom: 4px; font-size: 13px; font-weight: 600; }
+.cat-stores label { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 14px; cursor: pointer; overflow-wrap: anywhere; }
+.cat-stores input { flex: none; width: 22px; height: 22px; min-height: 0; margin: 0; accent-color: var(--accent); }
+.cat-buttons { display: grid; gap: 10px; }
+@media (min-width: 60rem) { .cat-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

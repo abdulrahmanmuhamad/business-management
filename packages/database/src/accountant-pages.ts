@@ -2,6 +2,7 @@ import type { DatabasePool } from "./pool.js";
 import { withApplicationTransaction } from "./pool.js";
 import type { AccountantArea } from "./accountant.js";
 import type { FuelProduct } from "./fuel-ledger.js";
+import type { PayoutPurpose } from "./operations.js";
 
 /**
  * The accountant's pages (migration 170): one read per page, limited to the places and areas the owner allowed.
@@ -26,7 +27,7 @@ export interface AccountantLocationSummary {
     readonly counted: number; readonly incomplete: number; readonly missing_days: readonly string[] };
   readonly gallons?: Partial<Record<FuelProduct, number>>;
   readonly fuel?: { readonly bought: number; readonly fuel: number; readonly taxes: number; readonly deliveries: number; readonly missing: number };
-  readonly payouts?: { readonly vendors: number; /** Only with the Employee pay switch. */ readonly pay?: number; readonly owner: number; readonly count: number };
+  readonly payouts?: { readonly vendors: number; /** Only with the Employee pay switch. */ readonly pay?: number; readonly owner: number; readonly count: number; /** Categories the store added (migration 293); missing in months closed before. */ readonly added?: readonly { readonly key: string; readonly name: string; readonly cents: number }[] };
   readonly ebt?: number;
   readonly cash?: { readonly safe_drops: number; readonly pnc_drops: number; readonly short_over: number; readonly transfers: number };
 }
@@ -70,7 +71,7 @@ export interface AccountantFuel {
 }
 
 export interface AccountantPayout {
-  readonly record_id: string; readonly location_id: string; readonly date: string; readonly purpose: "Vendor" | "Payroll" | "Owner Expense";
+  readonly record_id: string; readonly location_id: string; readonly date: string; readonly purpose: PayoutPurpose; /** The name of a category the store added. */ readonly category_name?: string | null;
   readonly method: "Cash" | "Check"; readonly amount_cents: number; readonly vendor_id: string | null; readonly paid_to: string; readonly other: boolean;
   readonly invoice_number: string | null; readonly check_number: string | null; readonly note: string | null; readonly recorded_by: string | null;
   readonly photos: readonly string[]; readonly change: AccountantChangeItem | null;

@@ -1,13 +1,14 @@
 "use client";
 
 import { ForPerson, forQuery, useShiftPeople } from "../virtual/auto-clock";
+import type { AddedCategory } from "@bm/domain";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Field, focusFirstInvalid } from "../form-field";
 import { KeptForm, KeptNotice, useFormSession, useKeptForm } from "../form-session";
 import { ModalDialog } from "../modal-dialog";
 import { apiGet, apiSend, idempotencyKey, intentAt, moneyMinorUnits, serverFieldErrors, type ApiRecord } from "../module-client-utils";
 import { useConfirmLarge } from "../use-confirm-large";
-import type { CashLabels } from "../cash-labels";
+import { addedFor, categoryName, type CashLabels } from "../cash-labels";
 import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit";
 import { businessDateForLocationLocal, formatInstantForLocationInput, locationLocalDateTimeToInstant } from "../../lib/location-local-time";
 import { clockLabel, dayLabel, dayTimeLabel, pncDayOf } from "../../lib/pnc-day";
@@ -25,9 +26,11 @@ export interface TxContext {
   readonly denied: (error: unknown) => boolean;
 }
 type Errors = Record<string, string>;
-type Category = "PNC Safe" | "Reg Safe" | "Liquid Cash";
-type Purpose = "Vendor" | "Payroll" | "Owner Expense";
+type Category = "PNC Safe" | "Reg Safe" | "Liquid Cash" | AddedCategory;
+type Purpose = "Vendor" | "Payroll" | "Owner Expense" | AddedCategory;
 const OTHER_VENDOR = "other";
+/** The store's own categories as choices; a removed one only on an entry that already has it. */
+const added = (kind: "safe_drop" | "payout", labels: CashLabels, saved: string) => addedFor(labels, kind, saved).map((item) => ({ value: item.key as AddedCategory, label: item.removed ? `${item.name} (removed)` : item.name }));
 const messageOf = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback;
 const text = (record: ApiRecord | undefined, key: string) => typeof record?.[key] === "string" ? record[key] as string : "";
 const dollars = (record: ApiRecord | undefined) => { const minor = (record?.amount as { minor_units?: string } | undefined)?.minor_units; if (minor === undefined) return ""; const padded = minor.padStart(3, "0"); return `${padded.slice(0, -2)}.${padded.slice(-2)}`; };
@@ -82,7 +85,7 @@ function DropFields({ tx, record, errors, editing = false }: { readonly tx: TxCo
   const business = businessDateForLocationLocal(when, tx.businessDayCutoff);
   return <>
     <TxChoices label={editing ? "Type" : "Where did the cash go?"} name="category" value={category} onChange={setCategory}
-      options={[...(tx.pncSafe || saved === "PNC Safe" ? [{ value: "PNC Safe" as const, label: tx.labels.pnc_safe }] : []), { value: "Reg Safe" as const, label: tx.labels.reg_safe }, { value: "Liquid Cash" as const, label: tx.labels.liquid_cash }]} />
+      options={[...(tx.pncSafe || saved === "PNC Safe" ? [{ value: "PNC Safe" as const, label: tx.labels.pnc_safe }] : []), { value: "Reg Safe" as const, label: tx.labels.reg_safe }, { value: "Liquid Cash" as const, label: tx.labels.liquid_cash }, ...added("safe_drop", tx.labels, saved)]} />
     {editing && saved !== "PNC Safe" && tx.pncSafe && <TxNote>Choosing <strong>{tx.labels.pnc_safe}</strong> opens the question “Which day’s PNC report?” before anything is saved.</TxNote>}
     <Field label="Amount" error={errors.amount}><input name="amount" inputMode="decimal" autoComplete="off" required defaultValue={dollars(record)} /></Field>
     <Field label="Date and time dropped" error={errors.occurred_at}><input name="occurred_at" type="datetime-local" step="any" required defaultValue={initial} onChange={(event) => setWhen(event.target.value)} /></Field>
@@ -135,7 +138,7 @@ function PayoutFields({ tx, record, errors, paid }: { readonly tx: TxContext; re
   const retry = (problem: string, again: () => void) => problem === "" ? null : <p className="field-note" role="alert">{problem} <button type="button" className="text-link" onClick={again}>Try again</button></p>;
   return <>
     <TxChoices label="What was it for?" name="purpose" value={purpose} onChange={(next) => { setPurpose(next); if (!editing) setVendor(""); }}
-      options={[{ value: "Vendor", label: "Vendor" }, ...(tx.canUsePayroll || savedSubject !== "" ? [{ value: "Payroll" as const, label: "Employee payment", disabled: !tx.canUsePayroll }] : []), { value: "Owner Expense", label: "Owner expense" }]} />
+      options={[{ value: "Vendor", label: categoryName(tx.labels, "Vendor") }, ...(tx.canUsePayroll || savedSubject !== "" ? [{ value: "Payroll" as const, label: categoryName(tx.labels, "Payroll"), disabled: !tx.canUsePayroll }] : []), { value: "Owner Expense", label: categoryName(tx.labels, "Owner Expense") }, ...added("payout", tx.labels, text(record, "purpose"))]} />
     {purpose === "Vendor" && <>
       <div className="form-field"><label htmlFor="tx-vendor">Vendor</label><select id="tx-vendor" name="vendor_id" required value={vendor} aria-describedby="tx-vendor-note" onChange={(event) => setVendor(event.target.value)}>
         <option value="" disabled>{vendors === null && vendorProblem === "" ? "Loading vendors…" : "Choose a vendor"}</option>

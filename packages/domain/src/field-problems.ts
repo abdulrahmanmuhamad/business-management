@@ -1,4 +1,4 @@
-import { isNotFutureInstant, isSafeDropBusinessDate, isSafeDropInstant, safeDropCategoryValues } from "./operations.js";
+import { isNotFutureInstant, isSafeDropBusinessDate, isSafeDropInstant, isPayoutPurpose, isSafeDropCategory } from "./operations.js";
 
 /**
  * FX-02 (UX-07): which request fields need attention, and why, in words the person who sent the request can act on.
@@ -52,7 +52,7 @@ export function safeDropFieldProblems(value: unknown, now: number = Date.now()):
     ["amount", Object.hasOwn(value, "amount") || !Object.hasOwn(value, "expected_version") ? amountProblem(value.amount) : null],
     ["occurred_at", Object.hasOwn(value, "occurred_at") || !Object.hasOwn(value, "expected_version") ? occurredProblem(value.occurred_at, now) : null],
     ["category", category === undefined && Object.hasOwn(value, "expected_version") ? null
-      : safeDropCategoryValues.includes(category as (typeof safeDropCategoryValues)[number]) ? null : "Choose where the money went."],
+      : isSafeDropCategory(category) ? null : "Choose where the money went."],
     ["notes", textProblem(value.notes, 4000, "the notes")],
     ["evidence_ids", evidenceProblem(value.evidence_ids)],
     ["pnc_machine_id", value.pnc_machine_id !== undefined && value.pnc_machine_id !== null && category !== "PNC Safe" ? "A PNC machine applies only to the PNC safe." : null],
@@ -72,7 +72,7 @@ export function payoutFieldProblems(value: unknown, now: number = Date.now()): F
     ["amount", Object.hasOwn(value, "amount") || !correcting ? amountProblem(value.amount) : null],
     ["occurred_at", Object.hasOwn(value, "occurred_at") || !correcting ? occurredProblem(value.occurred_at, now) : null],
     ["method", method === undefined && correcting ? null : ["Cash", "Check"].includes(method as string) ? null : "Choose Cash or Check."],
-    ["purpose", purpose === undefined && correcting ? null : ["Vendor", "Payroll", "Owner Expense"].includes(purpose as string) ? null : "Choose what the payout is for."],
+    ["purpose", purpose === undefined && correcting ? null : isPayoutPurpose(purpose) ? null : "Choose what the payout is for."],
     ["vendor_id", purpose === "Vendor" && !vendorChosen && !otherNamed ? "Choose a vendor or enter another payee's name."
       : purpose === "Vendor" && vendorChosen && otherNamed ? "Choose a vendor or enter a name, not both." : null],
     ["invoice_number", purpose === "Vendor" && !present("invoice_number") && !correcting ? "Enter the invoice number."

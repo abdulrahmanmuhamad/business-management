@@ -204,8 +204,11 @@ for (const width of [1440, 390]) test(`new entries and names and alerts (${width
     await choose(people, "Owner expense"); await shot(page, `owner-${width}`); await people.getByRole("button", { name: "Close", exact: true }).click();
 
     await page.getByRole("button", { name: "Names and alerts" }).click();
-    const names = page.getByRole("dialog", { name: "Names and alerts" }); await names.getByLabel("Tell us about large safe drops and payouts").check(); await names.getByLabel("Tell us when it is more than").fill("1,000.00"); await names.getByLabel("Name for Weekend Safe Drop").fill("Weekend box"); await shot(page, `settings-${width}`);
-    await names.getByRole("button", { name: "Save", exact: true }).click(); await expect(names.getByText("Saved.", { exact: true })).toBeVisible(); await names.getByRole("button", { name: "Close", exact: true }).click();
+    const names = page.getByRole("dialog", { name: "Names and alerts" }); await names.getByLabel("Tell us about large safe drops and payouts").check(); await names.getByLabel("Tell us when it is more than").fill("1,000.00"); await shot(page, `settings-${width}`);
+    await names.getByRole("button", { name: "Save", exact: true }).click(); await expect(names.getByText("Saved.", { exact: true })).toBeVisible();
+    // Owner, 31 Dec 2026: each category is renamed by itself.
+    await names.getByRole("button", { name: "Rename Weekend Safe Drop", exact: true }).click(); const rename = page.getByRole("dialog", { name: "Rename Weekend Safe Drop", exact: true });
+    await rename.getByLabel("Name").fill("Weekend box"); await rename.getByRole("button", { name: "Save", exact: true }).click(); await expect(names.getByText("Weekend Safe Drop is now Weekend box.")).toBeVisible(); await names.getByRole("button", { name: "Close", exact: true }).click();
     await expect(entries(page).filter({ hasText: "Weekend box" })).toHaveCount(1); await noSideways(page);
   } finally { await context.close(); await d.close(); }
 });

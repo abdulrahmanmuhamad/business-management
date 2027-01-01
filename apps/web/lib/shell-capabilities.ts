@@ -23,7 +23,7 @@ export function authorizedNavigation(items: readonly ShellNavigationItem[], role
     if (role === "employee" && duties !== undefined && (item.id === "pos" && !duties.pos || item.id === "pnc" && !duties.pnc)) return false;
     return locationIds.some(id => {
       switch (item.id) {
-        case "pnc": case "vendors": return allowed(id, "operations", "view", ["operations.*"]) && (item.id === "pnc" || role !== "employee");
+        case "pnc": case "vendors": case "categories": return allowed(id, "operations", "view", ["operations.*"]) && (item.id === "pnc" || role !== "employee");
         case "locations": return allowed(id, "about", "view", ["locations.settings"]);
         case "people": return allowed(id, "memberships", "manage_assignments") || allowed(id, "location_assignments", "manage_assignments");
         // Guests: whoever may give someone a place at the location (owner, partner, its managers).

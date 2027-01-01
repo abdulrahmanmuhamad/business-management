@@ -124,6 +124,16 @@ export interface SummaryRow {
 }
 export interface SummaryGroup { readonly title: string; readonly area: AccountantArea | "fuel_payouts"; readonly rows: readonly SummaryRow[] }
 
+type PayoutSums = NonNullable<AccountantSummary["by_location"][string]["payouts"]>;
+/** Everything in Money out: the three standard kinds and the categories a store added. */
+export const moneyOut = (p: PayoutSums | null | undefined): number => (p?.vendors ?? 0) + (p?.pay ?? 0) + (p?.owner ?? 0) + (p?.added ?? []).reduce((n, x) => n + x.cents, 0);
+/** The payout categories stores added, one per name: the same name at several stores is one line (owner, 31 Dec 2026). */
+export function addedPayouts(all: readonly (PayoutSums | null | undefined)[]): readonly { readonly name: string; readonly cells: readonly number[] }[] {
+  const names = new Map<string, string>();
+  for (const p of all) for (const x of p?.added ?? []) if (!names.has(x.name.toLowerCase())) names.set(x.name.toLowerCase(), x.name);
+  return [...names].sort((a, b) => a[0].localeCompare(b[0])).map(([key, name]) => ({ name, cells: all.map(p => (p?.added ?? []).filter(x => x.name.toLowerCase() === key).reduce((n, x) => n + x.cents, 0)) }));
+}
+
 /** The Summary table: groups and rows, one cell per location and a total, only for the areas he may see. */
 export function summaryGroups(s: AccountantSummary): readonly SummaryGroup[] {
   const locs = s.locations.map(l => s.by_location[l.id] ?? {});
@@ -162,7 +172,8 @@ export function summaryGroups(s: AccountantSummary): readonly SummaryGroup[] {
     row("out", "Vendors", "money", locs.map(l => l.payouts?.vendors ?? 0), "payouts?kind=vendor"),
     // Employee pay only with that switch (migration 173): a total can show one person's pay at a small station.
     ...(has("pay") ? [row("out", "Employee pay", "money", locs.map(l => l.payouts?.pay ?? 0), "payouts?kind=pay")] : []),
-    row("out", "Owner expenses", "money", locs.map(l => l.payouts?.owner ?? 0), "payouts?kind=owner")] });
+    row("out", "Owner expenses", "money", locs.map(l => l.payouts?.owner ?? 0), "payouts?kind=owner"),
+    ...addedPayouts(locs.map(l => l.payouts)).map(x => row("out", x.name, "money", [...x.cells], `payouts?kind=category&name=${encodeURIComponent(x.name)}`))] });
   if (has("cash")) groups.push({ title: "Cash", area: "cash", rows: [
     row("cash", "Safe drops", "money", locs.map(l => l.cash?.safe_drops ?? 0), "cash"),
     row("cash", "PNC safe (to the bank)", "money", locs.map(l => l.cash?.pnc_drops ?? 0), "cash"),
@@ -185,7 +196,7 @@ export function summaryTiles(s: AccountantSummary): readonly { readonly label: s
   if (s.areas.includes("fuel")) out.push({ label: "Gallons sold", value: count(add(l => Object.values(l.gallons ?? {}).reduce((n, g) => n + (g ?? 0), 0))) });
   const fuel = s.areas.includes("fuel"), out_ = s.areas.includes("payouts");
   if (fuel || out_) out.push({ label: fuel && out_ ? "Fuel bought + money out" : fuel ? "Fuel bought" : "Money out",
-    value: usd(add(l => (fuel ? l.fuel?.bought ?? 0 : 0) + (out_ ? (l.payouts?.vendors ?? 0) + (l.payouts?.pay ?? 0) + (l.payouts?.owner ?? 0) : 0))) });
+    value: usd(add(l => (fuel ? l.fuel?.bought ?? 0 : 0) + (out_ ? moneyOut(l.payouts) : 0))) });
   if (s.areas.includes("sales")) out.push({ label: "Sales tax collected", value: usd(add(l => l.sales?.taxes ?? 0)) });
   return out;
 }

@@ -1,6 +1,6 @@
 import { monthClosedResponse } from "./month-closed";
 import { createHash } from "node:crypto";
-import { databaseErrorCode, OperationsConflictError, type OperationStatusFilter } from "@bm/database";
+import { databaseErrorCode, databaseErrorConstraint, OperationsConflictError, type OperationStatusFilter } from "@bm/database";
 import { OperationsProjectionConflictError, SafeDropProjectionConflictError } from "./operations";
 import {
   isScheduleJsonRequest,
@@ -110,6 +110,7 @@ export function operationsDatabaseError(
       "This amount is above the location limit. A manager or owner must confirm it.", {},
       { amount: "Above the location limit. A manager or owner must confirm it." });
   }
+  const gone = categoryGone(error, "category"); if (gone) return gone;
   switch (databaseErrorCode(error)) {
     case "42501":
       return operationsError("FORBIDDEN", 403, "Safe Drop access is not authorized.");
@@ -136,6 +137,14 @@ export function operationsDatabaseError(
   }
 }
 
+/** A category that was removed, or is not this store's, since the form was opened (migration 293). */
+function categoryGone(error: unknown, field: "category" | "purpose"): Response | null {
+  const constraint = databaseErrorConstraint(error);
+  if (constraint !== "entry_category_removed" && constraint !== "entry_category_missing") return null;
+  const message = constraint === "entry_category_removed" ? "This category was removed. Choose another." : "This category isn’t at this store. Choose another.";
+  return operationsError("INVALID_FIELDS", 422, message, {}, { [field]: message });
+}
+
 export function payoutDatabaseError(error: unknown, operation: "create" | "correct" | "cancel" | "get" | "list" | "history"): Response {
   const monthClosed = monthClosedResponse(error); if (monthClosed) return monthClosed;
   if (error instanceof OperationsConflictError) {
@@ -149,6 +158,7 @@ export function payoutDatabaseError(error: unknown, operation: "create" | "corre
   if (error instanceof TypeError || error instanceof RangeError) {
     return operationsError("INVALID_FIELDS", 422, "Payout fields are not semantically valid.");
   }
+  const gone = categoryGone(error, "purpose"); if (gone) return gone;
   switch (databaseErrorCode(error)) {
     case "42501": return operationsError("FORBIDDEN", 403, "Payout access is not authorized.");
     case "BM404": case "P0002": case "23503":

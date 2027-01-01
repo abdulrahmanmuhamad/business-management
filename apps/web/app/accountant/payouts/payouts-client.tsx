@@ -4,9 +4,12 @@ import { useState } from "react";
 import type { AccountantPayout, AccountantPayouts } from "@bm/database";
 import { count, dayText, usd } from "../../../lib/accountant-view";
 
-type Kind = "all" | "vendor" | "pay" | "owner";
-const purposeOf: Readonly<Record<Exclude<Kind, "all">, AccountantPayout["purpose"]>> = { vendor: "Vendor", pay: "Payroll", owner: "Owner Expense" };
-const kindText = (p: AccountantPayout) => p.purpose === "Vendor" ? (p.other ? "Vendor · Other" : "Vendor") : p.purpose === "Payroll" ? "Employee pay" : "Owner expense";
+/** `category:<name>`: a category a store added; the same name at several stores is one filter. */
+type Kind = "all" | "vendor" | "pay" | "owner" | `category:${string}`;
+const purposeOf: Readonly<Record<string, AccountantPayout["purpose"]>> = { vendor: "Vendor", pay: "Payroll", owner: "Owner Expense" };
+const same = (a: string | null | undefined, b: string) => (a ?? "").toLowerCase() === b.toLowerCase();
+const isKind = (p: AccountantPayout, k: Kind) => k === "all" || (k.startsWith("category:") ? same(p.category_name, k.slice(9)) : p.purpose === purposeOf[k]);
+const kindText = (p: AccountantPayout) => p.purpose === "Vendor" ? (p.other ? "Vendor · Other" : "Vendor") : p.purpose === "Payroll" ? "Employee pay" : p.purpose === "Owner Expense" ? "Owner expense" : p.category_name ?? "Other";
 const paidBy = (p: AccountantPayout) => p.method === "Check" ? `Check${p.check_number ? ` #${p.check_number}` : ""}` : "Cash";
 
 /** The payouts table, its filters and the selected payout (canvas "Payouts"). Filters work on the loaded period. */
@@ -19,19 +22,20 @@ export function PayoutsClient({ data, initialKind, initialRecord, vendorsHref }:
   const name = new Map(data.locations.map(l => [l.id, l.name]));
   const vendors = [...new Set(data.items.filter(p => p.purpose === "Vendor").map(p => p.paid_to))].sort((a, b) => a.localeCompare(b));
   const needle = search.trim().toLowerCase();
-  const shown = data.items.filter(p => (kind === "all" || p.purpose === purposeOf[kind])
+  const shown = data.items.filter(p => isKind(p, kind)
     && (vendor === "" || (p.purpose === "Vendor" && p.paid_to === vendor)) && (method === "" || p.method === method)
     && (needle === "" || p.paid_to.toLowerCase().includes(needle) || (p.invoice_number ?? "").toLowerCase().includes(needle) || (p.note ?? "").toLowerCase().includes(needle)));
-  const n = (k: Kind) => data.items.filter(p => k === "all" || p.purpose === purposeOf[k]).length;
+  const n = (k: Kind) => data.items.filter(p => isKind(p, k)).length;
   const pick = shown.find(p => p.record_id === selected) ?? data.items.find(p => p.record_id === selected) ?? null;
-  const filters: [Kind, string][] = [["all", "All"], ["vendor", "Vendors"], ...(data.pay_allowed ? [["pay", "Employee pay"] as [Kind, string]] : []), ["owner", "Owner expenses"]];
+  const filters: [Kind, string][] = [["all", "All"], ["vendor", "Vendors"], ...(data.pay_allowed ? [["pay", "Employee pay"] as [Kind, string]] : []), ["owner", "Owner expenses"],
+    ...[...new Map(data.items.filter(p => p.category_name).map(p => [(p.category_name ?? "").toLowerCase(), p.category_name ?? ""]))].sort((a, b) => a[0].localeCompare(b[0])).map(([, label]) => [`category:${label}`, label] as [Kind, string])];
   const others = data.vendors_year.filter(v => v.other);
   const year = [...data.vendors_year.filter(v => !v.other).map(v => ({ name: v.name, cents: v.cents })),
     ...(others.length > 0 ? [{ name: "\"Other\" (not in list)", cents: others.reduce((t, v) => t + v.cents, 0) }] : [])];
   return <>
     {data.pay_allowed ? null : <p className="acct-small acct-muted" role="note">Employee pay payouts are not shown: your access does not include Employee pay.</p>}
     <div className="acct-filters">
-      {filters.map(([k, label]) => <button key={k} type="button" className="acct-filter" aria-pressed={kind === k} onClick={() => setKind(k)}>{label} · {count(n(k))}</button>)}
+      {filters.map(([k, label]) => <button key={k} type="button" className="acct-filter" aria-pressed={same(kind, k)} onClick={() => setKind(k)}>{label} · {count(n(k))}</button>)}
       <select aria-label="Vendor" value={vendor} onChange={e => setVendor(e.target.value)}><option value="">Any vendor</option>{vendors.map(v => <option key={v}>{v}</option>)}</select>
       <select aria-label="Paid by" value={method} onChange={e => setMethod(e.target.value)}><option value="">Cash or check</option><option>Cash</option><option>Check</option></select>
       <input type="search" aria-label="Search vendor or invoice" placeholder="Vendor or invoice #" value={search} onChange={e => setSearch(e.target.value)} />

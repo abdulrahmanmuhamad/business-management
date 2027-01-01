@@ -30,7 +30,8 @@ beforeAll(async () => {
   t = await createPosMigrationTenant(pool, `Checklist ${randomUUID().slice(0, 6)}`);
   other = await createPosMigrationTenant(pool, `Checklist other ${randomUUID().slice(0, 6)}`);
   [missingLoc = "", completeLoc = "", unusedLoc = ""] = t.locations;
-  const now = new Date(); now.setUTCDate(1);
+  // The store's month (New York), which the server uses: in UTC the next month starts five hours earlier.
+  const now = new Date(`${new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" })}T12:00:00Z`); now.setUTCDate(1);
   thisMonth = now.toISOString().slice(0, 10); now.setUTCMonth(now.getUTCMonth() - 1); lastMonth = now.toISOString().slice(0, 10);
   membership = (await inspect.query<{ id: string }>("SELECT id FROM bm.tenant_memberships WHERE tenant_id=$1 AND user_id=$2", [t.tenantId, t.owner.userId])).rows[0]?.id ?? "";
   const lastDays = days(lastMonth);
@@ -66,7 +67,9 @@ describe("open-month pre-close checklist", () => {
   it("this month shows days not due yet as later, not as missing", async () => {
     const list = await readMonthChecklist(pool, t.owner.sessionId, thisMonth);
     const place = list.locations.find((item) => item.location_id === missingLoc);
-    expect(place?.pos.later).toBeGreaterThan(0);
+    // Days after today are later; on the month's last day there are none.
+    const tomorrow = new Date(Date.parse(`${new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" })}T12:00:00Z`) + 86_400_000).toISOString();
+    if (tomorrow.slice(0, 7) === thisMonth.slice(0, 7)) expect(place?.pos.later).toBeGreaterThan(0); else expect(place?.pos.later).toBe(0);
     expect(place?.pos.not_sent.every((date) => date < new Date().toISOString().slice(0, 10))).toBe(true);
   });
 

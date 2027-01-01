@@ -87,7 +87,11 @@ test('Landing: owner phone and desktop, one location in full, manager without ad
     await chart.getByRole('button', { name: 'Months' }).click();
     await expect(chart.getByRole('img', { name: /Gallons sold per month/u })).toBeVisible();
     await chart.getByRole('button', { name: 'Gallons: By grade' }).click();
+    // On the first two days of a year the gallons above are in last year: the chart of every year shows them.
+    const lastYear = day(today, -2).slice(0, 4) !== today.slice(0, 4);
+    if (lastYear) await chart.getByRole('button', { name: 'Years' }).click();
     await expect(chart).toContainText('Regular');
+    if (lastYear) await chart.getByRole('button', { name: 'Months' }).click();
     await chart.getByRole('button', { name: 'Show: $' }).click();
     await expect(chart.getByRole('img', { name: /Gas sales per month/u })).toBeVisible();
 

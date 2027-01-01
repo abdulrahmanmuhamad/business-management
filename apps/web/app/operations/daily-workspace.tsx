@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { dailyDate, dailyModule, type DailyModule } from "../../lib/daily-context";
 import { dayLabel } from "../../lib/pnc-day";
-import { businessDayText } from "../../lib/transactions-day";
+import { businessDayText, dayButtonText } from "../../lib/transactions-day";
 import { OperationsClient, type OperationsProps, type TxPanel } from "./operations-client";
 import { TxIcon } from "./tx-parts";
 import { PosReports } from "../pos/pos-reports";
@@ -32,10 +32,9 @@ function shiftDate(value: string, days: number): string {
 /** Previous day, the day as a button that opens the calendar, next day. */
 function DateBar({ date, today, max, onDate }: { readonly date: string; readonly today: string; /** Latest day that can be picked. */ readonly max?: string; readonly onDate: (date: string) => void }) {
   const id = useId(), input = useRef<HTMLInputElement>(null);
-  const word = date === today ? "Today" : date === shiftDate(today, -1) ? "Yesterday" : date === shiftDate(today, 1) ? "Tomorrow" : "";
   return <div className="tx-date">
     <button type="button" className="tx-square" aria-label="Previous day" onClick={() => onDate(shiftDate(date, -1))}><TxIcon name="left" /></button>
-    <div className="tx-date__day"><TxIcon name="calendar" size={17} /><span aria-hidden="true">{word === "" ? "" : `${word} · `}{dayLabel(date)}{date.slice(0, 4) === today.slice(0, 4) ? "" : `, ${date.slice(0, 4)}`}</span>
+    <div className="tx-date__day"><TxIcon name="calendar" size={17} /><span aria-hidden="true">{dayButtonText(date, today)}</span>
       <label className="visually-hidden" htmlFor={id}>Business date</label>
       <input id={id} ref={input} type="date" value={date} max={max} onClick={() => { try { input.current?.showPicker(); } catch { /* the browser opens its own */ } }} onChange={(event) => { const next = dailyDate(event.target.value, ""); if (next && (max === undefined || next <= max)) onDate(next); }} /></div>
     <button type="button" className="tx-square" aria-label="Next day" disabled={max !== undefined && date >= max} onClick={() => onDate(shiftDate(date, 1))}><TxIcon name="right" /></button>

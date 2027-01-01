@@ -94,8 +94,9 @@ for (const width of [1440, 390]) test(`Fix PNC finds the entry, and the receipt 
     await expect(details).toContainText(`The money is on the PNC report for ${label(day)}.`);
     await expect(details).toContainText("Was Weekend Safe Drop.");
     await shot(page, `fixed-${width}`);
-    await details.getByRole("button", { name: "Close" }).click(); await back();
-    await expect(page.getByRole("row").filter({ has: page.getByRole("button", { name: `${long(day)}: details` }) })).toContainText(day.slice(0, 7) === today.slice(0, 7) ? "Matched" : "");
+    await details.getByRole("button", { name: "Close" }).click();
+    // Checked on the day's own month, before going back to this one.
+    await expect(page.getByRole("row").filter({ has: page.getByRole("button", { name: `${long(day)}: details` }) })).toContainText("Matched"); await back();
 
     await open(low);
     const lower = page.getByRole("dialog", { name: `Fix PNC · ${label(low)}` });

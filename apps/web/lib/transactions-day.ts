@@ -166,3 +166,11 @@ export function revisionText(revision: EntryRecord, previous: EntryRecord | null
   if (list === undefined) return `${context.name} ${photo || "saved it again with no change"}`;
   return `${context.name} changed ${list}${photo ? ` and ${photo}` : ""}`;
 }
+
+/** The day on the date button. Today, yesterday and tomorrow need no year: with it the button was wider than a phone on New Year's Day. */
+export function dayButtonText(date: string, today: string): string {
+  const days = Math.round((Date.parse(`${date}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000);
+  const word = days === 0 ? "Today" : days === -1 ? "Yesterday" : days === 1 ? "Tomorrow" : "";
+  if (word !== "") return `${word} · ${dayLabel(date)}`;
+  return date.slice(0, 4) === today.slice(0, 4) ? dayLabel(date) : `${dayLabel(date)}, ${date.slice(0, 4)}`;
+}

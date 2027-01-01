@@ -282,6 +282,9 @@ afterAll(async () => {
   await Promise.all([pool.end(), inspector.end()]);
 });
 
+/** Coverage that must be running now, whatever the date: it ends a year from today (it was a fixed 1 Jan 2027). */
+const openEnd = new Date(Date.now() + 365 * 86_400_000).toISOString();
+
 describe("BM-010 Foundation live assignment authority", () => {
   it("enforces exact half-open default-grace boundaries from persisted assignment facts", async () => {
     const target = await fixture("live-boundaries");
@@ -590,7 +593,7 @@ describe("BM-010 subject coverage persistence and policy", () => {
       locationId: target.locationA,
       subjectMembershipId: employee.membershipId,
       startsAt: "2026-01-01T00:00:00Z",
-      endsAt: "2027-01-01T00:00:00Z",
+      endsAt: openEnd,
       actions: ["create", "view"] as const,
       fields: ["notes", "amount"] as const,
       idempotencyKey: key
@@ -833,7 +836,7 @@ describe("BM-010 subject coverage persistence and policy", () => {
       locationId: target.locationA,
       subjectMembershipId: employee.membershipId,
       startsAt: "2026-01-01T00:00:00Z",
-      endsAt: "2027-01-01T00:00:00Z",
+      endsAt: openEnd,
       actions: ["create"],
       fields: ["amount"],
       idempotencyKey: randomUUID()
@@ -843,7 +846,7 @@ describe("BM-010 subject coverage persistence and policy", () => {
       locationId: target.locationA,
       subjectMembershipId: employee.membershipId,
       startsAt: "2026-01-01T00:00:00Z",
-      endsAt: "2027-01-01T00:00:00Z",
+      endsAt: openEnd,
       actions: ["view"],
       fields: ["notes"],
       overlapApproved: true,
